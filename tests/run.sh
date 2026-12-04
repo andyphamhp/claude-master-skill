@@ -191,7 +191,7 @@ out=$(MASTER_HOOK_PID=1 $skill/on-compact.sh); check "hook prints nothing for ot
 
 grep -q 'PHẢI chạy qua ~/.claude/skills/master/heavy.sh' $skill/open-session.sh; check "launch prompt carries the heavy.sh rule" '[ $? = 0 ]'
 
-out=$(MASTER_HEAVY_WORKERS=3 $skill/heavy.sh zsh -c 'echo $VITEST_MAX_WORKERS $OMP_NUM_THREADS'); check "heavy caps workers per job" '[ "$out" = "3 3" ]'
+out=$(MASTER_HEAVY_WORKERS=3 $skill/heavy.sh zsh -c 'echo $VITEST_MAX_WORKERS $OMP_NUM_THREADS $VITEST_MIN_THREADS $VITEST_MIN_FORKS'); check "heavy caps workers per job (mins 1)" '[ "$out" = "3 3 1 1" ]'
 out=$(VITEST_MAX_WORKERS=7 MASTER_HEAVY_WORKERS=3 $skill/heavy.sh zsh -c 'echo $VITEST_MAX_WORKERS'); check "heavy keeps a caller's worker count" '[ "$out" = 7 ]'
 
 [ $fail = 0 ] && { echo "ok $pass"; exit 0; }; echo "failed $fail of $((pass+fail))"; exit 1

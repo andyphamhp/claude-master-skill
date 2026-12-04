@@ -45,6 +45,8 @@ w=${MASTER_HEAVY_WORKERS:-$(( $(sysctl -n hw.ncpu 2>/dev/null || echo 4) / slots
 for v in VITEST_MAX_WORKERS VITEST_MAX_THREADS VITEST_MAX_FORKS OMP_NUM_THREADS OPENBLAS_NUM_THREADS MKL_NUM_THREADS VECLIB_MAXIMUM_THREADS NUMEXPR_MAX_THREADS; do
   [ -z "${(P)v}" ] && export $v=$w
 done
+# vitest 2 refuses a max below its default min ("minThreads and maxThreads must not conflict", Mac 2 04/12): set the mins to 1.
+for v in VITEST_MIN_THREADS VITEST_MIN_FORKS; do [ -z "${(P)v}" ] && export $v=1; done
 lbl=${${(j: :)@}:0:60}; t0=$(date +%s); perf_event heavy-start "$lbl" "waited ${waited}s"
 nice -n ${MASTER_HEAVY_NICE:-10} "$@"; rc=$?
 perf_event heavy-end "$lbl" "$(( $(date +%s) - t0 ))s exit $rc"
