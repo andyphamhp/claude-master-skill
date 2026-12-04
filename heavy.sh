@@ -8,6 +8,10 @@
 #        heavy.sh --status                → one line: "heavy <busy>/<slots>: <pid label>, …"
 # Waits at most $MASTER_HEAVY_WAIT seconds (default 3600) for a slot, then exits 75 with "heavy: no slot after …" (never runs unlimited).
 # A slot is a dir slot-<n> holding the owner pid; a slot whose pid is gone is free (crashed jobs never hold a slot).
+# Per-machine limits (not in git): state/machine.env, e.g. MASTER_HEAVY_SLOTS=1 on a machine whose perf-report shows overload.
+# An env var set by the caller still wins (the file only fills what is unset).
+_me=${MASTER_STATE_DIR:-${0:A:h}/state}/machine.env
+[ -f $_me ] && while IFS='=' read k v; do [[ $k =~ ^MASTER_[A-Z_]+$ ]] && [ -z "${(P)k}" ] && export $k=$v; done < $_me
 dir=${MASTER_STATE_DIR:-${0:A:h}/state}/heavy; mkdir -p $dir
 slots=${MASTER_HEAVY_SLOTS:-2}
 source ${0:A:h}/perf-event.sh 2>/dev/null || perf_event() { return 0; }   # events.log for perf-report.sh; never affects output or exit code
@@ -47,6 +51,16 @@ for v in VITEST_MAX_WORKERS VITEST_MAX_THREADS VITEST_MAX_FORKS OMP_NUM_THREADS 
 done
 # vitest 2 refuses a max below its default min ("minThreads and maxThreads must not conflict", Mac 2 04/12): set the mins to 1.
 for v in VITEST_MIN_THREADS VITEST_MIN_FORKS; do [ -z "${(P)v}" ] && export $v=1; done
+# xcodebuild ignores the vitest/thread vars: `test` clones simulators in parallel and `build` runs one compile job per core
+# (Mac 2 04/12: xcodebuild test was the top heavy job at load 460). Add the limits unless the command already sets them.
+if [[ ${1:t} == xcodebuild ]]; then
+  args=("$@")
+  (( ${args[(I)-jobs]} )) || args+=(-jobs $w)
+  if (( ${args[(I)test]} || ${args[(I)test-without-building]} )); then
+    (( ${args[(I)-parallel-testing-enabled]} || ${args[(I)-parallel-testing-worker-count]} )) || args+=(-parallel-testing-worker-count ${MASTER_HEAVY_SIMS:-2})
+  fi
+  set -- "${args[@]}"
+fi
 lbl=${${(j: :)@}:0:60}; t0=$(date +%s); perf_event heavy-start "$lbl" "waited ${waited}s"
 nice -n ${MASTER_HEAVY_NICE:-10} "$@"; rc=$?
 perf_event heavy-end "$lbl" "$(( $(date +%s) - t0 ))s exit $rc"

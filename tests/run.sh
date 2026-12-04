@@ -194,4 +194,12 @@ grep -q 'PHẢI chạy qua ~/.claude/skills/master/heavy.sh' $skill/open-session
 out=$(MASTER_HEAVY_WORKERS=3 $skill/heavy.sh zsh -c 'echo $VITEST_MAX_WORKERS $OMP_NUM_THREADS $VITEST_MIN_THREADS $VITEST_MIN_FORKS'); check "heavy caps workers per job (mins 1)" '[ "$out" = "3 3 1 1" ]'
 out=$(VITEST_MAX_WORKERS=7 MASTER_HEAVY_WORKERS=3 $skill/heavy.sh zsh -c 'echo $VITEST_MAX_WORKERS'); check "heavy keeps a caller's worker count" '[ "$out" = 7 ]'
 
+fx=$tmp/xcodebuild; printf '#!/bin/zsh\necho "$@"\n' > $fx; chmod +x $fx
+out=$(MASTER_HEAVY_WORKERS=3 $skill/heavy.sh $fx test -scheme X); check "heavy caps xcodebuild test (jobs + sim workers)" '[ "$out" = "test -scheme X -jobs 3 -parallel-testing-worker-count 2" ]'
+out=$(MASTER_HEAVY_WORKERS=3 $skill/heavy.sh $fx build -jobs 8); check "heavy keeps xcodebuild's own -jobs" '[ "$out" = "build -jobs 8" ]'
+echo "MASTER_HEAVY_WORKERS=5" > $tmp/machine.env
+out=$($skill/heavy.sh zsh -c 'echo $VITEST_MAX_WORKERS'); check "machine.env sets per-machine limits" '[ "$out" = 5 ]'
+out=$(MASTER_HEAVY_WORKERS=3 $skill/heavy.sh zsh -c 'echo $VITEST_MAX_WORKERS'); check "env beats machine.env" '[ "$out" = 3 ]'
+rm -f $tmp/machine.env
+
 [ $fail = 0 ] && { echo "ok $pass"; exit 0; }; echo "failed $fail of $((pass+fail))"; exit 1
