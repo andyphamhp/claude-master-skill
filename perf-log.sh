@@ -91,6 +91,21 @@ printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t
   $ts $now "$load1" "$load5" "$idle" "$memfree" "$level" "$swap" "$ccount" "$ccpu" "$crss" "$screens" "$hv" \
   "$icpu" "$irss" "$wcpu" "$speed" $batt $gap "$kind" "$top3" >> $f
 [ $gap -gt 0 ] && [ "$kind" = stall ] && printf '%s\tstall\t-\t%ss\n' $ts $gap >> $P/events.log
+# CPU hogs: a process above ${MASTER_PERF_HOG:-150}% is traced up its parents to the `claude -n <name>` session (or "none") that started
+# it, so the report says WHICH session caused the load (04/12 19:38: java at 594 % and load 201, owner unknown afterwards).
+# Costs nothing unless a hog exists (one ps call per parent step, at most 15).
+if [ -z "$MASTER_PERF_FAKE_PS" ]; then
+  print -r -- "$psout" | awk -v lim=${MASTER_PERF_HOG:-150} '$2+0 > lim { n=$0; sub(/^ *[0-9]+ +[0-9.]+ +[0-9]+ +/,"",n); sub(/.*\//,"",n); gsub(/[ \t]/,"_",n); print $1, $2, n }' | head -3 |
+  while read hpid hcpu hname; do
+    owner=none; p=$hpid
+    for i in {1..15}; do
+      p=$(ps -o ppid= -p $p 2>/dev/null | tr -d ' '); [ -z "$p" ] || [ "$p" -le 1 ] && break
+      c=$(ps -o command= -p $p 2>/dev/null); [[ $c == *"claude -n "* ]] && { owner=${${c#*claude -n }%% *}; break; }
+    done
+    args=$(ps -o command= -p $hpid 2>/dev/null | cut -c1-120 | tr '\t' ' ')
+    printf '%s\thog\t%s\t%s%% pid %s: %s\n' $ts $owner $hcpu $hpid "$args" >> $P/events.log
+  done
+fi
 
 # new macOS diagnostic reports since the last run (first run only seeds the marker)
 marker=$P/.last-diag

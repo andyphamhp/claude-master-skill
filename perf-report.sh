@@ -19,6 +19,7 @@ BEGIN { nd=split(days, dl, " "); for (i=1;i<=nd;i++) isday[dl[i]]=1; mins=step/6
 FILENAME ~ /events\.log$/ {
   d=substr($1,1,10); if (!(d in isday)) next
   if ($2=="diag") dg[d]=dg[d] (dg[d]==""?"":", ") $3
+  if ($2=="hog") { hg[$3]++; allhg++ }
   if ($2=="mark") { mk[d]=mk[d] (mk[d]==""?"":"; ") substr($1,12,5) " " $4; allmk++ }
   else if ($2=="heavy-end") { hn[d]++; ds=$4+0; ht[d]+=ds; if (ds>hm[d]) hm[d]=ds }
   else if ($2=="opened") op[d]++
@@ -53,6 +54,7 @@ END {
     if (!sug && kln[k]>=5 && p95>ncpu && k>1) { sug=1; s1=sprintf("p95 load1 %.1f at claude_count=%d exceeds %d cores: set MASTER_MACHINE_MAX=%d", p95, k, ncpu, k-1) } }
   print "Suggestions:"; any=0
   if (s1!="") { print "  - " s1; any=1 }
+  if (allhg>0) { printf "  - CPU hogs (>150%%) by session:"; for (o in hg) printf " %s %d", o, hg[o]; print "  (events.log \"hog\" lines have the command)"; any=1 }
   if (allmk>0) { print "  - Andy marked lag: compare each mark time with that minute in the tsv (load, iterm_cpu, heavy_busy)"; any=1 }
   if (allst>0) { printf "  - %d stall(s) (machine froze, not slept)%s\n", allst, (sh>0?"; "sh" overlapped heavy jobs: lower MASTER_HEAVY_SLOTS by 1":""); any=1 }
   if (alldg>0) { print "  - macOS wrote diagnostic reports (see diag lines): check them against the stall times"; any=1 }
