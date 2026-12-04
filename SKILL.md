@@ -39,6 +39,8 @@ Never guess a profile. Anything the profile marks `TODO (ask Andy)` stays unknow
 - **Never send an outward message** (client chat, customer mail) without Andy's say-so and the project's review rule (the profile's
   send rule). The review is done by a session, not by master. New client questions go to the visit list by default.
 
+**Run master itself in screen too** (04/12 23:25 + 23:32: the Mac froze 151 s and 387 s while iTerm2 sat at ~199 % CPU redrawing long Claude tabs, master's 8-hour tab among them, even when idle). Start it as `screen -S master` → `claude -n <master name>` → `/master`; detach (Ctrl-A D) and attach only to talk. A long-running Claude tab in iTerm is a CPU cost by itself: when perf-log shows iTerm2 as a hog for minutes, tell Andy which tabs to move into screen or close.
+
 ## Start of every turn (5 reads, cheap)
 
 Resolve each path from the profile, then read only the part you need:
