@@ -103,6 +103,7 @@ if [ -z "$MASTER_PERF_FAKE_PS" ]; then
       c=$(ps -o command= -p $p 2>/dev/null); [[ $c == *"claude -n "* ]] && { owner=${${c#*claude -n }%% *}; break; }
     done
     args=$(ps -o command= -p $hpid 2>/dev/null | cut -c1-120 | tr '\t' ' ')
+    [ -z "$args" ] && args="$hname (ended before the trace)"
     printf '%s\thog\t%s\t%s%% pid %s: %s\n' $ts $owner $hcpu $hpid "$args" >> $P/events.log
   done
 fi
