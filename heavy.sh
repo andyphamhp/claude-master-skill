@@ -61,6 +61,20 @@ if [[ ${1:t} == xcodebuild ]]; then
   fi
   set -- "${args[@]}"
 fi
+# One xcodebuild test / archive at a time on the machine (04/12 21:26 lead Mac: two `xcodebuild test` in the 2 slots at once,
+# each with its simulator clones → load 440). A second one waits here for the xcode lock (same 1 h limit), holding its slot.
+xlock=""
+if [[ ${1:t} == xcodebuild ]] && (( ${@[(I)test]} || ${@[(I)test-without-building]} || ${@[(I)archive]} )); then
+  xw=0
+  until mkdir $dir/xcode-lock 2>/dev/null; do
+    xp=$(<$dir/xcode-lock/pid 2>/dev/null)
+    if [ -n "$xp" ] && ! kill -0 $xp 2>/dev/null; then rm -rf $dir/xcode-lock; continue; fi
+    [ $xw -ge $max ] && { echo "heavy: no xcode lock after ${max}s" >&2; exit 75; }
+    sleep 5; xw=$((xw+5))
+  done
+  echo $$ > $dir/xcode-lock/pid; xlock=$dir/xcode-lock; waited=$((waited+xw))
+fi
+trap '[ -n "$mine" ] && rm -rf $mine; [ -n "$xlock" ] && rm -rf $xlock' EXIT INT TERM HUP
 lbl=${${(j: :)@}:0:60}; t0=$(date +%s); perf_event heavy-start "$lbl" "waited ${waited}s"
 nice -n ${MASTER_HEAVY_NICE:-10} "$@"; rc=$?
 perf_event heavy-end "$lbl" "$(( $(date +%s) - t0 ))s exit $rc"

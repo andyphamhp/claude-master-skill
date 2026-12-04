@@ -202,4 +202,10 @@ out=$($skill/heavy.sh zsh -c 'echo $VITEST_MAX_WORKERS'); check "machine.env set
 out=$(MASTER_HEAVY_WORKERS=3 $skill/heavy.sh zsh -c 'echo $VITEST_MAX_WORKERS'); check "env beats machine.env" '[ "$out" = 3 ]'
 rm -f $tmp/machine.env
 
+mkdir -p $tmp/heavy/xcode-lock; echo $$ > $tmp/heavy/xcode-lock/pid
+out=$(MASTER_HEAVY_WAIT=6 $skill/heavy.sh $fx test -scheme X 2>&1); rc=$?
+check "second xcodebuild test waits for the xcode lock" '[ $rc = 75 ] && [[ $out == *"no xcode lock"* ]]'
+echo 999999 > $tmp/heavy/xcode-lock/pid
+out=$(MASTER_HEAVY_WORKERS=3 $skill/heavy.sh $fx test -scheme X); check "a dead holder's xcode lock is taken" '[[ $out == "test -scheme X"* ]] && [ ! -d $tmp/heavy/xcode-lock ]'
+
 [ $fail = 0 ] && { echo "ok $pass"; exit 0; }; echo "failed $fail of $((pass+fail))"; exit 1
