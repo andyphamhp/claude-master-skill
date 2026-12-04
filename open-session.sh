@@ -92,8 +92,10 @@ cat > $launcher <<EOF
 cd ${(q)repo} || exit 1
 # Opened from master's own shell (Terminal.app / screen fallback) the session would inherit master's CLAUDE_* variables and
 # run as a child: no transcript, not reachable by SendMessage (04/12). Start it clean.
+# The heavy.sh rule is in the launch prompt itself, not only in briefs: 04/12 18:38 sessions ran xctest / node / Python suites
+# outside heavy.sh (slots 0/2) → load 139 on 10 cores and a 153 s stall (perf-log).
 unset -m 'CLAUDE*'
-exec claude -n $name --model $model --permission-mode bypassPermissions 'Đọc và làm theo $brief . Cần hỏi gì thì hỏi master (SendMessage tới "$master"), không hỏi Andy. Câu hỏi thuộc phần việc của session khác (file nó giữ, xem board Sessions) → dùng ListAgents tìm session theo tên trên board rồi SendMessage hỏi thẳng nó, báo master một dòng. Không sửa file session khác đang giữ. Xong thì báo master.'
+exec claude -n $name --model $model --permission-mode bypassPermissions 'Đọc và làm theo $brief . Cần hỏi gì thì hỏi master (SendMessage tới "$master"), không hỏi Andy. Câu hỏi thuộc phần việc của session khác (file nó giữ, xem board Sessions) → dùng ListAgents tìm session theo tên trên board rồi SendMessage hỏi thẳng nó, báo master một dòng. Không sửa file session khác đang giữ. Máy dùng chung: mọi full test suite, xcodebuild / simulator, build bundle, headless Chrome và script Python / node chạy nhiều tiến trình PHẢI chạy qua ~/.claude/skills/master/heavy.sh <lệnh> (tối đa 2 job nặng cả máy), mỗi lần một job, không tự chạy song song; test lẻ một file thì chạy thẳng. Xong thì báo master.'
 EOF
 chmod +x $launcher
 wait_claude() {

@@ -189,4 +189,6 @@ echo $$ > $tmp/master-pid-probe-m
 out=$(MASTER_HOOK_PID=$$ $skill/on-compact.sh); check "hook prints the checkpoint for the master" '[[ $out == "MASTER RESUME (probe-m)"* ]]'
 out=$(MASTER_HOOK_PID=1 $skill/on-compact.sh); check "hook prints nothing for other sessions" '[ -z "$out" ]'
 
+grep -q 'PHẢI chạy qua ~/.claude/skills/master/heavy.sh' $skill/open-session.sh; check "launch prompt carries the heavy.sh rule" '[ $? = 0 ]'
+
 [ $fail = 0 ] && { echo "ok $pass"; exit 0; }; echo "failed $fail of $((pass+fail))"; exit 1
