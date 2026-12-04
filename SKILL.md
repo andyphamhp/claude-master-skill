@@ -115,7 +115,7 @@ For each request (pasted by Andy, read from the channel, or reported by a sessio
     `QUEUED <item> (machine busy: …)`. Critical (blocks even the 1st session and `--force`): memory free < 10 %, swap free < 256 MB or
     memory pressure critical. `open-session.sh` does all checks itself. (macOS load average is not used: Spotlight and I/O inflate it.)
   - **Heavy jobs share 2 slots per machine** (24/11: parallel suites pushed the load past 200). Every brief says: run full test suites,
-    `xcodebuild` / simulator runs, bundle builds and headless-Chrome walks as `~/.claude/skills/master/heavy.sh <command>` (at most 2 at once
+    `xcodebuild` / simulator runs, bundle builds and headless-Chrome walks as `~/.claude/skills/master/heavy.sh <command>` (at most 2 at once, each capped at cores / slots − 1 workers via VITEST_MAX_WORKERS etc.;
     on the Mac across all projects, `nice 10`; exit code = the command's; waits up to 1 h, then exit 75 "no slot"). Quick single test
     files run directly. `heavy.sh --status` prints one line (`heavy <busy>/<slots>: …`).
   Count = this project's screen / iTerm sessions still running `claude -n` + any old nested session of this project still live and not done.

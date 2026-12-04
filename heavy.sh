@@ -38,6 +38,13 @@ until take "$@"; do
   sleep 5; waited=$((waited+5))
 done
 # nice 10: the job yields CPU to the UI (WindowServer, iTerm, Claude TUIs) and to interactive work; it is not throttled when the Mac is idle.
+# Cap each job's worker fan-out (04/12 perf-log: with slots respected, Mac 2 still hit load 270 and a 166 s stall: every vitest run
+# starts one worker per core, so 2 slots = 2× the cores). Default per job = cores / slots − 1 (min 2); MASTER_HEAVY_WORKERS overrides.
+# Vitest 2 and 5 read VITEST_MAX_WORKERS / _THREADS / _FORKS; numeric Python libs read the *_NUM_THREADS ones. A value the caller set wins.
+w=${MASTER_HEAVY_WORKERS:-$(( $(sysctl -n hw.ncpu 2>/dev/null || echo 4) / slots - 1 ))}; [ $w -lt 2 ] && w=2
+for v in VITEST_MAX_WORKERS VITEST_MAX_THREADS VITEST_MAX_FORKS OMP_NUM_THREADS OPENBLAS_NUM_THREADS MKL_NUM_THREADS VECLIB_MAXIMUM_THREADS NUMEXPR_MAX_THREADS; do
+  [ -z "${(P)v}" ] && export $v=$w
+done
 lbl=${${(j: :)@}:0:60}; t0=$(date +%s); perf_event heavy-start "$lbl" "waited ${waited}s"
 nice -n ${MASTER_HEAVY_NICE:-10} "$@"; rc=$?
 perf_event heavy-end "$lbl" "$(( $(date +%s) - t0 ))s exit $rc"
