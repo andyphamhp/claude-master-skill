@@ -1,0 +1,3 @@
+# Per-machine runtime data: never shared between lead and site masters
+state/
+*.bak

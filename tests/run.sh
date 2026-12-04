@@ -1,0 +1,192 @@
+#!/bin/zsh
+# Created by Andy
+# Tests for the master skill scripts. Safe to run any time: it never opens a window and never touches a live session
+# (state goes to a temp dir via MASTER_STATE_DIR; the only osascript call targets a window id that does not exist).
+# Idea from master-agent's tests (MIT © 2026 Quang Tran Minh): every script command quoted in SKILL.md must exist and run.
+# Prints "ok <n>" or one "FAIL …" line per failure; exit 1 on any failure.
+skill=${0:A:h:h}; tmp=$(mktemp -d); trap 'rm -rf $tmp' EXIT
+export MASTER_STATE_DIR=$tmp MASTER_NO_ORPHANS=1
+export MASTER_NO_TERMINAL_SWEEP=1   # never close real Terminal windows from a test
+pass=0; fail=0
+check() { if eval "$2"; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL $1"; fi; }
+
+for s in $skill/*.sh $skill/tests/*.sh; do check "syntax ${s:t}" "zsh -n $s"; done
+
+out=$($skill/open-session.sh 2>&1); rc=$?
+check "open-session no args → usage, exit 2" '[ $rc = 2 ] && [[ $out == usage:* ]]'
+out=$($skill/close-session.sh 2>&1); rc=$?
+check "close-session no args → usage, exit 2" '[ $rc = 2 ] && [[ $out == usage:* ]]'
+out=$($skill/close-session.sh probe-no-such-session-$$ 2>&1); rc=$?
+check "close-session unknown name → exit 1" '[ $rc = 1 ] && [[ $out == "no running session named"* ]]'
+
+out=$($skill/close-session.sh --sweep); check "sweep with no registry → swept 0, orphans 0" '[ "$out" = "swept 0, orphans 0" ]'
+echo "999999 /dev/ttys999 probe-dead" > $tmp/windows.log
+out=$($skill/close-session.sh --sweep)
+check "sweep drops a dead entry" '[ "$out" = "swept 0, orphans 0" ] && [ ! -s $tmp/windows.log ]'
+# Terminal.app sweep: a fake osascript says it closed 2 process-less windows → swept counts them; a non-number is ignored.
+printf '#!/bin/zsh\necho 2\n' > $tmp/fakeosa2; chmod +x $tmp/fakeosa2
+printf '#!/bin/zsh\necho oops\n' > $tmp/fakeosaX; chmod +x $tmp/fakeosaX
+: > $tmp/windows.log
+out=$(MASTER_NO_TERMINAL_SWEEP= MASTER_OSASCRIPT=$tmp/fakeosa2 $skill/close-session.sh --sweep)
+check "sweep counts closed Terminal windows" '[ "$out" = "swept 2, orphans 0" ]'
+out=$(MASTER_NO_TERMINAL_SWEEP= MASTER_OSASCRIPT=$tmp/fakeosaX $skill/close-session.sh --sweep)
+check "sweep ignores a non-number from Terminal" '[ "$out" = "swept 0, orphans 0" ]'
+grep -q 'processes of tab 1 of w)) is 0' $skill/close-session.sh; check "Terminal sweep closes only process-less windows" '[ $? = 0 ]'
+
+# A live claude -n session (read only): the sweep must keep its entry, and open-session must refuse its name.
+live=$(ps -axo tty=,command= | grep -E "claude -n [A-Za-z0-9_-]+ --model" | grep -vE "grep|pgrep" | head -1)  # a real launch, not a pgrep pattern
+if [ -n "$live" ]; then
+  ltty=/dev/${${(z)live}[1]}; lname=$(echo "$live" | sed -E 's/.*claude -n ([^ ]+).*/\1/')
+  echo "999998 $ltty $lname" > $tmp/windows.log
+  out=$($skill/close-session.sh --sweep)
+  check "sweep keeps a live entry" '[ "$out" = "swept 0, orphans 0" ] && grep -q " $lname\$" $tmp/windows.log'
+  out=$($skill/open-session.sh $lname sonnet /dev/null 2>&1); rc=$?
+  check "open-session refuses a running name" '[ $rc = 1 ] && [[ $out == "FAILED $lname: a session with that name is already running" ]]'
+  check "refused open writes no launcher" '[ ! -e $tmp/launch-$lname.sh ]'
+fi
+
+# Repo lock, with a fake live holder (a sleep whose argv reads "claude -n probe-holder-$$"), so it runs even with no real session.
+zsh -c "exec -a 'claude -n probe-holder-$$' sleep 30" & holder=$!; sleep 1
+lrepo=$(mktemp -d); echo "probe-holder-$$ ${lrepo:A}" > $tmp/repos.log; echo "probe-dead-$$ /x" >> $tmp/repos.log; : > $tmp/windows.log
+out=$($skill/open-session.sh probe-repo-$$ sonnet /dev/null $lrepo 2>&1); rc=$?
+check "open-session queues a repo held by a live session" '[ $rc = 3 ] && [[ $out == "QUEUED probe-repo-$$ (repo held by probe-holder-$$)" ]]'
+check "repo-held open writes no launcher" '[ ! -e $tmp/launch-probe-repo-$$.sh ]'
+$skill/close-session.sh --sweep >/dev/null
+check "sweep keeps live repo lock, drops dead one" 'grep -q "^probe-holder-$$ " $tmp/repos.log && ! grep -q "probe-dead-$$" $tmp/repos.log'
+kill $holder 2>/dev/null; rm -rf $lrepo
+
+# Per-project limits + machine check (Andy 03/12). Fake readings via MASTER_PERF; no window is ever opened because every case queues.
+prA=$(mktemp -d); prB=$(mktemp -d)
+zsh -c "exec -a 'claude -n probe-a1-$$' sleep 30" & pa1=$!
+zsh -c "exec -a 'claude -n probe-a2-$$' sleep 30" & pa2=$!; sleep 1
+ttyof() { ps -o tty= -p $1 | tr -d ' '; }
+: > $tmp/repos.log; : > $tmp/windows.log
+for n in a1 a2; do echo "probe-$n-$$ ${prA:A}" >> $tmp/repos.log; done
+# the fake sleeps have no tty, so register this test shell's tty only if it shows a claude -n process; instead fake ps via a 1-session cap:
+out=$(MASTER_SHARED_REPO=1 MASTER_PERF="90 50 4000" MASTER_MAX_SESSIONS=0 $skill/open-session.sh probe-max-$$ sonnet /dev/null $prA 2>&1); rc=$?
+check "project at max → QUEUED (n/max running in project)" '[ $rc = 3 ] && [[ $out == "QUEUED probe-max-$$ (0/0 running in ${prA:t})" ]]'
+out=$(MASTER_SHARED_REPO=1 MASTER_PERF="90 5 4000" $skill/open-session.sh probe-crit-$$ sonnet /dev/null $prB 2>&1); rc=$?
+check "critical memory blocks even the first session" '[ $rc = 3 ] && [[ $out == "QUEUED probe-crit-$$ (machine busy: memory free 5%)" ]]'
+out=$(MASTER_SHARED_REPO=1 MASTER_PERF="90 50 100" $skill/open-session.sh probe-crit2-$$ sonnet /dev/null $prB 2>&1 --force); rc=$?
+check "critical swap blocks first session" '[ $rc = 3 ] && [[ $out == *"swap free 100MB"* ]]'
+out=$(MASTER_SHARED_REPO=1 MASTER_PERF="90 50 100" $skill/open-session.sh probe-crit3-$$ sonnet /dev/null $prB master --force 2>&1); rc=$?
+check "--force does not skip the critical check" '[ $rc = 3 ] && [[ $out == *"machine busy"* ]]'
+check "machine-blocked open writes no launcher" '[ ! -e $tmp/launch-probe-crit-$$.sh ]'
+kill $pa1 $pa2 2>/dev/null; rm -rf $prA $prB; : > $tmp/repos.log; : > $tmp/windows.log
+
+text=$(<$skill/SKILL.md)
+check "front matter name: master" '[ "$(sed -n 1,2p $skill/SKILL.md)" = "---"$'"'"'\n'"'"'"name: master" ] && sed -n 3p $skill/SKILL.md | grep -q "^description: " && [ "$(sed -n 4p $skill/SKILL.md)" = "---" ]'
+desc=$(sed -n '3p' $skill/SKILL.md | sed 's/^description: //')
+check "description has no second ': ' (YAML)" '[[ $desc != *": "* ]]'
+for p in ${(u)${(f)"$(grep -oE '~/\.claude/skills/master/[A-Za-z0-9_./-]+' $skill/SKILL.md)"}}; do
+  f=${p/#\~/$HOME}; f=${f%.}
+  check "SKILL.md path exists: $p" '[ -e $f ]'
+done
+for c in "open-session.sh <item>" "repo held by" "machine busy" "running in <project>" "close-session.sh <name>" "close-session.sh --sweep" "tests/run.sh" "heavy.sh" "screen -r"; do
+  check "SKILL.md mentions $c" '[[ $text == *"$c"* ]]'
+done
+
+# iTerm not answering AppleScript (04/12): a hung osascript must time out, then Terminal.app is tried; with both stubbed to do
+# nothing, open-session fails fast with a clear line and writes the .command launcher. Never opens a window.
+stub=$tmp/stub; mkdir -p $stub; printf '#!/bin/zsh\nsleep 30\n' > $stub/osa-hang; printf '#!/bin/zsh\nexit 0\n' > $stub/open-noop; chmod +x $stub/*
+t0=$SECONDS
+out=$(MASTER_UI=iterm MASTER_SHARED_REPO=1 MASTER_OSA_TIMEOUT=1 MASTER_OSASCRIPT=$stub/osa-hang MASTER_OPEN=$stub/open-noop MASTER_START_WAIT=1 \
+  $skill/open-session.sh probe-hang-$$ sonnet /dev/null $tmp probe-master 2>&1); rc=$?
+check "iTerm hang → FAILED fast, says not answering" '[ $rc = 1 ] && [[ $out == *"not answering"* ]] && [ $((SECONDS-t0)) -lt 10 ]'
+check "launcher clears inherited CLAUDE_* (child-session marker)" 'grep -q "^unset -m .CLAUDE\\*." $tmp/launch-probe-hang-$$.command'
+check "iTerm hang → Terminal launcher written" '[ -x $tmp/launch-probe-hang-$$.command ]'
+echo "terminal /dev/ttys998 probe-term" > $tmp/windows.log
+out=$(MASTER_OSASCRIPT=$stub/osa-hang MASTER_OSA_TIMEOUT=1 $skill/close-session.sh --sweep)
+check "sweep skips Terminal entries, no osascript" '[ "$out" = "swept 0, orphans 0" ]'
+
+# Machine-wide limit + memory pressure (Andy 04/12 15:03 "quá tải máy"): busy check only, the first session of a project still opens.
+prC=$(mktemp -d)
+out=$(MASTER_SHARED_REPO=1 MASTER_FAKE_RUNNING=1 MASTER_PERF="90 50 4000 6 1" $skill/open-session.sh probe-mm-$$ sonnet /dev/null $prC 2>&1); rc=$?
+check "2nd session with 6 claude on the Mac → busy" '[ $rc = 3 ] && [[ $out == *"6 claude sessions on this Mac (max 6)"* ]]'
+out=$(MASTER_SHARED_REPO=1 MASTER_FAKE_RUNNING=1 MASTER_PERF="90 50 4000 2 2" $skill/open-session.sh probe-mw-$$ sonnet /dev/null $prC 2>&1); rc=$?
+check "2nd session under memory pressure warn → busy" '[ $rc = 3 ] && [[ $out == *"memory pressure warn"* ]]'
+out=$(MASTER_SHARED_REPO=1 MASTER_PERF="90 50 4000 0 4" $skill/open-session.sh probe-mp-$$ sonnet /dev/null $prC master --force 2>&1); rc=$?
+check "memory pressure critical blocks even --force" '[ $rc = 3 ] && [[ $out == *"memory pressure critical"* ]]'
+rm -rf $prC
+
+# Default UI = detached screen: with screen stubbed to do nothing, open fails fast naming screen, never touches iTerm/osascript.
+printf '#!/bin/zsh\nexit 0\n' > $stub/screen-noop; printf '#!/bin/zsh\necho called >> '$tmp'/osa-called\n' > $stub/osa-log; chmod +x $stub/*
+out=$(MASTER_SHARED_REPO=1 MASTER_SCREEN=$stub/screen-noop MASTER_OSASCRIPT=$stub/osa-log MASTER_START_WAIT=1 \
+  $skill/open-session.sh probe-scr-$$ sonnet /dev/null $tmp probe-master 2>&1); rc=$?
+check "screen launch failure → FAILED … in screen" '[ $rc = 1 ] && [[ $out == "FAILED probe-scr-$$: claude did not start in screen"* ]]'
+check "screen launch never calls osascript" '[ ! -e $tmp/osa-called ]'
+echo "screen /dev/ttys997 probe-scr-dead" > $tmp/windows.log
+out=$(MASTER_SCREEN=$stub/screen-noop $skill/close-session.sh --sweep)
+check "sweep quits a dead screen entry" '[ "$out" = "swept 1, orphans 0" ] && [ ! -s $tmp/windows.log ]'
+
+# close-session on a screen session takes the screen branch (04/12: "$name[[:space:]]" was read by zsh as a subscript → error).
+printf '#!/bin/zsh\n[ "$1" = -ls ] && printf "\\t123.probe-cs-'$$'\\t(Detached)\\n"; exit 0\n' > $stub/screen-ls; chmod +x $stub/screen-ls
+zsh -c "exec -a 'claude -n probe-cs-$$ --model x' sleep 60" & pcs=$!; sleep 1
+out=$(MASTER_SCREEN=$stub/screen-ls $skill/close-session.sh probe-cs-$$ 2>&1); rc=$?
+check "close-session takes the screen branch" '[ $rc = 1 ] && [[ $out == "probe-cs-$$ (pid "*"screen quit did not end it" ]]'
+kill $pcs 2>/dev/null
+# heavy.sh: exit code passes through; a full machine waits and gives up with 75; a dead owner frees its slot.
+h=$skill/heavy.sh
+out=$($h 2>&1); rc=$?; check "heavy no args → usage, exit 2" '[ $rc = 2 ] && [[ $out == usage:* ]]'
+$h zsh -c 'exit 7'; rc=$?; check "heavy passes the exit code" '[ $rc = 7 ]'
+MASTER_HEAVY_SLOTS=1 $h sleep 8 & hj=$!; sleep 1
+out=$(MASTER_HEAVY_SLOTS=1 $h --status); check "heavy status shows the busy slot" '[[ $out == "heavy 1/1: "*"sleep 8"* ]]'
+out=$(MASTER_HEAVY_SLOTS=1 MASTER_HEAVY_WAIT=0 $h true 2>&1); rc=$?
+check "heavy full → exit 75, no slot" '[ $rc = 75 ] && [[ $out == *"no slot after 0s"* ]]'
+kill $hj 2>/dev/null; wait $hj 2>/dev/null
+mkdir -p $tmp/heavy/slot-1; echo 999999 > $tmp/heavy/slot-1/pid
+MASTER_HEAVY_SLOTS=1 MASTER_HEAVY_WAIT=0 $h true; rc=$?; check "heavy takes a slot whose owner is gone" '[ $rc = 0 ]'
+
+# heavy.sh events: exit code kept, heavy-start / heavy-end written to perf/events.log.
+rm -rf $tmp/heavy; : > /dev/null
+$h true; rc=$?; check "heavy true → exit 0" '[ $rc = 0 ]'
+$h false; rc=$?; check "heavy false → exit 1" '[ $rc = 1 ]'
+check "heavy writes heavy-start/heavy-end events" '[ "$(grep -c "	heavy-start	" $tmp/perf/events.log)" -ge 2 ] && grep -q "	heavy-end	false	.*exit 1" $tmp/perf/events.log'
+
+# perf-log.sh / perf-report.sh (never --install from a test): one sample, a faked stall gap, a diag report, the report on a fixture.
+pl=$skill/perf-log.sh; pr=$skill/perf-report.sh
+printf '  100  81.5 204800 /Applications/iTerm.app/Contents/MacOS/iTerm2\n  101  10.0 1024 /usr/bin/claude\n  102  55.0 2048 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome Helper\n  103   0.1 10 /bin/ps\n' > $tmp/fakeps
+export MASTER_PERF_FAKE_PS=$tmp/fakeps MASTER_PERF_DIAG_DIRS=$tmp/diag
+mkdir -p $tmp/diag; rm -rf $tmp/perf
+$pl; rc=$?; pf=$(echo $tmp/perf/*.tsv)
+check "perf-log one sample: header + 1 line, 21 columns" '[ $rc = 0 ] && [ "$(wc -l < $pf | tr -d " ")" = 2 ] && [ "$(awk -F"\t" "{print NF}" $pf | sort -u)" = 21 ]'
+check "perf-log fake ps: claude 1, iterm 81.5%, top3 names without spaces" '[ "$(tail -1 $pf | cut -f9)" = 1 ] && [ "$(tail -1 $pf | cut -f14)" = 81.5 ] && [[ "$(tail -1 $pf | cut -f21)" = iTerm2:81.5,Google_Chrome_Helper:55.0,claude:10.0 ]]'
+now=$(date +%s)
+MASTER_PERF_NOW=$((now+1000)) $pl
+check "perf-log second run far later → stall gap" '[ "$(tail -1 $pf | cut -f19)" -ge 1000 ] && [ "$(tail -1 $pf | cut -f20)" = stall ] && grep -q "	stall	-	" $tmp/perf/events.log'
+touch -t 202001010000 $tmp/perf/.last-diag; echo x > $tmp/diag/iTerm2_probe.hang
+$pl; check "perf-log records a new diagnostic report once" '[ "$(grep -c "	diag	iTerm2_probe.hang" $tmp/perf/events.log)" = 1 ]'
+$pl; check "perf-log does not repeat a diag report" '[ "$(grep -c "	diag	iTerm2_probe.hang" $tmp/perf/events.log)" = 1 ]'
+out=$($pr 1); rc=$?
+check "perf-report prints a day block, table, Suggestions:" '[ $rc = 0 ] && [[ $out == *"samples 4"* ]] && [[ $out == *"stalls 1"* ]] && [[ $out == *"By claude_count"* ]] && [[ $out == *"Suggestions:"* ]]'
+out=$($pr x 2>&1); rc=$?; check "perf-report bad arg → usage, exit 2" '[ $rc = 2 ]'
+check "perf-log --status runs" '[[ "$($pl --status)" == "perf-log "* ]]'
+unset MASTER_PERF_FAKE_PS MASTER_PERF_DIAG_DIRS
+
+# checkpoint.sh: tick says due with no file, then counts; done checks sections + verbatim-quote format; done resets the count.
+c=$skill/checkpoint.sh
+out=$($c 2>&1); rc=$?; check "checkpoint no args → usage, exit 2" '[ $rc = 2 ] && [[ $out == usage:* ]]'
+out=$($c tick probe-m); check "tick with no checkpoint → due" '[[ $out == "checkpoint due (no checkpoint yet)" ]]'
+cf=$($c path probe-m); check "path is in the state dir" '[ "$cf" = $tmp/checkpoint-probe-m.md ]'
+printf '## In flight\n## Queued\n## Waiting for Andy\n## Andy'"'"'s standing words\n- prices wait for Andy\n## Promises to Andy\n## Resume\n' > $cf
+out=$($c done probe-m); rc=$?; check "done refuses a standing word without date + quote" '[ $rc = 1 ] && [[ $out == *"standing words must read"* ]]'
+printf '## In flight\n## Queued\n## Waiting for Andy\n## Andy'"'"'s standing words\n- 04/12 07:58 "Wtf, làm đi, t nói lúc nào ?"\n## Promises to Andy\n## Resume\n' > $cf
+out=$($c done probe-m); check "done accepts a good checkpoint" '[ "$out" = "checkpoint ok" ]'
+out=$($c tick probe-m); check "tick after done → ok 1" '[ "$out" = "ok 1" ]'
+out=$(MASTER_CHECKPOINT_EVERY=2 $c tick probe-m); check "tick reaches the limit → due" '[[ $out == "checkpoint due (2 heartbeats)" ]]'
+printf '## In flight\n' > $cf
+out=$($c done probe-m); rc=$?; check "done lists missing sections" '[ $rc = 1 ] && [[ $out == *"missing section: ## Queued"* ]]'
+
+# on-compact.sh: prints the checkpoint only under the registered master pid.
+# --mark: Andy's "máy đơ" moment lands in events.log and in the report
+mt=$(mktemp -d); out=$(MASTER_STATE_DIR=$mt MASTER_PERF_DIAG_DIRS=$mt/none $skill/perf-log.sh --mark "may do test")
+check "perf-log --mark logs a mark" '[ "$out" = marked ] && grep -q "mark.*may do test" $mt/perf/events.log'
+out=$(MASTER_STATE_DIR=$mt $skill/perf-report.sh 1)
+check "perf-report shows Andy marks" '[[ $out == *"Andy marks:"*"may do test"* ]]'
+rm -rf $mt
+
+echo $$ > $tmp/master-pid-probe-m
+out=$(MASTER_HOOK_PID=$$ $skill/on-compact.sh); check "hook prints the checkpoint for the master" '[[ $out == "MASTER RESUME (probe-m)"* ]]'
+out=$(MASTER_HOOK_PID=1 $skill/on-compact.sh); check "hook prints nothing for other sessions" '[ -z "$out" ]'
+
+[ $fail = 0 ] && { echo "ok $pass"; exit 0; }; echo "failed $fail of $((pass+fail))"; exit 1

@@ -1,0 +1,142 @@
+#!/bin/zsh
+# Created by Andy
+# Open an implementer session (default: a detached GNU screen, no window; MASTER_UI=iterm: an iTerm window) and PROVE it started.
+# Usage: open-session.sh <name> <model> <brief-path> [repo-dir] [master-name] [--force]
+#   repo-dir defaults to the git root of $PWD; master-name (master's local_… session id) defaults to $MASTER_NAME or "master".
+# Why (Andy 02/12: "có mấy terminal tôi thấy mở lên mà không làm gì"): a bare `create window` + `write text`
+# sometimes left an empty shell window (claude never started, or a second window appeared). This script:
+#   1. writes a launcher file (no shell quoting inside AppleScript),
+#   2. creates ONE window and records its id,
+#   3. waits up to 30 s for `claude -n <name>`; if it never shows up, closes THAT window and retries once,
+#   4. registers "<window-id> <tty> <name>" in state/windows.log so close-session.sh / --sweep can find it,
+#      and "<name> <repo>" in state/repos.log for the one-session-per-repo check.
+# Prints one line: "opened <name> (window <id>, <tty>)" or "FAILED <name>: …" (exit 1).
+name=$1; model=$2; brief=$3; repo=${4:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}; master=${5:-${MASTER_NAME:-master}}
+[ -z "$name" -o -z "$model" -o -z "$brief" ] && { echo "usage: open-session.sh <name> <model> <brief-path> [repo-dir] [master-name]"; exit 2; }
+dir=${MASTER_STATE_DIR:-${0:A:h}/state}; mkdir -p $dir
+source ${0:A:h}/perf-event.sh 2>/dev/null || perf_event() { return 0; }   # events.log for perf-report.sh; never affects output or exit code
+pgrep -f "claude -n $name( |\$)" >/dev/null && { perf_event failed $name "name already running"; echo "FAILED $name: a session with that name is already running"; exit 1; }
+# Session limits PER PROJECT + machine check (Andy 03/12: "Mỗi dự án phải có tối thiểu 1 session chứ. Tối đa 4.
+# Check hiệu năng của máy trước khi cho phép mở session"; replaces the old global max of 02/12).
+# Project = the folder holding the repo's git common dir (worktrees of one repo = one project), else the repo folder itself.
+# Running = registered windows (windows.log) whose tty still runs claude, mapped to a project through repos.log.
+#   - project at its max ($MASTER_MAX_SESSIONS, else "Max sessions: N" in the profile, else 4) → "QUEUED <name> (n/max running in <project>)".
+#   - machine check (perf_check below): CPU idle %, memory free %, swap free MB.
+#       first session of a project (0 running): opens unless the machine is CRITICAL (memory free < 10% or swap free < 256 MB).
+#       2nd..max: opens only if NOT BUSY (CPU idle ≥ 25%, memory free ≥ 20%, swap free ≥ 512 MB).
+#     Blocked → "QUEUED <name> (machine busy: …)", exit 3. Thresholds: MASTER_MIN_IDLE / MASTER_MIN_MEM / MASTER_MIN_SWAP_MB /
+#     MASTER_CRIT_MEM / MASTER_CRIT_SWAP_MB. MASTER_PERF="<idle> <memfree%> <swapfreeMB>" fakes the readings (tests).
+# --force skips the project max and the busy check (Andy's explicit P0 only), never the critical check or the repo lock.
+force=0; [ "$6" = "--force" ] && force=1
+repo=${repo:A}
+project_of() { local c; c=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && { c=${c:A}; [[ ${c:t} = .git ]] && echo ${c:h} || echo $c; } || echo ${1:A}; }
+proj=$(project_of $repo)
+max=${MASTER_MAX_SESSIONS:-$(grep -Eo 'Max sessions: *[0-9]+' $repo/.claude/master-profile.md 2>/dev/null | grep -Eo '[0-9]+' | head -1)}; max=${max:-4}
+running=0
+if [ -f $dir/windows.log ]; then
+  while read wid tty sname; do
+    ps -t ${tty#/dev/} -o command= 2>/dev/null | grep -q "claude -n" || continue
+    srepo=$(awk -v n="$sname" '$1==n {print $2}' $dir/repos.log 2>/dev/null | tail -1)
+    [ -n "$srepo" ] && [ "$(project_of $srepo)" = "$proj" ] && running=$((running+1))
+  done < $dir/windows.log
+fi
+running=${MASTER_FAKE_RUNNING:-$running}  # tests only
+if [ $force -eq 0 ] && [ $running -ge $max ]; then perf_event queued $name "$running/$max running in ${proj:t}"; echo "QUEUED $name ($running/$max running in ${proj:t})"; exit 3; fi
+# Machine-wide (Andy 04/12 15:03: "hay có dấu hiệu quá tải máy, iterminal session hay bị đơ"): the per-project max let 4 + 4 sessions
+# of two projects run at once. Also counted now: every `claude` process on the Mac (all projects + Andy's own) against
+# $MASTER_MACHINE_MAX (default 6), and macOS's own memory-pressure level (kern.memorystatus_vm_pressure_level: 1 normal, 2 warn, 4 critical).
+perf_check() {  # prints nothing when OK, else the reason
+  local idle mem swap claudes level
+  if [ -n "$MASTER_PERF" ]; then read idle mem swap claudes level <<< "$MASTER_PERF"; else
+    claudes=$(pgrep -x claude | wc -l | tr -d ' ')
+    level=$(sysctl -n kern.memorystatus_vm_pressure_level 2>/dev/null)
+    idle=$(top -l 2 -n 0 -s 1 | grep "CPU usage" | tail -1 | grep -Eo '[0-9.]+% idle' | grep -Eo '^[0-9]+')
+    mem=$(memory_pressure 2>/dev/null | grep -Eo 'free percentage: [0-9]+' | grep -Eo '[0-9]+$')
+    swap=$(sysctl -n vm.swapusage | grep -Eo 'free = [0-9.]+M' | grep -Eo '[0-9]+' | head -1)
+    # no swap file yet (fresh boot: total = 0.00M) is not a full swap
+    sysctl -n vm.swapusage | grep -Eq 'total = 0(\.0+)?M' && swap=99999
+    # macOS grows swap on demand: total 0 (fresh boot) is no swap pressure, not "0 MB free".
+    [ "$(sysctl -n vm.swapusage | grep -Eo 'total = [0-9.]+M' | grep -Eo '[0-9]+' | head -1)" = 0 ] && swap=99999
+  fi
+  idle=${idle:-100}; mem=${mem:-100}; swap=${swap:-99999}; claudes=${claudes:-0}; level=${level:-1}
+  local r=()
+  if [ "$1" = critical ]; then
+    [ $mem -lt ${MASTER_CRIT_MEM:-10} ] && r+=("memory free ${mem}%")
+    [ $swap -lt ${MASTER_CRIT_SWAP_MB:-256} ] && r+=("swap free ${swap}MB")
+    [ $level -ge 4 ] && r+=("memory pressure critical")
+  else
+    [ $idle -lt ${MASTER_MIN_IDLE:-25} ] && r+=("CPU idle ${idle}%")
+    [ $mem -lt ${MASTER_MIN_MEM:-20} ] && r+=("memory free ${mem}%")
+    [ $swap -lt ${MASTER_MIN_SWAP_MB:-512} ] && r+=("swap free ${swap}MB")
+    [ $level -ge 2 ] && r+=("memory pressure warn")
+    [ $claudes -ge ${MASTER_MACHINE_MAX:-6} ] && r+=("$claudes claude sessions on this Mac (max ${MASTER_MACHINE_MAX:-6})")
+  fi
+  echo ${(j:, :)r}
+}
+why=$(perf_check critical)
+[ -z "$why" ] && [ $running -gt 0 ] && [ $force -eq 0 ] && why=$(perf_check busy)
+[ -n "$why" ] && { perf_event queued $name "machine busy: $why"; echo "QUEUED $name (machine busy: $why)"; exit 3; }
+# One live session per repo folder (Andy 03/12: "đảm bảo các session không bị xung đột với nhau"): two sessions in one checkout
+# switch branches and commit under each other. state/repos.log holds "<name> <repo>". A repo whose live holder still runs
+# `claude -n <holder>` → "QUEUED <name> (repo held by <holder>)", exit 3, even with --force. A project whose sessions each make
+# their own git worktree sets MASTER_SHARED_REPO=1 to skip this check.
+if [ -z "$MASTER_SHARED_REPO" ] && [ -f $dir/repos.log ]; then
+  while read hname hrepo; do
+    [ "$hrepo" = "$repo" ] || continue
+    pgrep -f "claude -n $hname( |\$)" >/dev/null && { perf_event queued $name "repo held by $hname"; echo "QUEUED $name (repo held by $hname)"; exit 3; }
+  done < $dir/repos.log
+fi
+launcher=$dir/launch-$name.sh
+cat > $launcher <<EOF
+#!/bin/zsh -l
+cd ${(q)repo} || exit 1
+# Opened from master's own shell (Terminal.app / screen fallback) the session would inherit master's CLAUDE_* variables and
+# run as a child: no transcript, not reachable by SendMessage (04/12). Start it clean.
+unset -m 'CLAUDE*'
+exec claude -n $name --model $model --permission-mode bypassPermissions 'Đọc và làm theo $brief . Cần hỏi gì thì hỏi master (SendMessage tới "$master"), không hỏi Andy. Câu hỏi thuộc phần việc của session khác (file nó giữ, xem board Sessions) → dùng ListAgents tìm session theo tên trên board rồi SendMessage hỏi thẳng nó, báo master một dòng. Không sửa file session khác đang giữ. Xong thì báo master.'
+EOF
+chmod +x $launcher
+wait_claude() {
+  line=""
+  for i in {1..${MASTER_START_WAIT:-30}}; do
+    line=$(ps -axo pid=,tty=,command= | grep -E "claude -n $name( |\$)" | grep -v grep | head -1)
+    [ -n "$line" ] && return 0; sleep 1
+  done
+  return 1
+}
+register() {
+  tty=/dev/${${(z)line}[2]}
+  echo "$1 $tty $name" >> $dir/windows.log
+  echo "$name $repo" >> $dir/repos.log
+  perf_event opened $name "$2"
+  echo "opened $name ($2 $1, $tty)"; exit 0
+}
+# DEFAULT: no window at all (Andy 04/12 15:03 "quá tải máy, iterminal session hay bị đơ"). macOS reports of 04/12: iTerm's single
+# main thread at 99 % CPU for 90 s redrawing (08:18, every Claude window repaints its spinner/stream), a 22 s hang on quit (08:52),
+# AppleScript hung from 00:45. A detached GNU screen (built into macOS) gives claude a terminal with nothing drawn, no AppleScript and
+# no "close window?" dialog; the session is still listed by ListAgents and answers SendMessage (probe 04/12 15:05).
+# Andy looks at one with `screen -r <name>` (detach again: Ctrl-A then D). MASTER_UI=iterm restores the old iTerm window.
+if [ "${MASTER_UI:-screen}" = screen ]; then
+  ${MASTER_SCREEN:-screen} -U -dmS $name env TERM=xterm-256color $launcher
+  wait_claude && register screen "screen"
+  ${MASTER_SCREEN:-screen} -S $name -X quit >/dev/null 2>&1
+  perf_event failed $name "claude did not start in screen"
+  echo "FAILED $name: claude did not start in screen (launcher $launcher)"; exit 1
+fi
+# iTerm2 can stop answering AppleScript (04/12: a modal "close window?" dialog left after sessions were stopped by pid hung every
+# osascript call for hours). So every osascript call has a time limit, the window runs the launcher as its command (the window
+# closes by itself when claude exits: no shell left behind, no close dialog), and when iTerm does not answer or claude does not
+# start, the session opens in Terminal.app via `open` (no AppleScript at all).
+osa() { timeout ${MASTER_OSA_TIMEOUT:-15} ${MASTER_OSASCRIPT:-osascript} "$@"; }
+wid=$(osa -e "tell application \"iTerm2\"
+  set w to (create window with default profile command \"$launcher\")
+  return id of w
+end tell" 2>/dev/null)
+if [ -n "$wid" ]; then
+  wait_claude && register $wid "iTerm window"
+  osa -e "tell application \"iTerm2\" to close (first window whose id is $wid)" >/dev/null 2>&1
+fi
+cmd=$dir/launch-$name.command; cp $launcher $cmd; chmod +x $cmd
+${MASTER_OPEN:-open} -a Terminal $cmd && wait_claude && register terminal "Terminal.app"
+perf_event failed $name "claude did not start (iTerm/Terminal)"
+echo "FAILED $name: claude did not start (iTerm${wid:+ window $wid}${wid:- not answering}, then Terminal.app; launcher $launcher)"; exit 1

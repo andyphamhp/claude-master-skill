@@ -1,0 +1,44 @@
+#!/bin/zsh
+# Created by Andy
+# Run a HEAVY command (full test suite, xcodebuild, simulator run, bundle build, headless-Chrome walk) through a machine-wide
+# slot limit, at lower CPU priority. Why (Andy 04/12 15:03: "sau khi dùng hay có dấu hiệu quá tải máy, iterminal session hay bị đơ";
+# 24/11: parallel suites from several sessions pushed the load to 200+ on this 10-core Mac): sessions of every project ran their
+# suites at once. Now at most $MASTER_HEAVY_SLOTS (default 2) heavy jobs run on the whole machine; the rest wait their turn.
+# Usage: heavy.sh <command> [args…]      → runs it, exit code = the command's exit code
+#        heavy.sh --status                → one line: "heavy <busy>/<slots>: <pid label>, …"
+# Waits at most $MASTER_HEAVY_WAIT seconds (default 3600) for a slot, then exits 75 with "heavy: no slot after …" (never runs unlimited).
+# A slot is a dir slot-<n> holding the owner pid; a slot whose pid is gone is free (crashed jobs never hold a slot).
+dir=${MASTER_STATE_DIR:-${0:A:h}/state}/heavy; mkdir -p $dir
+slots=${MASTER_HEAVY_SLOTS:-2}
+source ${0:A:h}/perf-event.sh 2>/dev/null || perf_event() { return 0; }   # events.log for perf-report.sh; never affects output or exit code
+if [ "$1" = --status ]; then
+  busy=(); for s in $dir/slot-*(N); do p=$(<$s/pid 2>/dev/null); kill -0 ${p:-0} 2>/dev/null && busy+=("$p ${$(<$s/label 2>/dev/null):0:40}"); done
+  echo "heavy ${#busy}/$slots${busy:+: ${(j:, :)busy}}"; exit 0
+fi
+[ $# -eq 0 ] && { echo "usage: heavy.sh <command> [args…] | --status"; exit 2; }
+mine=""
+take() {
+  local i s p
+  for i in {1..$slots}; do
+    s=$dir/slot-$i
+    if mkdir $s 2>/dev/null; then echo $$ > $s/pid; echo "$*" > $s/label; mine=$s; return 0; fi
+    p=$(<$s/pid 2>/dev/null)
+    # stale: owner gone (or the pid file never got written and the dir is older than a minute)
+    if { [ -n "$p" ] && ! kill -0 $p 2>/dev/null; } || { [ -z "$p" ] && [ -n "$(find $s -maxdepth 0 -mmin +1 2>/dev/null)" ]; }; then
+      rm -rf $s; mkdir $s 2>/dev/null && { echo $$ > $s/pid; echo "$*" > $s/label; mine=$s; return 0; }
+    fi
+  done
+  return 1
+}
+trap '[ -n "$mine" ] && rm -rf $mine' EXIT INT TERM HUP
+waited=0; max=${MASTER_HEAVY_WAIT:-3600}; said=0
+until take "$@"; do
+  [ $said = 0 ] && { echo "heavy: waiting for a slot ($($0 --status))" >&2; said=1; }
+  [ $waited -ge $max ] && { echo "heavy: no slot after ${max}s ($($0 --status))" >&2; exit 75; }
+  sleep 5; waited=$((waited+5))
+done
+# nice 10: the job yields CPU to the UI (WindowServer, iTerm, Claude TUIs) and to interactive work; it is not throttled when the Mac is idle.
+lbl=${${(j: :)@}:0:60}; t0=$(date +%s); perf_event heavy-start "$lbl" "waited ${waited}s"
+nice -n ${MASTER_HEAVY_NICE:-10} "$@"; rc=$?
+perf_event heavy-end "$lbl" "$(( $(date +%s) - t0 ))s exit $rc"
+exit $rc
