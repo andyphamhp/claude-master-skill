@@ -207,6 +207,10 @@ việc cho master trên máy kia". One **lead** master per project (talks to And
 each other machine runs a **site** master that takes work only from the lead. The profile's `## Machines` table says which is which
 (hostname from `scutil --get LocalHostName` → role, master name, what data that machine has); a host not in the table → ask Andy.
 
+The skill itself is the private repo `andyphamhp/claude-master-skill`, cloned at `~/.claude/skills/master` on every machine (`state/` stays
+per machine, never in git). Only the lead changes the skill: commit + push, then tell each site master `skill: git pull @<hash>`; the site
+master runs `git -C ~/.claude/skills/master pull --ff-only` and `tests/run.sh`, and replies with the `ok <n>` line.
+
 **Lead master** (as everything above, plus):
 - Plans per machine: an item goes to the machine that has its data (e.g. FP / SchüCal files only on one Mac) and free slots.
 - Briefs a site master, never the site's own implementer sessions: write the brief in the repo, push, then SendMessage the site
