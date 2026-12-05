@@ -113,7 +113,7 @@ For each request (pasted by Andy, read from the channel, or reported by a sessio
   - **Min 1:** a project with no running session may always open one, unless the machine is critical (memory free < 10% or swap free < 256 MB).
   - **Max 4:** at most `Max sessions: N` per project (from the profile; default 4) → `QUEUED <item> (n/max running in <project>)`.
   - **Machine check** before the 2nd..4th session of a project: CPU idle ≥ 25%, memory free ≥ 20%, swap free ≥ 512 MB, macOS memory
-    pressure normal, and fewer than `MASTER_MACHINE_MAX` (default 6) BUSY `claude` processes on the whole Mac (CPU ≥ `MASTER_BUSY_CPU`, default 1 %;
+    pressure normal, and fewer than `MASTER_MACHINE_MAX` (default 6) BUSY `claude` processes on the whole Mac (CPU ≥ `MASTER_BUSY_CPU`, default 5 %: an idle claude tab sits at 1–4 %;
     idle sessions do not count — Andy 05/12: "thế này mà lại không cho mở thêm session", iTek was queued on a light Mac, 81 % RAM free, because
     idle sessions of other projects filled the count), else
     `QUEUED <item> (machine busy: …)`. Critical (blocks even the 1st session and `--force`): memory free < 10 %, swap free < 256 MB or

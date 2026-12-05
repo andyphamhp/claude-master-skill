@@ -52,7 +52,7 @@ perf_check() {  # prints nothing when OK, else the reason
   if [ -n "$MASTER_PERF" ]; then read idle mem swap claudes level <<< "$MASTER_PERF"; else
     # Only BUSY claude processes count (Andy 05/12: idle sessions of other projects blocked iTek on a light machine; 81% RAM free, load 2.5/10).
     pids=$(pgrep -x claude | paste -sd, -)
-    claudes=$( [ -n "$pids" ] && ps -o %cpu= -p "$pids" | awk -v t="${MASTER_BUSY_CPU:-1}" '$1+0 >= t {n++} END{print n+0}' || echo 0)
+    claudes=$( [ -n "$pids" ] && ps -o %cpu= -p "$pids" | awk -v t="${MASTER_BUSY_CPU:-5}" '$1+0 >= t {n++} END{print n+0}' || echo 0)
     level=$(sysctl -n kern.memorystatus_vm_pressure_level 2>/dev/null)
     idle=$(top -l 2 -n 0 -s 1 | grep "CPU usage" | tail -1 | grep -Eo '[0-9.]+% idle' | grep -Eo '^[0-9]+')
     mem=$(memory_pressure 2>/dev/null | grep -Eo 'free percentage: [0-9]+' | grep -Eo '[0-9]+$')
