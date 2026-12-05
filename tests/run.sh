@@ -102,7 +102,7 @@ check "sweep skips Terminal entries, no osascript" '[ "$out" = "swept 0, orphans
 # Machine-wide limit + memory pressure (Andy 04/12 15:03 "quá tải máy"): busy check only, the first session of a project still opens.
 prC=$(mktemp -d)
 out=$(MASTER_SHARED_REPO=1 MASTER_FAKE_RUNNING=1 MASTER_PERF="90 50 4000 6 1" $skill/open-session.sh probe-mm-$$ sonnet /dev/null $prC 2>&1); rc=$?
-check "2nd session with 6 claude on the Mac → busy" '[ $rc = 3 ] && [[ $out == *"6 claude sessions on this Mac (max 6)"* ]]'
+check "2nd session with 6 busy claude on the Mac → busy" '[ $rc = 3 ] && [[ $out == *"6 busy claude sessions on this Mac (max 6)"* ]]'
 out=$(MASTER_SHARED_REPO=1 MASTER_FAKE_RUNNING=1 MASTER_PERF="90 50 4000 2 2" $skill/open-session.sh probe-mw-$$ sonnet /dev/null $prC 2>&1); rc=$?
 check "2nd session under memory pressure warn → busy" '[ $rc = 3 ] && [[ $out == *"memory pressure warn"* ]]'
 out=$(MASTER_SHARED_REPO=1 MASTER_PERF="90 50 4000 0 4" $skill/open-session.sh probe-mp-$$ sonnet /dev/null $prC master --force 2>&1); rc=$?

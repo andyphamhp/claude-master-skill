@@ -113,7 +113,9 @@ For each request (pasted by Andy, read from the channel, or reported by a sessio
   - **Min 1:** a project with no running session may always open one, unless the machine is critical (memory free < 10% or swap free < 256 MB).
   - **Max 4:** at most `Max sessions: N` per project (from the profile; default 4) → `QUEUED <item> (n/max running in <project>)`.
   - **Machine check** before the 2nd..4th session of a project: CPU idle ≥ 25%, memory free ≥ 20%, swap free ≥ 512 MB, macOS memory
-    pressure normal, and fewer than 6 `claude` processes on the whole Mac (every project + Andy's own; `MASTER_MACHINE_MAX`), else
+    pressure normal, and fewer than `MASTER_MACHINE_MAX` (default 6) BUSY `claude` processes on the whole Mac (CPU ≥ `MASTER_BUSY_CPU`, default 1 %;
+    idle sessions do not count — Andy 05/12: "thế này mà lại không cho mở thêm session", iTek was queued on a light Mac, 81 % RAM free, because
+    idle sessions of other projects filled the count), else
     `QUEUED <item> (machine busy: …)`. Critical (blocks even the 1st session and `--force`): memory free < 10 %, swap free < 256 MB or
     memory pressure critical. `open-session.sh` does all checks itself. (macOS load average is not used: Spotlight and I/O inflate it.)
   - **Heavy jobs share 2 slots per machine** (24/11: parallel suites pushed the load past 200). Every brief says: run full test suites,
@@ -185,6 +187,13 @@ For each request (pasted by Andy, read from the channel, or reported by a sessio
   `git status` has no strays, in the session's worktree too; the done file lists each test command with
   its exit code; the evidence images exist; a reviewer session/agent is named. Master does NOT re-run test suites or review code.
   Any miss → send it back with the reason and log a bounce.
+- **Idle sessions get closed — the principle** (Andy 05/12: "nguyên tắc là các session rảnh thì cần phải đóng lại", "cần phải đóng các
+  session khi xong việc chứ"). A session master opened lives only while it has work: research, read-only, prereq and landing sessions too
+  (05/12: `itek-asc` committed its report and its screen stayed alive while `itek-split` sat QUEUED). In the same turn a done report
+  arrives: verify, accept, close (below). Every master turn ends with no idle session of its own left open: run `close-session.sh --sweep`
+  and check `screen -ls` / `ListAgents` for sessions of this project with nothing in flight. Before writing `QUEUED … (machine busy)`, first
+  close this project's finished or idle sessions and retry `open-session.sh` once. Sessions of other projects or Andy's own terminal tabs:
+  never close them; name the idle ones to Andy (project, age) in one line.
 - **Close finished sessions.** Once a done report is verified and accepted, nothing else is queued for that session, it holds no
   open question, Andy action or scheduled recheck, and its worktree is clean (evidence copied out first; `git -C <wt> status --ignored
   --short` checked), remove its row from the board and start the top Queued row. A screen or iTerm session: `~/.claude/skills/master/close-session.sh <name>` (sends `/exit`, waits; a screen that will not exit is

@@ -50,7 +50,9 @@ if [ $force -eq 0 ] && [ $running -ge $max ]; then perf_event queued $name "$run
 perf_check() {  # prints nothing when OK, else the reason
   local idle mem swap claudes level
   if [ -n "$MASTER_PERF" ]; then read idle mem swap claudes level <<< "$MASTER_PERF"; else
-    claudes=$(pgrep -x claude | wc -l | tr -d ' ')
+    # Only BUSY claude processes count (Andy 05/12: idle sessions of other projects blocked iTek on a light machine; 81% RAM free, load 2.5/10).
+    pids=$(pgrep -x claude | paste -sd, -)
+    claudes=$( [ -n "$pids" ] && ps -o %cpu= -p "$pids" | awk -v t="${MASTER_BUSY_CPU:-1}" '$1+0 >= t {n++} END{print n+0}' || echo 0)
     level=$(sysctl -n kern.memorystatus_vm_pressure_level 2>/dev/null)
     idle=$(top -l 2 -n 0 -s 1 | grep "CPU usage" | tail -1 | grep -Eo '[0-9.]+% idle' | grep -Eo '^[0-9]+')
     mem=$(memory_pressure 2>/dev/null | grep -Eo 'free percentage: [0-9]+' | grep -Eo '[0-9]+$')
@@ -71,7 +73,7 @@ perf_check() {  # prints nothing when OK, else the reason
     [ $mem -lt ${MASTER_MIN_MEM:-20} ] && r+=("memory free ${mem}%")
     [ $swap -lt ${MASTER_MIN_SWAP_MB:-512} ] && r+=("swap free ${swap}MB")
     [ $level -ge 2 ] && r+=("memory pressure warn")
-    [ $claudes -ge ${MASTER_MACHINE_MAX:-6} ] && r+=("$claudes claude sessions on this Mac (max ${MASTER_MACHINE_MAX:-6})")
+    [ $claudes -ge ${MASTER_MACHINE_MAX:-6} ] && r+=("$claudes busy claude sessions on this Mac (max ${MASTER_MACHINE_MAX:-6})")
   fi
   echo ${(j:, :)r}
 }
