@@ -15,6 +15,13 @@ source ${0:A:h}/perf-event.sh 2>/dev/null || perf_event() { return 0; }   # even
 orphans() {
   [ -n "$MASTER_NO_ORPHANS" ] && { echo 0; return; }
   local pids=(${(f)"$(ps -axo pid=,ppid=,user=,command= | awk -v u=$USER '$2==1 && $3==u && ($0 ~ /--headless/ || $0 ~ /vitest|tinypool/) {print $1}')"})
+  # Orphan python left in a Claude scratchpad (06/12 Mac 2: a closed session's python ran at 95 % CPU for 4 h): ppid 1, this user,
+  # running ≥ 1 h, cwd under /private/tmp/claude-*. Never a process with a live parent.
+  local p cwd
+  for p in ${(f)"$(ps -axo pid=,ppid=,user=,etime=,command= | awk -v u=$USER '$2==1 && $3==u && $4 ~ /(-|[0-9]+:[0-9]+:[0-9]+)/ && $0 ~ /[Pp]ython/ {print $1}')"}; do
+    cwd=$(lsof -a -p $p -d cwd -Fn 2>/dev/null | sed -n 's/^n//p')
+    [[ $cwd == /private/tmp/claude-* || $cwd == /tmp/claude-* ]] && pids+=($p)
+  done
   [ ${#pids} -gt 0 ] && kill ${pids[@]} 2>/dev/null
   echo ${#pids}
 }

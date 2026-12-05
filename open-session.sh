@@ -14,6 +14,7 @@
 name=$1; model=$2; brief=$3; repo=${4:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}; master=${5:-${MASTER_NAME:-master}}
 [ -z "$name" -o -z "$model" -o -z "$brief" ] && { echo "usage: open-session.sh <name> <model> <brief-path> [repo-dir] [master-name]"; exit 2; }
 dir=${MASTER_STATE_DIR:-${0:A:h}/state}; mkdir -p $dir
+skill_dir=${0:A:h}
 # Per-machine limits (state/machine.env, not in git; see heavy.sh): fill unset MASTER_* vars, e.g. MASTER_MACHINE_MAX.
 [ -f $dir/machine.env ] && while IFS='=' read k v; do [[ $k =~ ^MASTER_[A-Z_]+$ ]] && [ -z "${(P)k}" ] && export $k=$v; done < $dir/machine.env
 source ${0:A:h}/perf-event.sh 2>/dev/null || perf_event() { return 0; }   # events.log for perf-report.sh; never affects output or exit code
@@ -69,7 +70,10 @@ perf_check() {  # prints nothing when OK, else the reason
     [ $swap -lt ${MASTER_CRIT_SWAP_MB:-256} ] && r+=("swap free ${swap}MB")
     [ $level -ge 4 ] && r+=("memory pressure critical")
   else
-    [ $idle -lt ${MASTER_MIN_IDLE:-25} ] && r+=("CPU idle ${idle}%")
+    # A busy heavy.sh slot explains the low idle and queues its own heavy work (06/12 Mac 2: one vitest blocked every new session);
+    # then the CPU check is skipped, memory / swap / pressure / claude count still apply.
+    local heavy_busy=0; [ -z "$MASTER_PERF" ] && heavy_busy=$($skill_dir/heavy.sh --status 2>/dev/null | awk '{split($2,a,"/"); print a[1]+0}')
+    [ ${heavy_busy:-0} -eq 0 ] && [ $idle -lt ${MASTER_MIN_IDLE:-25} ] && r+=("CPU idle ${idle}%")
     [ $mem -lt ${MASTER_MIN_MEM:-20} ] && r+=("memory free ${mem}%")
     [ $swap -lt ${MASTER_MIN_SWAP_MB:-512} ] && r+=("swap free ${swap}MB")
     [ $level -ge 2 ] && r+=("memory pressure warn")
