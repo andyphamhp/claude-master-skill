@@ -177,6 +177,22 @@ out=$(MASTER_CHECKPOINT_EVERY=2 $c tick probe-m); check "tick reaches the limit 
 printf '## In flight\n' > $cf
 out=$($c done probe-m); rc=$?; check "done lists missing sections" '[ $rc = 1 ] && [[ $out == *"missing section: ## Queued"* ]]'
 
+# checkpoint.sh site mode: a site master's queue must be on disk (Lead's tasks section + site board).
+out=$($c done probe-m bogus 2>&1); rc=$?; check "done with a bad role → usage, exit 2" '[ $rc = 2 ] && [[ $out == usage:* ]]'
+sb=$($c board probe-s); check "board path is in the state dir" '[ "$sb" = $tmp/site-board-probe-s.md ]'
+sf=$($c path probe-s)
+printf '## In flight\n## Queued\n## Waiting for Andy\n## Andy'"'"'s standing words\n## Promises to Andy\n## Resume\n' > $sf
+out=$($c done probe-s site); rc=$?; check "site done needs Lead's tasks + board" '[ $rc = 1 ] && [[ $out == *"missing section: ## Lead'"'"'s tasks"* ]] && [[ $out == *"no site board"* ]]'
+printf '## Lead'"'"'s tasks\n- sliding-fp P1 brief docs/briefs/x.md @abc queued\n- do the rollers\n' >> $sf
+printf '## Sessions\n' > $sb
+out=$($c done probe-s site); rc=$?; check "site done refuses a task line without brief + a board without Queued" '[ $rc = 1 ] && [[ $out == *"lead'"'"'s tasks must read"*"do the rollers"* ]] && [[ $out == *"site board missing table: ## Queued"* ]]'
+printf '## In flight\n## Queued\n## Waiting for Andy\n## Andy'"'"'s standing words\n## Promises to Andy\n## Resume\n## Lead'"'"'s tasks\n- sliding-fp P1 brief docs/briefs/x.md @abc queued\n' > $sf
+printf '## Sessions\n## Queued\n' > $sb
+out=$($c done probe-s site); check "site done accepts tasks + board" '[ "$out" = "checkpoint ok" ]'
+echo $$ > $tmp/master-pid-probe-s; rm -f $tmp/master-pid-probe-m
+out=$(MASTER_HOOK_PID=$$ $skill/on-compact.sh); check "hook prints the site board too" '[[ $out == "MASTER RESUME (probe-s)"* ]] && [[ $out == *"SITE BOARD"* ]]'
+rm -f $tmp/master-pid-probe-s
+
 # on-compact.sh: prints the checkpoint only under the registered master pid.
 # --mark: Andy's "máy đơ" moment lands in events.log and in the report
 mt=$(mktemp -d); out=$(MASTER_STATE_DIR=$mt MASTER_PERF_DIAG_DIRS=$mt/none $skill/perf-log.sh --mark "may do test")

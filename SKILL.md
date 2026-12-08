@@ -218,6 +218,16 @@ việc cho master trên máy kia". One **lead** master per project (talks to And
 each other machine runs a **site** master that takes work only from the lead. The profile's `## Machines` table says which is which
 (hostname from `scutil --get LocalHostName` → role, master name, what data that machine has); a host not in the table → ask Andy.
 
+**Fixed names.** The lead always runs as `claude -n <project>-lead` and each site as `claude -n <project>-site` (one per machine; a second
+site adds the host: `<project>-site-<host>`). A restarted lead takes the same name again, so a site's report never goes to a dead
+session (06/12: the lead was `schuco-6e`, the name changed on every restart and the site "replied to whoever sent the task").
+The profile's Machines table holds these names.
+
+**Landing waits for the lead's accept** (a bounce after `main` moved means reverting `main`). One item goes:
+`task:` (lead) → the site's session works on its own branch `site/<item>` → `ready:` (site) → the lead's paperwork check →
+`accept:` or `bounce:` (lead) → on accept the site lands (rebase, full gates on the exact pushed tree, ff push) → `landed:` (site).
+A rebase that changes code after the accept (a conflict) goes back to `ready:` with the new hash.
+
 The skill itself is the private repo `andyphamhp/claude-master-skill`, cloned at `~/.claude/skills/master` on every machine (`state/` stays
 per machine, never in git). Only the lead changes the skill: commit + push, then tell each site master `skill: git pull @<hash>`; the site
 master runs `git -C ~/.claude/skills/master pull --ff-only` and `tests/run.sh`, and replies with the `ok <n>` line.
@@ -225,9 +235,13 @@ master runs `git -C ~/.claude/skills/master pull --ff-only` and `tests/run.sh`, 
 **Lead master** (as everything above, plus):
 - Plans per machine: an item goes to the machine that has its data (e.g. FP / SchüCal files only on one Mac) and free slots.
 - Briefs a site master, never the site's own implementer sessions: write the brief in the repo, push, then SendMessage the site
-  master: `task: <item> P<n> brief <path> @<main hash>`. One line per task; the brief holds everything.
-- Accepts or bounces what the site master reports (the same paperwork check as "Check the report"), and keeps the board's Sessions
-  table for every machine (`<machine>/<session>` names).
+  master: `task: <item> P<n> brief <path> @<main hash>`. One line per task; the brief holds everything, and it lives in the repo,
+  never only in a message or a scratchpad.
+- On `ready:` runs the paperwork check of "Check the report" on the pushed branch (`git fetch`, `git show --stat <hash>`, the done
+  file on that branch), then sends `accept: <item> @<hash>` or `bounce: <item> <why>` and logs the bounce. Nothing lands before the
+  accept. Keeps the board's Sessions table for every machine (`<machine>/<session>` names).
+- Reads the site's fallback lines too: every start read runs `git fetch` and `git log origin/site-status -5 --format=%s` when the
+  profile has a site (see the site master's fallback below), because a site's SendMessage can fail while the lead was down.
 - Deploys stay on the lead's machine (one owner per shared target): after a site landing, the lead's deploy desk deploys.
 
 **Site master** (all of this skill, except):
@@ -235,11 +249,24 @@ master runs `git -C ~/.claude/skills/master pull --ff-only` and `tests/run.sh`, 
   tells the lead in one line). Never takes intake from Zalo / clients; never edits the board, plan, ledger or DECISIONS: it sends
   the lead the line to write.
 - Opens and closes its own implementer sessions with open-session.sh / close-session.sh on its machine (its own max sessions and
-  machine checks), answers their questions, checks their done files, lands to main (rebase, full gates on the exact pushed tree,
-  ff push) when the profile allows it, never deploys.
-- Reports to the lead, one line each: `start: <item> @<base>`, `question: <item> …`, `landed: <item> main @<hash>, done file <path>`,
-  `blocked: <item> <exact error>`, `idle: <n> free slots`. Sends `idle` whenever a slot frees and nothing is queued for it.
-- Its own heartbeat, checkpoint and on-compact hook work the same; its checkpoint's standing words also quote the lead's tasks.
+  machine checks), answers their questions, checks their done files, pushes the item's branch, and lands to main only after the
+  lead's `accept:` (rebase, full gates on the exact pushed tree, ff push) when the profile allows it, never deploys.
+- **Keeps its own queue on disk, never only in its context** (05-06/12: Mac 2's queued briefs lived only in its scratchpad, so a
+  stop or a compaction lost them). The site board is `checkpoint.sh board <master>` (in `state/`, per machine): two tables,
+  **Sessions** (name · item · branch · files held · started · last proof) and **Queued** (priority · item · brief path · why it waits ·
+  queued at). Updated in the same turn as every `task:`, launch, `ready:`, `landed:` and close. A brief the site writes itself (a
+  split of the lead's task) is committed on the item's branch and pushed before its session starts.
+- Reports to the lead, one line each: `start: <item> @<base>`, `question: <item> …`, `ready: <item> branch site/<item> @<hash>, done
+  file <path>`, `landed: <item> main @<hash>`, `blocked: <item> <exact error>`, `idle: <n> free slots`. Sends `idle` whenever a slot
+  frees and nothing is queued for it.
+- **Fallback when the lead does not answer.** If a SendMessage to the lead fails (no such session, Remote Control down), the site
+  appends the same line to `site-status.log` on the branch `site-status` (an orphan branch, never merged), commits and pushes it, and
+  keeps working on what is not blocked. It retries the SendMessage on its next heartbeat; a `ready:` item stays unlanded until an
+  `accept:` arrives.
+- Its own heartbeat, checkpoint and on-compact hook work the same. Its checkpoint adds a `## Lead's tasks` section (one line per
+  task: `- <item> P<n> brief <path> @<hash> — <state>`; the standing words stay Andy's own quotes only), and it closes the
+  checkpoint with `checkpoint.sh done <master> site`, which also checks the site board. After a compaction the hook prints the
+  checkpoint and the site board.
 
 ## Talking to Andy
 
@@ -342,7 +369,7 @@ Keep the board under ~150 lines: when it grows past that, move finished rows to 
 
 ## Scripts and their tests
 
-`open-session.sh`, `close-session.sh` (and `--sweep`), `heavy.sh`, `checkpoint.sh` (tick / path / done), `on-compact.sh` (SessionStart hook), `perf-log.sh` / `perf-report.sh` (machine health, below; `perf-event.sh` is the sourced event helper) keep their state in `state/` (`windows.log`, launchers); `MASTER_STATE_DIR`
+`open-session.sh`, `close-session.sh` (and `--sweep`), `heavy.sh`, `checkpoint.sh` (tick / path / board / done, `done … site` for a site master), `on-compact.sh` (SessionStart hook), `perf-log.sh` / `perf-report.sh` (machine health, below; `perf-event.sh` is the sourced event helper) keep their state in `state/` (`windows.log`, launchers); `MASTER_STATE_DIR`
 overrides it (tests use a temp dir). After changing a script or a script command in this file, run
 `~/.claude/skills/master/tests/run.sh` (syntax, usage, sweep on a fake registry, and every script command quoted here exists);
 it prints `ok <n>` or the failures and exits non-zero on any failure.

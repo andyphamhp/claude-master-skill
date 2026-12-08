@@ -16,6 +16,8 @@ for f in $dir/master-pid-*(N); do
     echo "Read and follow this checkpoint (written by master before the compaction), then the profile; grep the Andy-source file"
     echo "before treating anything as Andy's words."
     echo; [ -f $cp ] && cat $cp || echo "(no checkpoint file $cp: run the 5 start reads)"
+    sb=$dir/site-board-$m.md
+    [ -f $sb ] && { echo; echo "SITE BOARD ($sb):"; cat $sb; }
     exit 0
   fi
 done
