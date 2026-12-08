@@ -27,8 +27,10 @@ orphans() {
   # now, the session that started it is gone for sure → kill. Otherwise its session may still be alive → never killed, only
   # reported as a suspect (pid, age, cwd) so master can name it to Andy.
   local p cwd age line
-  local oldest=${MASTER_CLAUDE_OLDEST:-$(ps -axo etime=,comm= | awk '$2 ~ /(^|\/)claude$/ {print $1}' | while read e; do etime_s $e; done | sort -n | tail -1)}
-  oldest=${oldest:-0}
+  # claude found by its command (a native binary by name or full versions path, or node running claude-code's cli.js)
+  local oldest=${MASTER_CLAUDE_OLDEST:-$(ps -axo etime=,command= | awk '{e=$1; $1=""} $0 ~ /(^|[ \/])claude( |$)|claude-code\/cli\.js|\/claude\/versions\// {print e}' | while read e; do etime_s $e; done | sort -n | tail -1)}
+  # no claude process found = nothing can be proven orphaned: kill nothing, report suspects only (08/12 review)
+  oldest=${oldest:-999999999}
   for line in ${(f)"$(ps -axo pid=,ppid=,user=,etime=,command= | awk -v u=$USER '$2==1 && $3==u && $0 ~ /[Pp]ython/ {print $1, $4}')"}; do
     p=${line%% *}; age=$(etime_s ${line#* })
     [ $age -ge ${MASTER_ORPHAN_MIN_AGE:-3600} ] || continue
