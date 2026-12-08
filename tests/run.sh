@@ -177,6 +177,16 @@ out=$(MASTER_CHECKPOINT_EVERY=2 $c tick probe-m); check "tick reaches the limit 
 printf '## In flight\n' > $cf
 out=$($c done probe-m); rc=$?; check "done lists missing sections" '[ $rc = 1 ] && [[ $out == *"missing section: ## Queued"* ]]'
 
+# profile.sh: the main checkout's profile wins over a worktree's stale copy; a plain folder uses its own; none → exit 1.
+pm=$(mktemp -d); git -C $pm init -q; mkdir -p $pm/.claude; echo main > $pm/.claude/master-profile.md
+git -C $pm add -A; git -C $pm -c user.email=t@t -c user.name=t commit -qm init; pw=$pm-wt; git -C $pm worktree add -q $pw 2>/dev/null
+echo stale > $pw/.claude/master-profile.md
+out=$($skill/profile.sh $pw); check "profile.sh: worktree reads the main checkout's profile" '[ "$out" = ${pm:A}/.claude/master-profile.md ]'
+pf=$(mktemp -d); mkdir -p $pf/.claude; : > $pf/.claude/master-profile.md
+out=$($skill/profile.sh $pf); check "profile.sh: a folder that is not a repo uses its own" '[ "$out" = ${pf:A}/.claude/master-profile.md ]'
+pn=$(mktemp -d); out=$($skill/profile.sh $pn); rc=$?; check "profile.sh: none → no profile, exit 1" '[ $rc = 1 ] && [ "$out" = "no profile" ]'
+rm -rf $pm $pw $pf $pn
+
 # checkpoint.sh site mode: a site master's queue must be on disk (Lead's tasks section + site board).
 out=$($c done probe-m bogus 2>&1); rc=$?; check "done with a bad role → usage, exit 2" '[ $rc = 2 ] && [[ $out == usage:* ]]'
 sb=$($c board probe-s); check "board path is in the state dir" '[ "$sb" = $tmp/site-board-probe-s.md ]'

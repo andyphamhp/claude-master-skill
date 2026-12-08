@@ -34,7 +34,7 @@ force=0; [ "$6" = "--force" ] && force=1
 repo=${repo:A}
 project_of() { local c; c=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && { c=${c:A}; [[ ${c:t} = .git ]] && echo ${c:h} || echo $c; } || echo ${1:A}; }
 proj=$(project_of $repo)
-max=${MASTER_MAX_SESSIONS:-$(grep -Eo 'Max sessions: *[0-9]+' $repo/.claude/master-profile.md 2>/dev/null | grep -Eo '[0-9]+' | head -1)}; max=${max:-4}
+max=${MASTER_MAX_SESSIONS:-$(grep -Eo 'Max sessions: *[0-9]+' $(${0:A:h}/profile.sh $repo) 2>/dev/null | grep -Eo '[0-9]+' | head -1)}; max=${max:-4}
 running=0
 if [ -f $dir/windows.log ]; then
   while read wid tty sname; do

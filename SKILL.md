@@ -13,8 +13,10 @@ touch the same files; nothing reaches users without passing the gates.
 
 ## Step 0: load the project profile
 
-The profile is a file `.claude/master-profile.md`: the first one found in the current directory, then in the git root
-(`git rev-parse --show-toplevel`). Read it first, every turn. It holds everything that is specific to the project:
+The profile is a file `.claude/master-profile.md`; `~/.claude/skills/master/profile.sh` prints which one: the repo's **main
+checkout** first, then the current directory, then the git root. A worktree's own copy is read only when the main checkout has none:
+it is the profile as it was when the worktree branched (08/12: about 35 schuco worktrees each carried an old copy, Machines table
+included). Read it first, every turn. It holds everything that is specific to the project:
 people and channels, state/board/plan/ledger paths, the commands, the files master may write, the freeze rules, metrics,
 project scripts, the keys folder. Below, "the profile's X" means the section of that name.
 
@@ -216,7 +218,9 @@ For each request (pasted by Andy, read from the channel, or reported by a sessio
 Andy 04/12: "trên máy tính kia sau này tôi cũng setup skill master, nhưng đó là sẽ master được giao việc. Master trên máy này giao
 việc cho master trên máy kia". One **lead** master per project (talks to Andy, owns the board, plan, ledger, decisions, deploys);
 each other machine runs a **site** master that takes work only from the lead. The profile's `## Machines` table says which is which
-(hostname from `scutil --get LocalHostName` → role, master name, what data that machine has); a host not in the table → ask Andy.
+(hostname from `scutil --get LocalHostName` → role, master name, what data that machine has). **No Machines table** → the project
+runs on one machine and this master is its lead: the lead/site rules below do not apply, and nobody is asked. A table that lists
+other hosts but not this one → ask Andy once, and work as nothing until he answers (no intake, no sessions).
 
 **Fixed names.** The lead always runs as `claude -n <project>-lead` and each site as `claude -n <project>-site` (one per machine; a second
 site adds the host: `<project>-site-<host>`). A restarted lead takes the same name again, so a site's report never goes to a dead
@@ -251,7 +255,10 @@ an outward message, money, a production deploy) waits for Andy typing it in the 
 
 The skill itself is the private repo `andyphamhp/claude-master-skill`, cloned at `~/.claude/skills/master` on every machine (`state/` stays
 per machine, never in git). Only the lead changes the skill: commit + push, then tell each site master `skill: git pull @<hash>`; the site
-master runs `git -C ~/.claude/skills/master pull --ff-only` and `tests/run.sh`, and replies with the `ok <n>` line.
+master runs `git -C ~/.claude/skills/master pull --ff-only` and `tests/run.sh`, then checks that
+`git -C ~/.claude/skills/master rev-parse --short HEAD` is the hash it was told (a pull that failed or found nothing new leaves the old
+one), and replies `skill <HEAD> ok <n>`. A different hash → `blocked: skill at <HEAD>, told <hash>` with the pull's error; the lead
+does not send it work that depends on the new rules until the hashes match.
 
 **Lead master** (as everything above, plus):
 - Plans per machine: an item goes to the machine that has its data (e.g. FP / SchüCal files only on one Mac) and free slots.
@@ -400,7 +407,7 @@ Keep the board under ~150 lines: when it grows past that, move finished rows to 
 
 ## Scripts and their tests
 
-`open-session.sh`, `close-session.sh` (and `--sweep`), `heavy.sh`, `checkpoint.sh` (tick / path / board / done, `done … site` for a site master), `on-compact.sh` (SessionStart hook), `perf-log.sh` / `perf-report.sh` (machine health, below; `perf-event.sh` is the sourced event helper) keep their state in `state/` (`windows.log`, launchers); `MASTER_STATE_DIR`
+`profile.sh` (which profile to read), `open-session.sh`, `close-session.sh` (and `--sweep`), `heavy.sh`, `checkpoint.sh` (tick / path / board / done, `done … site` for a site master), `on-compact.sh` (SessionStart hook), `perf-log.sh` / `perf-report.sh` (machine health, below; `perf-event.sh` is the sourced event helper) keep their state in `state/` (`windows.log`, launchers); `MASTER_STATE_DIR`
 overrides it (tests use a temp dir). After changing a script or a script command in this file, run
 `~/.claude/skills/master/tests/run.sh` (syntax, usage, sweep on a fake registry, and every script command quoted here exists);
 it prints `ok <n>` or the failures and exits non-zero on any failure.
