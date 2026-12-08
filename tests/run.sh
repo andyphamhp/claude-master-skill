@@ -308,6 +308,120 @@ gcm "R-2 item-c: done"; sleep 3
 check "watch: the loop exits on a change and prints it" '! kill -0 $wp 2>/dev/null && grep -q "R-2 item-c: done" $tmp/watch-out'
 kill $wp 2>/dev/null; rm -rf $wr $wb
 
+# watch.sh filters (08/12 schuco data): only main wakes it, master's own commits never do; channel and publish-log events.
+wr=$(mktemp -d); git -C $wr init -q -b main; gcm() { git -C $wr -c user.email=t@t -c user.name=t commit -q --allow-empty -m "$1"; }
+gcm base; $w probe-f --repo $wr --once >/dev/null
+gcm "Master: board"; out=$($w probe-f --repo $wr --once); check "watch: master's own commit wakes nothing" '[ -z "$out" ]'
+git -C $wr checkout -q -b item-x; gcm "R-3 item-x: wip"; out=$($w probe-f --repo $wr --once); check "watch: a session branch wakes nothing" '[ -z "$out" ]'
+git -C $wr checkout -q main; git -C $wr merge -q --ff-only item-x; gcm "Master: accept"
+out=$($w probe-f --repo $wr --once); check "watch: main moved → the session commit, master's skipped" '[[ $out == "COMMIT ${wr:t} main "*" R-3 item-x: wip" ]]'
+pl=$tmp/publish.log; echo "published 1" > $pl; $w probe-f --publish-log $pl --once >/dev/null
+echo "Error: bounces[5] at" >> $pl; out=$($w probe-f --publish-log $pl --once); check "watch: a failed publish → METRICS" '[ "$out" = "METRICS Error: bounces[5] at" ]'
+out=$($w probe-f --publish-log $pl --once); check "watch: the same failure wakes once" '[ -z "$out" ]'
+out=$($w probe-f --channel-cmd "printf 'a: hi\nb: yo\n'" --once); check "watch: new channel messages → CHANNEL" '[ "$out" = "CHANNEL 2 new: a: hi" ]'
+out=$($w probe-f --channel-cmd "printf 'a: hi\nb: yo\n'" --once); check "watch: the same channel output wakes once" '[ -z "$out" ]'
+out=$($w probe-f --channel-cmd "true" --once); check "watch: an empty channel wakes nothing" '[ -z "$out" ]'
+
+# pmlog.sh: the time comes from the clock; every bad row is listed; unknown lists and caller times are refused.
+pf=$tmp/pm-log.json; printf '{"_about":"x","bounces":[{"at":"2026-12-04 21:2x","what":"a"},{"at":"2026-12-05 00:4x","what":"b"}],"escapeReviews":[{"key":"k","verdict":"escape"}]}' > $pf
+out=$($skill/pmlog.sh check $pf); rc=$?; check "pmlog check lists every bad row" '[ $rc = 1 ] && [ $(echo "$out" | grep -c "^BAD bounces") = 2 ]'
+out=$($skill/pmlog.sh add $pf bounces what="x" id=R-1); check "pmlog add stamps the time" '[[ $out == "added bounces[2] "2???-??-??" "??:?? ]] && grep -q "\"id\": \"R-1\"" $pf'
+out=$($skill/pmlog.sh add $pf bouncs what=x); rc=$?; check "pmlog refuses an unknown list" '[ $rc = 1 ] && [[ $out == "BAD bouncs: no such list"* ]]'
+out=$($skill/pmlog.sh add $pf bounces what=x at=2026-12-08); rc=$?; check "pmlog refuses a caller's time" '[ $rc = 2 ]'
+
+# gates.sh + done-check.sh on a tiny repo: the map picks suites by changed path; a receipt binds the exact tree.
+gr=$(mktemp -d); git -C $gr init -q -b main; gc() { git -C $gr -c user.email=t@t -c user.name=t commit -q -m "$1"; }
+echo a > $gr/README.md; git -C $gr add -A; gc base; git -C $gr checkout -q -b item-g
+mkdir -p $gr/web $gr/ios; echo 1 > $gr/web/a.ts; git -C $gr add -A; gc "R-9 item-g: web"
+gm=$tmp/gates.tsv; printf '# map\nweb/*\ttrue web-suite\nios/*\tfalse ios-suite\n' > $gm; gb=$(mktemp -d)
+out=$($skill/gates.sh run $gr item-g --map $gm --out $gb --no-heavy); check "gates run: only the suites the change needs" '[[ $out == "gates ok item-g @"*" (1 commands)"* ]]'
+hd=$(git -C $gr rev-parse HEAD)
+out=$($skill/gates.sh verify $gb/item-g.gates.json $gr $hd --map $gm); check "gates verify: same tree passes" '[[ $out == "gates verified item-g @"* ]]'
+echo 2 > $gr/ios/b.swift; git -C $gr add -A; gc "R-9 item-g: ios"; hd2=$(git -C $gr rev-parse HEAD)
+out=$($skill/gates.sh verify $gb/item-g.gates.json $gr $hd2 --map $gm); rc=$?
+check "gates verify: a later commit needs a new run, and the new suite" '[ $rc = 1 ] && [[ $out == *"another tree"* ]] && [[ $out == *"gate not run: false ios-suite"* ]]'
+out=$($skill/gates.sh run $gr item-g --map $gm --out $gb --no-heavy); rc=$?; check "gates run: a failing suite → FAIL" '[ $rc = 1 ] && [[ $out == "gates FAIL item-g: false ios-suite exit 1"* ]]'
+echo x >> $gr/web/a.ts; out=$($skill/gates.sh run $gr item-g --map $gm --out $gb --no-heavy); rc=$?; check "gates run: refuses uncommitted changes" '[ $rc = 1 ] && [[ $out == *"uncommitted"* ]]'
+git -C $gr checkout -q -- web/a.ts
+printf '# Brief\nFiles: web/*, ios/*\n' > $gb/2026-12-08-item-g.md
+printf '<!-- review · verdict ok -->\n' > $gb/item-g.review.md; touch -t 202001010000 $gb/item-g.review.md
+printf 'commit x\nevidence: README.md\n' > $gb/item-g.done.md
+out=$($skill/done-check.sh $gr item-g $hd2 --briefs $gb); rc=$?
+check "done-check: commits after the review fail" '[ $rc = 1 ] && [[ $out == *"changed after the review"*"web/a.ts"* ]]'
+touch $gb/item-g.review.md; out=$($skill/done-check.sh $gr item-g $hd2 --briefs $gb); check "done-check: all in order → ok" '[[ $out == "done-check ok item-g @"* ]]'
+printf '# Brief\nFiles: web/*\n' > $gb/2026-12-08-item-g.md; out=$($skill/done-check.sh $gr item-g $hd2 --briefs $gb); rc=$?
+check "done-check: a file outside the brief's Files: fails" '[ $rc = 1 ] && [[ $out == *"outside the brief"*"ios/b.swift"* ]]'
+printf '# Brief\nFiles: web/*, ios/*\n' > $gb/2026-12-08-item-g.md; printf 'commit x\n' > $gb/item-g.done.md
+out=$($skill/done-check.sh $gr item-g $hd2 --briefs $gb); rc=$?; check "done-check: a done file without evidence fails" '[ $rc = 1 ] && [[ $out == *"no \"evidence:"* ]]'
+printf 'evidence: README.md\n' > $gb/item-g.done.md; printf 'web/*\ttrue web-suite\n' > $gm
+out=$($skill/done-check.sh $gr item-g $hd2 --briefs $gb --map $gm); rc=$?; check "done-check --map: a receipt with a failed gate fails" '[ $rc = 1 ] && [[ $out == *"gate failed: false ios-suite exit 1"* ]]'
+rm -rf $wr $gr $gb
+
+# session-guard.sh: pkill / killall / git worktree remove are denied; kill <pid> and the words in text pass; garbage → silence.
+sg() { python3 -I -c 'import json,sys;print(json.dumps({"tool_name":"Bash","tool_input":{"command":sys.argv[1]}}))' "$1" | $skill/session-guard.sh; }
+check "guard denies pkill -f" '[[ "$(sg "pkill -f vitest")" == *"\"deny\""* ]]'
+check "guard denies killall after ;" '[[ "$(sg "ls; killall node")" == *"\"deny\""* ]]'
+check "guard denies git worktree remove" '[[ "$(sg "git -C r worktree remove ../wt")" == *"\"deny\""* ]]'
+check "guard allows kill <pid>, echo pkill, grep killall" '[ -z "$(sg "kill 1234")$(sg "echo pkill")$(sg "grep -r killall .")" ]'
+check "guard is silent on garbage" '[ -z "$(echo nope | $skill/session-guard.sh)" ]'
+grep -q -- '--settings ${(q)${0:A:h}}/session-settings.json' $skill/open-session.sh; check "launched sessions load session-settings.json" '[ $? = 0 ]'
+python3 -I -c 'import json,sys;json.load(open(sys.argv[1]))' $skill/session-settings.json; check "session-settings.json is JSON" '[ $? = 0 ]'
+
+# checkpoint.sh: "Waiting for Andy" needs his words or the fixed list; --andy finds every standing word in his source file.
+cf=$($c path probe-c); af=$tmp/andy.md; printf '## 2026-12-04\n- 07:58:01 **Andy**: Wtf, làm đi, t nói lúc nào ?\n' > $af
+printf '## In flight\n## Queued\n## Waiting for Andy\n- his checks (QR scan)\n## Andy'"'"'s standing words\n- 04/12 07:58 "money waits for Andy"\n## Promises to Andy\n## Resume\n' > $cf
+out=$($c done probe-c --andy $af); rc=$?
+check "checkpoint: a waiting item without Andy's words fails" '[ $rc = 1 ] && [[ $out == *"waiting for Andy needs his words"* ]]'
+check "checkpoint: an invented standing word fails" '[[ $out == *"standing word not in andy.md"* ]]'
+printf '## In flight\n## Queued\n## Waiting for Andy\n- outward note (fixed list: outward message)\n## Andy'"'"'s standing words\n- 04/12 07:58 "Wtf, làm đi, t nói lúc nào ?"\n## Promises to Andy\n## Resume\n' > $cf
+out=$($c done probe-c --andy $af); check "checkpoint: fixed list + a real quote pass" '[ "$out" = "checkpoint ok" ]'
+
+# profile.sh --lint: lead/site names follow <project>-lead / -site; no old local_ ids.
+lp=$(mktemp -d)/acme; mkdir -p $lp/.claude
+printf '# p\nMaster address local_3f9bc276-980c-4daa-95b3-950c9128543c\n## Machines\n| Hostname | Role | Master name |\n|---|---|---|\n| h1 | lead | acme-7 |\n| h2 | site of the lead | acme-site |\n' > $lp/.claude/master-profile.md
+out=$($skill/profile.sh --lint $lp); rc=$?
+check "profile lint: wrong lead name and an old local_ id" '[ $rc = 1 ] && [[ $out == *"want acme-lead"* ]] && [[ $out == *"old local_"* ]] && [[ $out != *"want acme-site"* ]]'
+printf '# p\n## Machines\n| Hostname | Role | Master name |\n|---|---|---|\n| h1 | lead | acme-lead |\n' > $lp/.claude/master-profile.md
+out=$($skill/profile.sh --lint $lp); check "profile lint: a clean profile" '[[ $out == "lint ok "* ]]'
+rm -rf ${lp:h}
+
+# Regressions from the 08/12 review of gates / done-check / guard / pmlog / watch.
+rr=$(mktemp -d); git -C $rr init -q -b master; rc_() { git -C $rr -c user.email=t@t -c user.name=t commit -q -m "$1"; }
+echo a > $rr/README.md; git -C $rr add -A; rc_ base; git -C $rr checkout -q -b it; mkdir -p $rr/src $rr/ios
+echo 1 > $rr/src/a.ts; echo 2 > $rr/ios/x.swift; git -C $rr add -A; rc_ "R-1 it: work"; rh=$(git -C $rr rev-parse HEAD)
+rb=$(mktemp -d); printf 'src/**/*.ts\ttrue ts\n' > $rb/map.tsv
+out=$($skill/gates.sh run $rr it --map $rb/map.tsv --out $rb --no-heavy --base main 2>&1); rc=$?
+check "gates: a base that does not exist is refused" '[ $rc = 2 ] && [[ $out == *"base main does not exist"* ]]'
+out=$($skill/gates.sh run $rr it --map $rb/map.tsv --out $rb --no-heavy); check "gates: master repo found by itself; src/**/*.ts matches src/a.ts" '[[ $out == "gates ok it @"*" (1 commands)"* ]]'
+rmb=$(git -C $rr rev-parse master); git -C $rr checkout -q master; git -C $rr merge -q --ff-only it
+out=$($skill/gates.sh run $rr it --map $rb/map.tsv --out $rb/after --no-heavy); rc=$?; check "gates: a run on main after landing is refused" '[ $rc = 1 ] && [[ $out == *"no change against master"* ]]'
+out=$($skill/gates.sh verify $rb/it.gates.json $rr $rh --map $rb/map.tsv); check "gates: verify after landing uses the receipt's base" '[[ $out == "gates verified it @"* ]]'
+git -C $rr checkout -q it; git -C $rr branch -f master $rmb
+printf '# B\nFiles: src/a.ts (and its test), ios/*\n' > $rb/2026-12-08-it.md; printf '# other\nFiles: nothing\n' > $rb/2026-12-09-fix-it.md
+printf '<!-- job 20991231-000000 · verdict ok -->\n' > $rb/it.review.md
+mkdir -p "$rr/../ev dir"; touch "$rr/../ev dir/shot 1.png"; printf 'evidence: %s (the screen)\n' "${rr:h}/ev dir/shot 1.png" > $rb/it.done.md
+out=$($skill/done-check.sh $rr it $rh --briefs $rb 2>&1); check "done-check: brief words, the item's own brief, an evidence path with spaces" '[[ $out == "done-check ok it @"* ]]'
+out=$($skill/done-check.sh $rr it $rh --briefs $rb --base main 2>&1); rc=$?; check "done-check: a missing base fails" '[ $rc = 1 ] && [[ $out == *"base main does not exist"* ]]'
+out=$($skill/done-check.sh $rr it $rmb --briefs $rb 2>&1); rc=$?; check "done-check: no change against the base fails" '[ $rc = 1 ] && [[ $out == *"no change against"* ]]'
+printf '<!-- job 20200101-000000 · verdict ok -->\n' > $rb/it.review.md
+out=$($skill/done-check.sh $rr it $rh --briefs $rb 2>&1); rc=$?; check "done-check: the review's own job stamp beats the file time" '[ $rc = 1 ] && [[ $out == *"changed after the review"* ]]'
+rm -rf $rr $rb "${rr:h}/ev dir"
+pf=$tmp/pm2.json; printf '{"bounces":[],"events":[{"at":"2026-12-05T05:05"}]}' > $pf; chmod 644 $pf
+out=$($skill/pmlog.sh add $pf events what=x); rc=$?; check "pmlog: a list the metrics do not read is refused" '[ $rc = 1 ] && [[ $out == "BAD events: no such list"* ]]'
+$skill/pmlog.sh add $pf bounces what=x >/dev/null; check "pmlog: the file keeps its mode" '[ "$(stat -f %Lp $pf)" = 644 ]'
+out=$($skill/pmlog.sh check $pf); check "pmlog check: a dead list is reported" '[[ $out == *"BAD events: a list the metrics do not read"* ]]'
+pl=$tmp/pub2.log; echo "published 1" > $pl; $w probe-m2 --publish-log $pl --once >/dev/null
+echo "err at 10:01" >> $pl; out1=$($w probe-m2 --publish-log $pl --once); echo "err at 10:02" >> $pl; out2=$($w probe-m2 --publish-log $pl --once)
+echo "not published: x" >> $pl; out3=$($w probe-m2 --publish-log $pl --once)
+check "watch: one METRICS per stretch of failures; 'not published' is a failure" '[ "$out1" = "METRICS err at 10:01" ] && [ -z "$out2" ] && [ -z "$out3" ]'
+echo "published 2" >> $pl; $w probe-m2 --publish-log $pl --once >/dev/null; echo "not published: y" >> $pl
+out=$($w probe-m2 --publish-log $pl --once); check "watch: a new failure after a success wakes again" '[ "$out" = "METRICS not published: y" ]'
+while IFS=$'\t' read -r want gc; do
+  gc=${gc//\\n/$'\n'}; got=$([ -n "$(sg "$gc")" ] && echo DENY || echo allow)
+  check "guard: $want ${gc//$'\n'/\\n}" '[ $got = $want ]'
+done < $skill/tests/guard-cases.tsv
+python3 -I -m py_compile $skill/session-guard.py 2>/dev/null; check "session-guard.py compiles" '[ $? = 0 ]'; rm -rf $skill/__pycache__
+
 # The iTerm agent hooks that froze iTerm (05/12) must stay out of settings.json (iTerm re-adds them).
 st=${MASTER_SETTINGS:-$HOME/.claude/settings.json}
 check "settings.json has no iTerm it2 agent hooks" '! grep -q "it2.*handle-agent-hook" $st 2>/dev/null'

@@ -16,7 +16,8 @@ touch the same files; nothing reaches users without passing the gates.
 The profile is a file `.claude/master-profile.md`; `~/.claude/skills/master/profile.sh` prints which one: the repo's **main
 checkout** first, then the current directory, then the git root. A worktree's own copy is read only when the main checkout has none:
 it is the profile as it was when the worktree branched (08/12: about 35 schuco worktrees each carried an old copy, Machines table
-included). Read it first, every turn. It holds everything that is specific to the project:
+included). Read it first, every turn. On a session's first turn also run `profile.sh --lint` and tell Andy each `LINT` line once
+(an old lead name, a `local_…` address, nested sessions as the default). It holds everything that is specific to the project:
 people and channels, state/board/plan/ledger paths, the commands, the files master may write, the freeze rules, metrics,
 project scripts, the keys folder. Below, "the profile's X" means the section of that name.
 
@@ -144,9 +145,11 @@ For each request (pasted by Andy, read from the channel, or reported by a sessio
   - **Heartbeat = the silent watch** (08/12, idea from master-agent; the old 20-minute CronCreate heartbeat cost a full model turn every
     time, even when nothing had happened). While anything is in flight or queued, master keeps ONE watch running as a background job
     (Bash `run_in_background`): `~/.claude/skills/master/watch.sh <master> --repo <repo>… --briefs <briefs dir>` (a lead with a site adds
-    `--fetch-min 5`). It checks by itself, with no model turn, every minute: commits on the repos, new `.done.md` files, ended sessions,
-    new site-status lines, and runs `close-session.sh --sweep` every 10 min. It **exits only when something changed**, printing one line
-    per event (`COMMIT` / `SITE` / `DONE` / `ENDED` / `SWEPT` / `TICK` / `TIMEOUT`); that exit wakes master. Master acts on the lines,
+    `--fetch-min 5`; a profile with a new-message command adds `--channel-cmd "<it>"`, checked every 30 min, and one with metrics adds
+    `--publish-log <its publish log>`). It checks by itself, with no model turn, every minute: commits on the **main branch only**
+    (master's own `Master…` commits never wake it), new `.done.md` files, ended sessions, new site-status lines, new channel messages,
+    a failed metrics publish, and runs `close-session.sh --sweep` every 10 min. It **exits only when something changed**, printing one
+    line per event (`COMMIT` / `SITE` / `DONE` / `ENDED` / `CHANNEL` / `METRICS` / `SWEPT` / `TICK` / `TIMEOUT`); that exit wakes master. Master acts on the lines,
     then does the heartbeat work below, then starts the watch again in the same turn. A second watch is refused (`ALREADY <pid>`).
     **Timer only when needed:** `--tick-min 30` while a session is PAUSED, a Queued row waits for a busy machine, or a lead line is
     unanswered; `--tick-min 60` while a session is in flight (the long-silence check below); the profile's channel-check interval if it
@@ -161,7 +164,9 @@ For each request (pasted by Andy, read from the channel, or reported by a sessio
     because the state lives in files.
   - Never ask Andy to restart anything for a quota pause. Mention it in the digest only, as one line.
 - **Brief** (`SendMessage` to a live session, or a new session as above). Every brief has: goal + ledger id + spec path;
-  files the session may touch (and must not); acceptance tests stated as numbers; the gates from the profile (TDD red-first, type
+  files the session may touch as ONE line `Files: <glob>, <glob>` (done-check.sh reads it) and what it must not touch; acceptance
+  tests stated as numbers; when the profile has a **gate map**, "run `~/.claude/skills/master/gates.sh run <worktree> <item> --map <gate
+  map> --out <briefs dir>` on your final commit and report its line"; the gates from the profile (TDD red-first, type
   check, touched suites, review before merge, full suites by exit code — run through `heavy.sh` —, evidence images, pre-deploy checks;
   "shut down every simulator you booted and stop your own servers / watchers / headless Chrome before reporting"); model choice (Opus for
   hard / ambiguous work and reviews, Sonnet to implement; Fable ONLY when Andy asks); "report back to master when done".
@@ -199,11 +204,16 @@ For each request (pasted by Andy, read from the channel, or reported by a sessio
 - **Done report (in every brief).** The session commits with the ledger id in the message (`<id> <item>: …`), writes
   `<briefs dir>/<item>.done.md` (commit hash, test commands + exit codes, evidence paths, reviewer), then `SendMessage` master:
   "done: <item>, see <done file>". Sessions Andy starts by hand get the same line in their prompt.
-- **Check the report, don't redo the work.** On a done report master only checks the paperwork: the commit is on the branch and
-  `git show --stat` touches only the files the brief allowed (a file outside the list → ask why before accepting);
-  `git status` has no strays, in the session's worktree too; the done file lists each test command with
-  its exit code; the evidence images exist; a reviewer session/agent is named. Master does NOT re-run test suites or review code.
-  Any miss → send it back with the reason and log a bounce.
+- **Check the report, don't redo the work — by script.** On a done report master runs
+  `~/.claude/skills/master/done-check.sh <worktree> <item> <hash> --briefs <briefs dir>` (plus `--map <gate map>` when the profile has
+  one) and reads its last line. It checks: every changed file is in the brief's `Files:` line; the newest review says verdict ok and
+  nothing but docs changed after it (after the `head <hash>` the review names, or else after the review file's time); the gates receipt
+  is for this exact tree and covers every suite the map asks for; the done file has `evidence: <path>` lines (or `evidence: none
+  (<why>)`) whose files exist; the worktree is clean. `done-check ok` → accept; any `FAIL` → send the lines back and log a bounce.
+  (01-06/12 schuco: 7 of 8 bounces were items accepted without a re-review or re-run after their last fix; about 11 broken mains came
+  from suites not run, or not run on the code that landed.) The landing session runs `gates.sh verify` on the commit it pushes.
+  Master does NOT re-run suites or review code itself. Implementer sessions run with `session-guard.sh` (open-session.sh loads it):
+  `pkill` / `killall` and `git worktree remove` are refused (03-06/12: three sessions killed other sessions' processes by name).
 - **Idle sessions get closed — the principle** (Andy 05/12: "nguyên tắc là các session rảnh thì cần phải đóng lại", "cần phải đóng các
   session khi xong việc chứ"). A session master opened lives only while it has work: research, read-only, prereq and landing sessions too
   (05/12: `itek-asc` committed its report and its screen stayed alive while `itek-split` sat QUEUED). In the same turn a done report
@@ -403,7 +413,10 @@ waiting), DECISIONS for every decision made since the last checkpoint, a feedbac
   the profile's Andy-source file (grep it; never from memory or a summary). Nothing else counts as a rule.
 - `## Promises to Andy` — what master said it will do and when.
 - `## Resume` — the 3–6 steps to do next, the watch command line (or the fallback cron id), the last landed / live hashes.
-Then `checkpoint.sh done <master>` must print `checkpoint ok` (it checks the sections, the quote format and the length).
+Then `checkpoint.sh done <master> --andy <the profile's Andy-source file>` must print `checkpoint ok`. It checks the sections, the
+quote format and the length; that every standing word is in the Andy-source file word for word; and that every "Waiting for Andy"
+line carries his words (`DD/MM HH:MM "…"`) or `(fixed list: …)`. A wait on someone else (Apple, the client) goes under `## Queued`
+or the board's Waiting table, not here.
 
 **3. Clean the context — automatic, no one types anything** (Andy 04/12: "nếu tôi không ngồi máy hoặc đang ngủ thì không gõ
 compact được, phải tìm cách khác"). A `/compact` sent by CronCreate arrives as plain text, so master never relies on typing. Instead:
@@ -420,7 +433,9 @@ Andy said something, grep the Andy-source file; not there → he did not say it.
 ## Metrics (only if the profile has a metrics command)
 
 The profile names the scorecard, where it is shown, and the log file. You keep the manual part honest — log in the profile's log file
-(Vietnam time `YYYY-MM-DD HH:MM`), same turn as it happens:
+same turn as it happens, **only through** `~/.claude/skills/master/pmlog.sh add <log file> <list> what="…" [key=value]…` (it stamps
+the time from the clock and refuses an unknown list; 04-08/12 one hand-typed `"21:2x"` stopped the scorecard for 3.5 days, and 36 rows
+went into a list the metrics never read). The profile's gate runs `pmlog.sh check <log file>`:
 - `escapes`: a bug found after release (client complaint, store-feedback, hotfix), with `id` and `escapedFrom`;
 - `reasks`: a question we sent that our own files already answered (found later by anyone);
 - `intake`: one row per ledger id you took in (`{ at, id, what }`) — a requirement that reached the ledger without an intake row bypassed you;
@@ -442,7 +457,8 @@ Keep the board under ~150 lines: when it grows past that, move finished rows to 
 
 ## Scripts and their tests
 
-`profile.sh` (which profile to read), `watch.sh` (the silent heartbeat), `open-session.sh`, `close-session.sh` (and `--sweep`), `heavy.sh`, `checkpoint.sh` (tick / path / board / done, `done … site` for a site master), `on-compact.sh` (SessionStart hook), `perf-log.sh` / `perf-report.sh` (machine health, below; `perf-event.sh` is the sourced event helper) keep their state in `state/` (`windows.log`, launchers); `MASTER_STATE_DIR`
+`profile.sh` (which profile to read; `--lint`), `watch.sh` (the silent heartbeat), `gates.sh` (run / verify), `done-check.sh`,
+`pmlog.sh` (add / check), `session-guard.sh` / `.py` + `session-settings.json` (the sessions' hook), `open-session.sh`, `close-session.sh` (and `--sweep`), `heavy.sh`, `checkpoint.sh` (tick / path / board / done, `done … site` for a site master), `on-compact.sh` (SessionStart hook), `perf-log.sh` / `perf-report.sh` (machine health, below; `perf-event.sh` is the sourced event helper) keep their state in `state/` (`windows.log`, launchers); `MASTER_STATE_DIR`
 overrides it (tests use a temp dir). After changing a script or a script command in this file, run
 `~/.claude/skills/master/tests/run.sh` (syntax, usage, sweep on a fake registry, and every script command quoted here exists);
 it prints `ok <n>` or the failures and exits non-zero on any failure.

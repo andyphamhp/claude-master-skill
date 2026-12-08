@@ -83,8 +83,18 @@ pmset -g batt 2>/dev/null | head -1 | grep -q 'Battery Power' && batt=1 || batt=
 gap=0; kind=""
 if [ -n "$prev" ] && [ $((now - prev)) -gt 150 ]; then
   gap=$((now - prev))
+  # Slept = a sleep or wake inside the gap. kern.waketime alone missed lid-closed nights: the Mac sleeps, dark-wakes for
+  # maintenance and sleeps again, and the last full wake can be before the gap (08/12: 13 "stalls" of 1,028-9,172 s were sleep).
   wake=$(sysctl -n kern.waketime 2>/dev/null | grep -Eo '^\{ sec = [0-9]+' | grep -Eo '[0-9]+')
-  if [ -n "$wake" ] && [ $wake -ge $((prev - 2)) ] && [ $wake -le $now ]; then kind=sleep; else kind=stall; fi
+  slept=$(sysctl -n kern.sleeptime 2>/dev/null | grep -Eo '^\{ sec = [0-9]+' | grep -Eo '[0-9]+')
+  inside() { [ -n "$1" ] && [ $1 -ge $((prev - 2)) ] && [ $1 -le $now ]; }
+  if inside "$wake" || inside "$slept"; then kind=sleep
+  else
+    from=$(date -r $prev '+%Y-%m-%d %H:%M:%S'); to=$(date -r $now '+%Y-%m-%d %H:%M:%S')
+    if { [ -n "$MASTER_SLEEPLOG" ] && cat $MASTER_SLEEPLOG || pmset -g log 2>/dev/null | tail -4000; } \
+      | awk -v a="$from" -v b="$to" '($1" "$2) >= a && ($1" "$2) <= b && / (Sleep|DarkWake|Wake) /{f=1} END{exit !f}'; then kind=sleep
+    else kind=stall; fi
+  fi
 fi
 [ -f $f ] || printf 'ts\tepoch\tload1\tload5\tcpu_idle\tmem_free\tpressure\tswap_used_mb\tclaude_count\tclaude_cpu\tclaude_rss_mb\tscreens\theavy_busy\titerm_cpu\titerm_rss_mb\twindowserver_cpu\tcpu_speed_limit\ton_battery\tgap_s\tgap_kind\ttop3\n' >> $f
 printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \

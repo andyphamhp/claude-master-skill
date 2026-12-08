@@ -1,0 +1,15 @@
+DENY	echo hi\npkill x
+DENY	if true; then pkill x; fi
+DENY	sh -c "pkill x"
+DENY	command pkill x
+DENY	nice -n 5 pkill x
+DENY	env -i A=1 pkill x
+DENY	sudo -n pkill x
+DENY	pgrep -f vitest | xargs kill
+DENY	kill $(pgrep node)
+DENY	git -C r worktree remove ../wt
+allow	git commit -m "note: git worktree remove is denied"
+allow	git commit -m "a | pkill b"
+allow	rg killall SKILL.md
+allow	kill 1234
+allow	git worktree list
