@@ -43,6 +43,8 @@ if [ -n "$live" ]; then
   out=$($skill/open-session.sh $lname sonnet /dev/null 2>&1); rc=$?
   check "open-session refuses a running name" '[ $rc = 1 ] && [[ $out == "FAILED $lname: a session with that name is already running" ]]'
   check "refused open writes no launcher" '[ ! -e $tmp/launch-$lname.sh ]'
+else
+  echo "skip: 3 live-session checks (no claude -n session running on this machine)"
 fi
 
 # Repo lock, with a fake live holder (a sleep whose argv reads "claude -n probe-holder-$$"), so it runs even with no real session.
@@ -67,12 +69,30 @@ out=$(MASTER_SHARED_REPO=1 MASTER_PERF="90 50 4000" MASTER_MAX_SESSIONS=0 $skill
 check "project at max → QUEUED (n/max running in project)" '[ $rc = 3 ] && [[ $out == "QUEUED probe-max-$$ (0/0 running in ${prA:t})" ]]'
 out=$(MASTER_SHARED_REPO=1 MASTER_PERF="90 5 4000" $skill/open-session.sh probe-crit-$$ sonnet /dev/null $prB 2>&1); rc=$?
 check "critical memory blocks even the first session" '[ $rc = 3 ] && [[ $out == "QUEUED probe-crit-$$ (machine busy: memory free 5%)" ]]'
-out=$(MASTER_SHARED_REPO=1 MASTER_PERF="90 50 100" $skill/open-session.sh probe-crit2-$$ sonnet /dev/null $prB 2>&1 --force); rc=$?
+out=$(MASTER_SHARED_REPO=1 MASTER_PERF="90 50 100" $skill/open-session.sh probe-crit2-$$ sonnet /dev/null $prB 2>&1); rc=$?
 check "critical swap blocks first session" '[ $rc = 3 ] && [[ $out == *"swap free 100MB"* ]]'
 out=$(MASTER_SHARED_REPO=1 MASTER_PERF="90 50 100" $skill/open-session.sh probe-crit3-$$ sonnet /dev/null $prB master --force 2>&1); rc=$?
 check "--force does not skip the critical check" '[ $rc = 3 ] && [[ $out == *"machine busy"* ]]'
 check "machine-blocked open writes no launcher" '[ ! -e $tmp/launch-probe-crit-$$.sh ]'
-kill $pa1 $pa2 2>/dev/null; rm -rf $prA $prB; : > $tmp/repos.log; : > $tmp/windows.log
+kill $pa1 $pa2 2>/dev/null
+
+# The real per-project count: two fake sessions on real ttys (script gives each a pty) registered in project A.
+# A is at its max of 2 → QUEUED 2/2; project B, with none of its own, passes the project check (stopped later by a critical machine).
+: > $tmp/repos.log; : > $tmp/windows.log
+for n in c1 c2; do
+  (script -q /dev/null zsh -c "exec -a 'claude -n probe-$n-$$' sleep 30" </dev/null >/dev/null 2>&1 &)
+done
+sleep 1
+for n in c1 c2; do
+  t=$(ps -axo tty=,command= | awk -v n="claude -n probe-$n-$$" 'index($0, n) && $1 != "??" {print $1; exit}')
+  echo "screen /dev/$t probe-$n-$$" >> $tmp/windows.log; echo "probe-$n-$$ ${prA:A}" >> $tmp/repos.log
+done
+out=$(MASTER_SHARED_REPO=1 MASTER_PERF="90 50 4000" MASTER_MAX_SESSIONS=2 $skill/open-session.sh probe-cnt-$$ sonnet /dev/null $prA 2>&1); rc=$?
+check "counts a project's live sessions → QUEUED 2/2" '[ $rc = 3 ] && [[ $out == "QUEUED probe-cnt-$$ (2/2 running in ${prA:t})" ]]'
+out=$(MASTER_SHARED_REPO=1 MASTER_PERF="90 5 4000" MASTER_MAX_SESSIONS=2 $skill/open-session.sh probe-cntb-$$ sonnet /dev/null $prB 2>&1); rc=$?
+check "another project's sessions take no slot" '[ $rc = 3 ] && [[ $out == *"machine busy"* ]]'
+pkill -f "claude -n probe-c[12]-$$" 2>/dev/null
+rm -rf $prA $prB; : > $tmp/repos.log; : > $tmp/windows.log
 
 text=$(<$skill/SKILL.md)
 check "front matter name: master" '[ "$(sed -n 1,2p $skill/SKILL.md)" = "---"$'"'"'\n'"'"'"name: master" ] && sed -n 3p $skill/SKILL.md | grep -q "^description: " && [ "$(sed -n 4p $skill/SKILL.md)" = "---" ]'
@@ -233,5 +253,24 @@ out=$(MASTER_HEAVY_WAIT=6 $skill/heavy.sh $fx test -scheme X 2>&1); rc=$?
 check "second xcodebuild test waits for the xcode lock" '[ $rc = 75 ] && [[ $out == *"no xcode lock"* ]]'
 echo 999999 > $tmp/heavy/xcode-lock/pid
 out=$(MASTER_HEAVY_WORKERS=3 $skill/heavy.sh $fx test -scheme X); check "a dead holder's xcode lock is taken" '[[ $out == "test -scheme X"* ]] && [ ! -d $tmp/heavy/xcode-lock ]'
+
+# heavy.sh: `xcrun xcodebuild test` gets the same caps and the same xcode lock as a bare xcodebuild.
+fxr=$tmp/xcrun; printf '#!/bin/zsh\necho "$@"\n' > $fxr; chmod +x $fxr
+out=$(MASTER_HEAVY_WORKERS=3 $skill/heavy.sh $fxr xcodebuild test -scheme X); check "heavy caps xcrun xcodebuild test" '[ "$out" = "xcodebuild test -scheme X -jobs 3 -parallel-testing-worker-count 2" ]'
+mkdir -p $tmp/heavy/xcode-lock; echo $$ > $tmp/heavy/xcode-lock/pid
+out=$(MASTER_HEAVY_WAIT=0 $skill/heavy.sh zsh -c "$fx test -scheme X" 2>&1); rc=$?
+check "xcodebuild test inside zsh -c waits for the xcode lock" '[ $rc = 75 ] && [[ $out == *"no xcode lock"* ]]'
+rm -rf $tmp/heavy/xcode-lock
+# A lock dir whose pid was never written is freed after a minute (the holder died between mkdir and the pid write).
+mkdir -p $tmp/heavy/xcode-lock; touch -t 202001010000 $tmp/heavy/xcode-lock
+out=$(MASTER_HEAVY_WAIT=0 MASTER_HEAVY_WORKERS=3 $skill/heavy.sh $fx test -scheme X 2>&1); check "a pid-less old xcode lock is taken" '[[ $out == "test -scheme X"* ]]'
+# Reap under the mutex: a held reap-lock means another waiter is cleaning, so this one does not remove the slot.
+mkdir -p $tmp/heavy/slot-1 $tmp/heavy/reap-lock; echo 999999 > $tmp/heavy/slot-1/pid
+MASTER_HEAVY_SLOTS=1 MASTER_HEAVY_WAIT=0 $h true 2>/dev/null; rc=$?; check "a held reap lock leaves the dead slot to its cleaner" '[ $rc = 75 ] && [ -d $tmp/heavy/slot-1 ]'
+rmdir $tmp/heavy/reap-lock; rm -rf $tmp/heavy/slot-1
+
+# The iTerm agent hooks that froze iTerm (05/12) must stay out of settings.json (iTerm re-adds them).
+st=${MASTER_SETTINGS:-$HOME/.claude/settings.json}
+check "settings.json has no iTerm it2 agent hooks" '! grep -q "it2.*handle-agent-hook" $st 2>/dev/null'
 
 [ $fail = 0 ] && { echo "ok $pass"; exit 0; }; echo "failed $fail of $((pass+fail))"; exit 1

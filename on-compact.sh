@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Created by Andy
-# SessionStart hook (matcher "compact" and "resume"): when a MASTER session's context was compacted, put its checkpoint back
+# SessionStart hook (matcher "compact"; a restarted master reads its checkpoint itself, start read 0 in SKILL.md): when a MASTER session's context was compacted, put its checkpoint back
 # into the context automatically, so nobody has to type /compact or "resume" (Andy 04/12: "nếu tôi không ngồi máy hoặc đang ngủ
 # thì không gõ compact được, phải tìm cách khác"). Other sessions: prints nothing.
 # A master is known by state/master-pid-<name> (written by `checkpoint.sh done`), holding its claude pid.

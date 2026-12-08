@@ -21,16 +21,23 @@ if [ "$1" = --status ]; then
 fi
 [ $# -eq 0 ] && { echo "usage: heavy.sh <command> [args…] | --status"; exit 2; }
 mine=""
+# A lock dir is stale when its owner is gone, or its pid file never got written and the dir is older than a minute.
+stale() { local p=""; [ -d $1 ] || return 1; [ -f $1/pid ] && p=$(<$1/pid)
+  { [ -n "$p" ] && ! kill -0 $p 2>/dev/null; } || { [ -z "$p" ] && [ -n "$(find $1 -maxdepth 0 -mmin +1 2>/dev/null)" ]; }; }
+# Remove a stale lock dir under one machine-wide cleanup mutex, re-checking inside it: two waiters that both saw the same dead
+# owner must not both remove it (the second would delete the slot the first had just taken).
+reap() {
+  local g=$dir/reap-lock
+  mkdir $g 2>/dev/null || { [ -n "$(find $g -maxdepth 0 -mmin +1 2>/dev/null)" ] && rm -rf $g; return 1; }
+  stale $1 && rm -rf $1
+  rm -rf $g
+}
 take() {
-  local i s p
+  local i s
   for i in {1..$slots}; do
     s=$dir/slot-$i
+    stale $s && reap $s
     if mkdir $s 2>/dev/null; then echo $$ > $s/pid; echo "$*" > $s/label; mine=$s; return 0; fi
-    p=$(<$s/pid 2>/dev/null)
-    # stale: owner gone (or the pid file never got written and the dir is older than a minute)
-    if { [ -n "$p" ] && ! kill -0 $p 2>/dev/null; } || { [ -z "$p" ] && [ -n "$(find $s -maxdepth 0 -mmin +1 2>/dev/null)" ]; }; then
-      rm -rf $s; mkdir $s 2>/dev/null && { echo $$ > $s/pid; echo "$*" > $s/label; mine=$s; return 0; }
-    fi
   done
   return 1
 }
@@ -53,7 +60,7 @@ done
 for v in VITEST_MIN_THREADS VITEST_MIN_FORKS; do [ -z "${(P)v}" ] && export $v=1; done
 # xcodebuild ignores the vitest/thread vars: `test` clones simulators in parallel and `build` runs one compile job per core
 # (Mac 2 04/12: xcodebuild test was the top heavy job at load 460). Add the limits unless the command already sets them.
-if [[ ${1:t} == xcodebuild ]]; then
+if [[ ${1:t} == xcodebuild ]] || { [[ ${1:t} == xcrun ]] && [[ ${2:t} == xcodebuild ]]; }; then
   args=("$@")
   (( ${args[(I)-jobs]} )) || args+=(-jobs $w)
   if (( ${args[(I)test]} || ${args[(I)test-without-building]} )); then
@@ -64,11 +71,11 @@ fi
 # One xcodebuild test / archive at a time on the machine (04/12 21:26 lead Mac: two `xcodebuild test` in the 2 slots at once,
 # each with its simulator clones → load 440). A second one waits here for the xcode lock (same 1 h limit), holding its slot.
 xlock=""
-if [[ ${1:t} == xcodebuild ]] && (( ${@[(I)test]} || ${@[(I)test-without-building]} || ${@[(I)archive]} )); then
+# Found anywhere in the command line (`xcrun xcodebuild test`, `zsh -c "xcodebuild … test"`), not only as the command itself.
+if [[ " $* " =~ 'xcodebuild[[:space:]].*(test|test-without-building|archive)[[:space:]]' ]]; then
   xw=0
   until mkdir $dir/xcode-lock 2>/dev/null; do
-    xp=$(<$dir/xcode-lock/pid 2>/dev/null)
-    if [ -n "$xp" ] && ! kill -0 $xp 2>/dev/null; then rm -rf $dir/xcode-lock; continue; fi
+    stale $dir/xcode-lock && reap $dir/xcode-lock && continue
     [ $xw -ge $max ] && { echo "heavy: no xcode lock after ${max}s" >&2; exit 75; }
     sleep 5; xw=$((xw+5))
   done

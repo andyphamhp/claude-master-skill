@@ -2,7 +2,7 @@
 # Created by Andy
 # Open an implementer session (default: a detached GNU screen, no window; MASTER_UI=iterm: an iTerm window) and PROVE it started.
 # Usage: open-session.sh <name> <model> <brief-path> [repo-dir] [master-name] [--force]
-#   repo-dir defaults to the git root of $PWD; master-name (master's local_… session id) defaults to $MASTER_NAME or "master".
+#   repo-dir defaults to the git root of $PWD; master-name (master's own `claude -n` name, fixed across restarts) defaults to $MASTER_NAME or "master".
 # Why (Andy 02/12: "có mấy terminal tôi thấy mở lên mà không làm gì"): a bare `create window` + `write text`
 # sometimes left an empty shell window (claude never started, or a second window appeared). This script:
 #   1. writes a launcher file (no shell quoting inside AppleScript),

@@ -16,11 +16,14 @@ orphans() {
   [ -n "$MASTER_NO_ORPHANS" ] && { echo 0; return; }
   local pids=(${(f)"$(ps -axo pid=,ppid=,user=,command= | awk -v u=$USER '$2==1 && $3==u && ($0 ~ /--headless/ || $0 ~ /vitest|tinypool/) {print $1}')"})
   # Orphan python left in a Claude scratchpad (06/12 Mac 2: a closed session's python ran at 95 % CPU for 4 h): ppid 1, this user,
-  # running ≥ 1 h, cwd under /private/tmp/claude-*. Never a process with a live parent.
+  # running ≥ 1 h, cwd under /private/tmp/claude-*, and nothing written under that cwd for an hour. Never a process with a live parent.
+  # A detached job of a session that is still alive also has ppid 1, so a job still writing its output is spared.
   local p cwd
   for p in ${(f)"$(ps -axo pid=,ppid=,user=,etime=,command= | awk -v u=$USER '$2==1 && $3==u && $4 ~ /(-|[0-9]+:[0-9]+:[0-9]+)/ && $0 ~ /[Pp]ython/ {print $1}')"}; do
     cwd=$(lsof -a -p $p -d cwd -Fn 2>/dev/null | sed -n 's/^n//p')
-    [[ $cwd == /private/tmp/claude-* || $cwd == /tmp/claude-* ]] && pids+=($p)
+    [[ $cwd == /private/tmp/claude-* || $cwd == /tmp/claude-* ]] || continue
+    [ -n "$(find $cwd -mmin -${MASTER_ORPHAN_IDLE_MIN:-60} -print -quit 2>/dev/null)" ] && continue
+    pids+=($p)
   done
   [ ${#pids} -gt 0 ] && kill ${pids[@]} 2>/dev/null
   echo ${#pids}
