@@ -18,25 +18,29 @@ etime_s() { local e=$1 d=0 h=0 m s; [[ $e == *-* ]] && { d=${e%%-*}; e=${e#*-}; 
   m=${parts[1]}; s=${parts[2]}; echo $(( 10#$d*86400 + 10#$h*3600 + 10#$m*60 + 10#$s )); }
 orphans() {
   [ -n "$MASTER_NO_ORPHANS" ] && [ -z "$MASTER_ORPHAN_DRY" ] && { echo 0; return; }
-  local suspects=()
-  local pids=()
-  [ -z "$MASTER_ORPHAN_DRY" ] && pids=(${(f)"$(ps -axo pid=,ppid=,user=,command= | awk -v u=$USER '$2==1 && $3==u && ($0 ~ /--headless/ || $0 ~ /vitest|tinypool/) {print $1}')"})
-  # Orphan python left in a Claude scratchpad (06/12 Mac 2: a closed session's python ran at 95 % CPU for 4 h): ppid 1, this user,
-  # running ≥ 1 h, cwd under /private/tmp/claude-*. A detached job of a session that is still alive also has ppid 1, so the rule is:
-  # a job can only have been started by a claude process alive at its start. If the job is older than EVERY claude process alive
-  # now, the session that started it is gone for sure → kill. Otherwise its session may still be alive → never killed, only
-  # reported as a suspect (pid, age, cwd) so master can name it to Andy.
-  local p cwd age line
-  # claude found by its command (a native binary by name or full versions path, or node running claude-code's cli.js)
+  # Processes left by ended sessions (Andy 04/12 15:03 "quá tải máy"; 06/12 Mac 2: a closed session's python ran at 95 % CPU
+  # for 4 h): ppid 1, this user, running ≥ 1 h. A detached job of a session that is still alive also has ppid 1, and a session
+  # that resumed in a new claude process (app restart) still owns what it started (08/12 review). So:
+  #  - headless Chrome (a Chrome / Chromium / headless-shell binary with --headless or --headless=…) and node vitest / tinypool
+  #    workers are killed only when older than every live claude process by at least an hour (MASTER_ORPHAN_MARGIN);
+  #  - a python job in a Claude scratchpad is never killed: it may be a server a resumed session still uses; it is reported.
+  #  - anything else in between is a suspect: reported (pid, age, what), never killed. No claude found → nothing is killed.
+  local suspects=() pids=() line p age cmd cwd kind
   local oldest=${MASTER_CLAUDE_OLDEST:-$(ps -axo etime=,command= | awk '{e=$1; $1=""} $0 ~ /(^|[ \/])claude( |$)|claude-code\/cli\.js|\/claude\/versions\// {print e}' | while read e; do etime_s $e; done | sort -n | tail -1)}
-  # no claude process found = nothing can be proven orphaned: kill nothing, report suspects only (08/12 review)
   oldest=${oldest:-999999999}
-  for line in ${(f)"$(ps -axo pid=,ppid=,user=,etime=,command= | awk -v u=$USER '$2==1 && $3==u && $0 ~ /[Pp]ython/ {print $1, $4}')"}; do
-    p=${line%% *}; age=$(etime_s ${line#* })
+  local margin=${MASTER_ORPHAN_MARGIN:-3600}
+  for line in ${(f)"$(ps -axo pid=,ppid=,user=,etime=,command= | awk -v u=$USER '$2==1 && $3==u {print}')"}; do
+    p=${${(z)line}[1]}; age=$(etime_s ${${(z)line}[4]}); cmd=${line#*[0-9]:[0-9][0-9] }
     [ $age -ge ${MASTER_ORPHAN_MIN_AGE:-3600} ] || continue
-    cwd=$(lsof -a -p $p -d cwd -Fn 2>/dev/null | sed -n 's/^n//p')
-    [[ $cwd == /private/tmp/claude-* || $cwd == /tmp/claude-* ]] || continue
-    if [ $age -gt $oldest ]; then pids+=($p); else suspects+=("$p ${age}s $cwd"); fi
+    kind=""
+    if [[ $cmd == *(Chrome|Chromium|chromium|chrome-headless-shell|headless_shell)* && $cmd == *--headless* ]]; then kind=chrome
+    elif [[ $cmd == (node|*/node)\ * && $cmd == *(vitest|tinypool)* ]]; then kind=worker
+    elif [[ $cmd == ([Pp]ython*|*/[Pp]ython*)* ]]; then
+      cwd=$(lsof -a -p $p -d cwd -Fn 2>/dev/null | sed -n 's/^n//p')
+      [[ $cwd == /private/tmp/claude-* || $cwd == /tmp/claude-* ]] || continue
+      suspects+=("$p ${age}s $cwd"); continue
+    else continue; fi
+    if [ $age -gt $(( oldest + margin )) ]; then pids+=($p); else suspects+=("$p ${age}s ${cmd:0:60}"); fi
   done
   if [ -n "$MASTER_ORPHAN_DRY" ]; then
     for p in $pids; do echo "kill $p"; done

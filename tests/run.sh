@@ -269,17 +269,20 @@ mkdir -p $tmp/heavy/slot-1 $tmp/heavy/reap-lock; echo 999999 > $tmp/heavy/slot-1
 MASTER_HEAVY_SLOTS=1 MASTER_HEAVY_WAIT=0 $h true 2>/dev/null; rc=$?; check "a held reap lock leaves the dead slot to its cleaner" '[ $rc = 75 ] && [ -d $tmp/heavy/slot-1 ]'
 rmdir $tmp/heavy/reap-lock; rm -rf $tmp/heavy/slot-1
 
-# Orphan python rule (dry run, kills nothing): a job older than every live claude → kill; otherwise only a suspect.
+# Orphan rule (dry run, kills nothing): python in a scratchpad is only ever a suspect; headless Chrome is killed only when
+# older than every live claude by the margin; inside the margin it is a suspect.
 od=/private/tmp/claude-$(id -u)/master-test-$$; mkdir -p $od
 (zsh -c "cd $od; exec -a 'python3 probe-orphan-$$' sleep 30" </dev/null >/dev/null 2>&1 &)
-sleep 2; op=$(pgrep -f "python3 probe-orphan-$$" | head -1)
-out=$(MASTER_ORPHAN_MIN_AGE=0 MASTER_CLAUDE_OLDEST=999999 $skill/close-session.sh --orphan-check)
-check "a job younger than a live claude is only a suspect" '[ -n "$op" ] && [[ $out == *"suspect $op "*"$od"* ]] && [[ $out != *"kill $op"* ]]'
-out=$(MASTER_ORPHAN_MIN_AGE=0 MASTER_CLAUDE_OLDEST=0 $skill/close-session.sh --orphan-check)
-check "a job older than every live claude is killed" '[[ $out == *"kill $op"* ]]'
+(zsh -c "exec -a '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --headless=new probe-chrome-$$' sleep 30" </dev/null >/dev/null 2>&1 &)
+sleep 2; op=$(pgrep -f "python3 probe-orphan-$$" | head -1); cp_=$(pgrep -f "probe-chrome-$$" | head -1)
+out=$(MASTER_ORPHAN_MIN_AGE=0 MASTER_CLAUDE_OLDEST=0 MASTER_ORPHAN_MARGIN=0 $skill/close-session.sh --orphan-check)
+check "orphans: an old scratchpad python is only a suspect" '[ -n "$op" ] && [[ $out == *"suspect $op "*"$od"* ]] && [[ $out != *"kill $op"* ]]'
+check "orphans: an old headless Chrome (--headless=new) is killed" '[ -n "$cp_" ] && [[ $out == *"kill $cp_"* ]]'
+out=$(MASTER_ORPHAN_MIN_AGE=0 MASTER_CLAUDE_OLDEST=0 MASTER_ORPHAN_MARGIN=3600 $skill/close-session.sh --orphan-check)
+check "orphans: Chrome inside the margin is a suspect" '[[ $out == *"suspect $cp_ "* ]] && [[ $out != *"kill $cp_"* ]]'
 out=$(MASTER_ORPHAN_MIN_AGE=3600 MASTER_CLAUDE_OLDEST=0 $skill/close-session.sh --orphan-check)
-check "a job younger than an hour is left alone" '[[ $out != *"$op"* ]]'
-kill $op 2>/dev/null; rm -rf $od
+check "orphans: younger than an hour is left alone" '[[ $out != *"$op"* ]] && [[ $out != *"$cp_"* ]]'
+kill $op $cp_ 2>/dev/null; rm -rf $od
 
 # watch.sh: silent until something changes; reports commits, site-status lines, done files and ended sessions.
 w=$skill/watch.sh
