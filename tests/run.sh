@@ -269,6 +269,18 @@ mkdir -p $tmp/heavy/slot-1 $tmp/heavy/reap-lock; echo 999999 > $tmp/heavy/slot-1
 MASTER_HEAVY_SLOTS=1 MASTER_HEAVY_WAIT=0 $h true 2>/dev/null; rc=$?; check "a held reap lock leaves the dead slot to its cleaner" '[ $rc = 75 ] && [ -d $tmp/heavy/slot-1 ]'
 rmdir $tmp/heavy/reap-lock; rm -rf $tmp/heavy/slot-1
 
+# Orphan python rule (dry run, kills nothing): a job older than every live claude → kill; otherwise only a suspect.
+od=/private/tmp/claude-$(id -u)/master-test-$$; mkdir -p $od
+(zsh -c "cd $od; exec -a 'python3 probe-orphan-$$' sleep 30" </dev/null >/dev/null 2>&1 &)
+sleep 2; op=$(pgrep -f "python3 probe-orphan-$$" | head -1)
+out=$(MASTER_ORPHAN_MIN_AGE=0 MASTER_CLAUDE_OLDEST=999999 $skill/close-session.sh --orphan-check)
+check "a job younger than a live claude is only a suspect" '[ -n "$op" ] && [[ $out == *"suspect $op "*"$od"* ]] && [[ $out != *"kill $op"* ]]'
+out=$(MASTER_ORPHAN_MIN_AGE=0 MASTER_CLAUDE_OLDEST=0 $skill/close-session.sh --orphan-check)
+check "a job older than every live claude is killed" '[[ $out == *"kill $op"* ]]'
+out=$(MASTER_ORPHAN_MIN_AGE=3600 MASTER_CLAUDE_OLDEST=0 $skill/close-session.sh --orphan-check)
+check "a job younger than an hour is left alone" '[[ $out != *"$op"* ]]'
+kill $op 2>/dev/null; rm -rf $od
+
 # The iTerm agent hooks that froze iTerm (05/12) must stay out of settings.json (iTerm re-adds them).
 st=${MASTER_SETTINGS:-$HOME/.claude/settings.json}
 check "settings.json has no iTerm it2 agent hooks" '! grep -q "it2.*handle-agent-hook" $st 2>/dev/null'

@@ -12,22 +12,41 @@ source ${0:A:h}/perf-event.sh 2>/dev/null || perf_event() { return 0; }   # even
 # Orphans (Andy 04/12 15:03 "quá tải máy"): processes left by ended sessions whose parent is gone (ppid 1), of this user only:
 # headless Chrome of screenshot / print / walk tools (18/11: one blocked Chrome itself) and vitest / tsx workers.
 # Never a process that still has a live parent. MASTER_NO_ORPHANS=1 skips it (tests).
+# ps etime ([[dd-]hh:]mm:ss) → seconds
+etime_s() { local e=$1 d=0 h=0 m s; [[ $e == *-* ]] && { d=${e%%-*}; e=${e#*-}; }
+  local parts=(${(s.:.)e}); [ ${#parts} -eq 3 ] && { h=${parts[1]}; parts=(${parts[2,3]}); }
+  m=${parts[1]}; s=${parts[2]}; echo $(( 10#$d*86400 + 10#$h*3600 + 10#$m*60 + 10#$s )); }
 orphans() {
-  [ -n "$MASTER_NO_ORPHANS" ] && { echo 0; return; }
-  local pids=(${(f)"$(ps -axo pid=,ppid=,user=,command= | awk -v u=$USER '$2==1 && $3==u && ($0 ~ /--headless/ || $0 ~ /vitest|tinypool/) {print $1}')"})
+  [ -n "$MASTER_NO_ORPHANS" ] && [ -z "$MASTER_ORPHAN_DRY" ] && { echo 0; return; }
+  local suspects=()
+  local pids=()
+  [ -z "$MASTER_ORPHAN_DRY" ] && pids=(${(f)"$(ps -axo pid=,ppid=,user=,command= | awk -v u=$USER '$2==1 && $3==u && ($0 ~ /--headless/ || $0 ~ /vitest|tinypool/) {print $1}')"})
   # Orphan python left in a Claude scratchpad (06/12 Mac 2: a closed session's python ran at 95 % CPU for 4 h): ppid 1, this user,
-  # running ≥ 1 h, cwd under /private/tmp/claude-*, and nothing written under that cwd for an hour. Never a process with a live parent.
-  # A detached job of a session that is still alive also has ppid 1, so a job still writing its output is spared.
-  local p cwd
-  for p in ${(f)"$(ps -axo pid=,ppid=,user=,etime=,command= | awk -v u=$USER '$2==1 && $3==u && $4 ~ /(-|[0-9]+:[0-9]+:[0-9]+)/ && $0 ~ /[Pp]ython/ {print $1}')"}; do
+  # running ≥ 1 h, cwd under /private/tmp/claude-*. A detached job of a session that is still alive also has ppid 1, so the rule is:
+  # a job can only have been started by a claude process alive at its start. If the job is older than EVERY claude process alive
+  # now, the session that started it is gone for sure → kill. Otherwise its session may still be alive → never killed, only
+  # reported as a suspect (pid, age, cwd) so master can name it to Andy.
+  local p cwd age line
+  local oldest=${MASTER_CLAUDE_OLDEST:-$(ps -axo etime=,comm= | awk '$2 ~ /(^|\/)claude$/ {print $1}' | while read e; do etime_s $e; done | sort -n | tail -1)}
+  oldest=${oldest:-0}
+  for line in ${(f)"$(ps -axo pid=,ppid=,user=,etime=,command= | awk -v u=$USER '$2==1 && $3==u && $0 ~ /[Pp]ython/ {print $1, $4}')"}; do
+    p=${line%% *}; age=$(etime_s ${line#* })
+    [ $age -ge ${MASTER_ORPHAN_MIN_AGE:-3600} ] || continue
     cwd=$(lsof -a -p $p -d cwd -Fn 2>/dev/null | sed -n 's/^n//p')
     [[ $cwd == /private/tmp/claude-* || $cwd == /tmp/claude-* ]] || continue
-    [ -n "$(find $cwd -mmin -${MASTER_ORPHAN_IDLE_MIN:-60} -print -quit 2>/dev/null)" ] && continue
-    pids+=($p)
+    if [ $age -gt $oldest ]; then pids+=($p); else suspects+=("$p ${age}s $cwd"); fi
   done
+  if [ -n "$MASTER_ORPHAN_DRY" ]; then
+    for p in $pids; do echo "kill $p"; done
+    for line in $suspects; do echo "suspect $line"; done
+    return
+  fi
   [ ${#pids} -gt 0 ] && kill ${pids[@]} 2>/dev/null
-  echo ${#pids}
+  for line in $suspects; do perf_event orphan-suspect "${line%% *}" "${line#* }"; done
+  echo "${#pids}${suspects:+, suspects ${#suspects} (${(j:; :)suspects})}"
 }
+# --orphan-check (tests): print what the python rule would do ("kill <pid>" / "suspect <pid> <age>s <cwd>"), kill nothing.
+[ "$name" = "--orphan-check" ] && { MASTER_ORPHAN_DRY=1 orphans; exit 0; }
 if [ "$name" = "--sweep" ]; then
   log=${MASTER_STATE_DIR:-${0:A:h}/state}/windows.log; n=0; [ -f $log ] || { echo "swept 0, orphans $(orphans)"; exit 0; }
   tmp=$(mktemp)

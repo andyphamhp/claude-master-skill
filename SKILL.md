@@ -207,7 +207,9 @@ For each request (pasted by Andy, read from the channel, or reported by a sessio
   open question, Andy action or scheduled recheck, and its worktree is clean (evidence copied out first; `git -C <wt> status --ignored
   --short` checked), remove its row from the board and start the top Queued row. A screen or iTerm session: `~/.claude/skills/master/close-session.sh <name>` (sends `/exit`, waits; a screen that will not exit is
   quit, an iTerm one is left and Andy told), then `close-session.sh --sweep` (prints `swept <n>, orphans <m>`: ended screens / windows, plus
-  orphaned headless Chrome and vitest workers of this user whose parent is gone), also at the end of every master turn
+  orphaned headless Chrome and vitest workers of this user whose parent is gone, plus a scratchpad python job older than every live
+  `claude` process, whose session is therefore gone for sure; a python job that a live session may still own is never killed: the line
+  ends with `, suspects <k> (<pid> <age>s <cwd>; …)` and master names them to Andy in one line), also at the end of every master turn
   that opened or closed a window (the sweep also frees the repo locks of sessions that ended). An old nested session: archive it right away
   with `mcp__ccd_session_mgmt__archive_session` (Andy 03/12: "nested session nào xong rồi thì đóng nhé" — standing say-so), one line in the
   digest. Not while it still holds a follow-up master sent (merge, deploy, a fix) or its uncommitted work.
@@ -230,7 +232,9 @@ runs on one machine and this master is its lead: the lead/site rules below do no
 other hosts but not this one → ask Andy once, and work as nothing until he answers (no intake, no sessions).
 
 **Fixed names.** The lead always runs as `claude -n <project>-lead` and each site as `claude -n <project>-site` (one per machine; a second
-site adds the host: `<project>-site-<host>`). A restarted lead takes the same name again, so a site's report never goes to a dead
+site adds the host: `<project>-site-<host>`). **`<project>`** is the folder name of the project's main checkout on the lead's machine,
+in lower case (`~/Workplace/schuco` → `schuco`, `~/Workplace/Ultra` → `ultra`): the same name open-session.sh prints in
+`running in <project>`, never the product name in the profile's title (Aluman Studio) or a site's own clone folder (aluman-studio). A restarted lead takes the same name again, so a site's report never goes to a dead
 session (06/12: the lead was `schuco-6e`, the name changed on every restart and the site "replied to whoever sent the task").
 The profile's Machines table holds these names.
 
