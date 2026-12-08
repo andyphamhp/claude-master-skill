@@ -1,0 +1,29 @@
+#!/bin/zsh
+# Created by Andy
+# Sourced by on-compact.sh, watch.sh, heavy.sh, close-session.sh, open-session.sh:  source ${0:A:h}/lib.sh
+# boot_epoch                  seconds since 1970 at the last boot (MASTER_BOOT_EPOCH overrides it, tests)
+# older_than_boot <path>      true when the path was last changed before the last boot (its pid / owner cannot be alive any more)
+# state_lock / state_unlock   one small mkdir lock for the read-modify-write of windows.log and repos.log; a lock older than 60 s is
+#                             taken over, and nobody waits more than 10 s (then it goes on without the lock, never forever)
+boot_epoch() {
+  [ -n "$MASTER_BOOT_EPOCH" ] && { echo $MASTER_BOOT_EPOCH; return; }
+  sysctl -n kern.boottime 2>/dev/null | sed -n 's/.*sec = \([0-9]*\).*/\1/p'
+}
+older_than_boot() {
+  local b=$(boot_epoch) m
+  [[ $b == <-> ]] || return 1
+  m=$(stat -f %m $1 2>/dev/null); [[ $m == <-> ]] || return 1
+  [ $m -lt $b ]
+}
+_state_lock_held=""
+state_lock() {
+  local d=${MASTER_STATE_DIR:-${${(%):-%x}:A:h}/state} t0=$SECONDS
+  mkdir -p $d; _state_lock_dir=$d/state.lock
+  while [ $(( SECONDS - t0 )) -lt ${MASTER_LOCK_WAIT:-10} ]; do
+    if mkdir $_state_lock_dir 2>/dev/null; then _state_lock_held=1; return 0; fi
+    [ -n "$(find $_state_lock_dir -maxdepth 0 -mmin +1 2>/dev/null)" ] && rm -rf $_state_lock_dir
+    sleep 0.1
+  done
+  _state_lock_held=""; return 1
+}
+state_unlock() { [ -n "$_state_lock_held" ] && rm -rf $_state_lock_dir; _state_lock_held=""; return 0; }

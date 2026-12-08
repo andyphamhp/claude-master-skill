@@ -29,7 +29,8 @@ case $cmd in
   path) echo $file ;;
   board) echo $board ;;
   tick)
-    n=$(( $(cat $count 2>/dev/null || echo 0) + 1 )); echo $n > $count
+    c=$(cat $count 2>/dev/null); [[ $c == <-> ]] || c=0   # a corrupt count file must not break every tick
+    n=$(( c + 1 )); echo $n > $count
     a=$(age_min $file)
     if [ ! -f $file ]; then echo "checkpoint due (no checkpoint yet)"
     elif [ $n -ge $every ]; then echo "checkpoint due ($n heartbeats)"

@@ -7,6 +7,8 @@
 skill=${0:A:h:h}; tmp=$(mktemp -d); trap 'rm -rf $tmp' EXIT
 export MASTER_STATE_DIR=$tmp MASTER_NO_ORPHANS=1
 export MASTER_NO_TERMINAL_SWEEP=1   # never close real Terminal windows from a test
+export MASTER_WATCH_CLAUDE_RE='run\.sh'   # watch.sh: the test run stands in for the claude that owns a watch
+export MASTER_CLAUDE_MATCH=zsh   # on-compact.sh wants a claude pid; here the test shell stands in for it
 pass=0; fail=0
 check() { if eval "$2"; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL $1"; fi; }
 
@@ -27,9 +29,12 @@ check "sweep drops a dead entry" '[ "$out" = "swept 0, orphans 0" ] && [ ! -s $t
 printf '#!/bin/zsh\necho 2\n' > $tmp/fakeosa2; chmod +x $tmp/fakeosa2
 printf '#!/bin/zsh\necho oops\n' > $tmp/fakeosaX; chmod +x $tmp/fakeosaX
 : > $tmp/windows.log
-out=$(MASTER_NO_TERMINAL_SWEEP= MASTER_OSASCRIPT=$tmp/fakeosa2 $skill/close-session.sh --sweep)
+printf '#!/bin/zsh\nexit 0\n' > $tmp/pg-yes; printf '#!/bin/zsh\nexit 1\n' > $tmp/pg-no; chmod +x $tmp/pg-yes $tmp/pg-no
+out=$(MASTER_NO_TERMINAL_SWEEP= MASTER_PGREP=$tmp/pg-no MASTER_OSASCRIPT=$tmp/fakeosa2 $skill/close-session.sh --sweep)
+check "sweep skips Terminal.app when it is not running" '[ "$out" = "swept 0, orphans 0" ]'
+out=$(MASTER_NO_TERMINAL_SWEEP= MASTER_PGREP=$tmp/pg-yes MASTER_OSASCRIPT=$tmp/fakeosa2 $skill/close-session.sh --sweep)
 check "sweep counts closed Terminal windows" '[ "$out" = "swept 2, orphans 0" ]'
-out=$(MASTER_NO_TERMINAL_SWEEP= MASTER_OSASCRIPT=$tmp/fakeosaX $skill/close-session.sh --sweep)
+out=$(MASTER_NO_TERMINAL_SWEEP= MASTER_PGREP=$tmp/pg-yes MASTER_OSASCRIPT=$tmp/fakeosaX $skill/close-session.sh --sweep)
 check "sweep ignores a non-number from Terminal" '[ "$out" = "swept 0, orphans 0" ]'
 grep -q 'processes of tab 1 of w)) is 0' $skill/close-session.sh; check "Terminal sweep closes only process-less windows" '[ $? = 0 ]'
 
@@ -424,6 +429,133 @@ while IFS=$'\t' read -r want gc; do
   check "guard: $want ${gc//$'\n'/\\n}" '[ $got = $want ]'
 done < $skill/tests/guard-cases.tsv
 python3 -I -m py_compile $skill/session-guard.py 2>/dev/null; check "session-guard.py compiles" '[ $? = 0 ]'; rm -rf $skill/__pycache__
+
+# --- stability fixes (hook cap, stale pids, wake rules, heavy groups, locks, pruning) ---
+# on-compact.sh: a stale master-pid file (older than boot, or a pid that is not claude) never makes a session act as master; output is capped.
+echo $$ > $tmp/master-pid-probe-m; echo hi > $tmp/checkpoint-probe-m.md
+out=$(MASTER_BOOT_EPOCH=$(( $(date +%s) + 100 )) MASTER_HOOK_PID=$$ $skill/on-compact.sh); check "hook ignores a master-pid file older than boot" '[ -z "$out" ]'
+out=$(MASTER_CLAUDE_MATCH=no-such-program-xyz MASTER_HOOK_PID=$$ $skill/on-compact.sh); check "hook ignores a pid that is not claude" '[ -z "$out" ]'
+head -c 30000 /dev/zero | tr '\0' 'a' > $tmp/checkpoint-probe-m.md
+out=$(MASTER_HOOK_PID=$$ $skill/on-compact.sh); check "hook caps a huge checkpoint and says (cut)" '[ ${#out} -lt 21000 ] && [[ $out == *"(cut)"* ]]'
+rm -f $tmp/master-pid-probe-m $tmp/checkpoint-probe-m.md
+
+# checkpoint.sh: a corrupt count file does not break the tick
+echo garbage > $tmp/checkpoint-probe-zz.count; out=$($skill/checkpoint.sh tick probe-zz 2>&1); check "checkpoint tick survives a corrupt count file" '[[ $out == "checkpoint due (no checkpoint yet)" ]] && [ "$(cat $tmp/checkpoint-probe-zz.count)" = 1 ]'
+rm -f $tmp/checkpoint-probe-zz.count
+
+# lib.sh locks: a stale lock is taken over; a fresh one is waited for only briefly, never forever
+mkdir $tmp/state.lock; touch -t 202001010000 $tmp/state.lock
+check "state_lock takes over a stale lock" 'zsh -c "source $skill/lib.sh; state_lock && state_unlock"'
+mkdir $tmp/state.lock
+t1=$SECONDS; zsh -c "MASTER_LOCK_WAIT=2; source $skill/lib.sh; state_lock; echo \$?" > $tmp/lockrc
+check "state_lock gives up after its wait, lock untouched" '[ "$(cat $tmp/lockrc)" = 1 ] && [ -d $tmp/state.lock ] && [ $((SECONDS-t1)) -lt 5 ]'
+rmdir $tmp/state.lock
+# 8 writers each read the line count, wait, then append count+1: only the lock keeps the numbers unique
+: > $tmp/windows.log; for i in {1..8}; do (zsh -c "source $skill/lib.sh; state_lock; n=\$(wc -l < $tmp/windows.log); sleep 0.1; echo \$((n+1)) >> $tmp/windows.log; state_unlock" &) ; done; sleep 4
+check "locked read-modify-write appends keep every line" '[ $(wc -l < $tmp/windows.log) = 8 ] && [ $(sort -u $tmp/windows.log | wc -l) = 8 ]'
+: > $tmp/windows.log
+# the sweep keeps a line appended during its run and does not bring back a line closed during its run
+printf '#!/bin/zsh\nsleep 3\nexit 0\n' > $tmp/osa-slow; chmod +x $tmp/osa-slow
+(script -q /dev/null zsh -c "exec -a 'claude -n probe-sk-$$' sleep 40" </dev/null >/dev/null 2>&1 &); sleep 1
+sk=$(ps -axo tty=,command= | awk -v n="claude -n probe-sk-$$" 'index($0, n) && $1 != "??" {print $1; exit}')
+if [ -n "$sk" ]; then
+  printf '777 /dev/ttys999 probe-dead2\n888 /dev/%s probe-keep\n889 /dev/%s probe-gone\n' $sk $sk > $tmp/windows.log
+  MASTER_OSASCRIPT=$tmp/osa-slow $skill/close-session.sh --sweep > $tmp/sweep-out 2>&1 & swp=$!; sleep 1
+  zsh -c "source $skill/lib.sh; state_lock; grep -v ' probe-gone\$' $tmp/windows.log > $tmp/wl.new; echo '555 /dev/ttys998 probe-new' >> $tmp/wl.new; cp $tmp/wl.new $tmp/windows.log; state_unlock"
+  wait $swp
+  check "sweep keeps a line appended during its run, drops one closed during it" 'grep -q " probe-new\$" $tmp/windows.log && grep -q " probe-keep\$" $tmp/windows.log && ! grep -q " probe-gone\$" $tmp/windows.log && ! grep -q " probe-dead2\$" $tmp/windows.log'
+  pkill -f "claude -n probe-sk-$$"; sleep 1
+else echo "skip: sweep-during-appends check (no pty)"; fi
+: > $tmp/windows.log
+
+# close-session --sweep prunes launchers of sessions that are not running (older than 1 day only)
+touch -t 202001010000 $tmp/launch-probe-old-$$.sh $tmp/launch-probe-old-$$.command; touch $tmp/launch-probe-new-$$.sh
+$skill/close-session.sh --sweep >/dev/null
+check "sweep deletes old launchers of dead sessions, keeps new ones" '[ ! -e $tmp/launch-probe-old-$$.sh ] && [ ! -e $tmp/launch-probe-old-$$.command ] && [ -e $tmp/launch-probe-new-$$.sh ]'
+
+# perf-log.sh: events.log lines older than the keep time are trimmed
+mt=$(mktemp -d); mkdir $mt/perf; printf '2020-01-01T00:00:00\tmark\t-\told\n%s\tmark\t-\tnew\n' "$(date +%FT%T)" > $mt/perf/events.log
+MASTER_STATE_DIR=$mt MASTER_PERF_DIAG_DIRS=$mt/none $skill/perf-log.sh; check "perf-log trims old events.log lines" '! grep -q "	old" $mt/perf/events.log && grep -q "	new" $mt/perf/events.log'
+rm -rf $mt
+
+# watch.sh: SWEPT wakes only for work done or a changed suspect list; the other sweeps stay silent
+printf '#!/bin/zsh\ncat %s/sweep-out\n' $tmp > $tmp/fakesweep; chmod +x $tmp/fakesweep
+sw() { MASTER_SWEEP_CMD=$tmp/fakesweep MASTER_SWEEP_EVERY=1 $w probe-sw --every 1 > $tmp/sw-out 2>&1 & swp=$!; }
+echo "swept 0, orphans 0, suspects 1 (123 5000s /x)" > $tmp/sweep-out; sw; sleep 4
+check "watch: a new suspect wakes with SWEPT" '! kill -0 $swp 2>/dev/null && grep -q "^SWEPT swept 0, orphans 0, suspects 1" $tmp/sw-out'
+echo "swept 0, orphans 0, suspects 1 (123 9000s /x)" > $tmp/sweep-out; sw; sleep 4
+check "watch: the same suspect (older now) stays silent" 'kill -0 $swp 2>/dev/null'; kill $swp 2>/dev/null; wait $swp 2>/dev/null; sleep 1
+echo "swept 1, orphans 0" > $tmp/sweep-out; sw; sleep 4
+check "watch: something closed wakes with SWEPT" '! kill -0 $swp 2>/dev/null && grep -q "^SWEPT swept 1" $tmp/sw-out'
+echo "swept 0, orphans 0, suspects 1 (456 100s /y)" > $tmp/sweep-out; sw; sleep 4
+check "watch: a changed suspect list wakes" '! kill -0 $swp 2>/dev/null && grep -q "^SWEPT" $tmp/sw-out'
+rm -rf $tmp/watch-probe-sw
+
+# watch.sh pid file: stale ones never block; an orphaned old watch is replaced
+mkdir -p $tmp/watch-probe-st; echo $$ > $tmp/watch-probe-st/pid
+MASTER_WATCH_NO_SWEEP=1 MASTER_BOOT_EPOCH=$(( $(date +%s) + 100 )) $w probe-st --every 1 > $tmp/st-out 2>&1 & sp=$!; sleep 2
+check "watch: a pid file older than boot is stale" 'kill -0 $sp 2>/dev/null && [ "$(cat $tmp/watch-probe-st/pid)" = $sp ]'; kill $sp 2>/dev/null; wait $sp 2>/dev/null
+echo $$ > $tmp/watch-probe-st/pid
+MASTER_WATCH_NO_SWEEP=1 $w probe-st --every 1 > $tmp/st-out 2>&1 & sp=$!; sleep 2
+check "watch: a pid that is not a watch of this master is stale" 'kill -0 $sp 2>/dev/null && ! grep -q ALREADY $tmp/st-out'; kill $sp 2>/dev/null; wait $sp 2>/dev/null
+rm -rf $tmp/watch-probe-st
+# the real shape: the old watch runs under a wrapper `zsh -c` (as Claude Code starts background commands) with no claude above it
+(MASTER_WATCH_CLAUDE_RE= MASTER_WATCH_NO_SWEEP=1 zsh -c "$w probe-or --every 1; :" >/dev/null 2>&1 &); sleep 2; oldp=$(cat $tmp/watch-probe-or/pid)
+MASTER_WATCH_CLAUDE_RE= MASTER_WATCH_NO_SWEEP=1 $w probe-or --every 1 > $tmp/or-out 2>&1 & np=$!; sleep 4
+check "watch: an old watch with no claude ancestor is killed at once and replaced" '! kill -0 $oldp 2>/dev/null && kill -0 $np 2>/dev/null && ! grep -q ALREADY $tmp/or-out && [ "$(cat $tmp/watch-probe-or/pid)" = $np ]'; kill $np 2>/dev/null; wait $np 2>/dev/null
+rm -rf $tmp/watch-probe-or
+# a watch with a claude process above it (fake: argv0 "claude -n …") is not orphaned
+(exec -a "claude -n probe-ca-$$" zsh -c "MASTER_WATCH_NO_SWEEP=1 $w probe-ca --every 1 >/dev/null 2>&1; :" &) ; sleep 2; oldp=$(cat $tmp/watch-probe-ca/pid)
+MASTER_WATCH_CLAUDE_RE= MASTER_WATCH_NO_SWEEP=1 $w probe-ca --every 1 > $tmp/ca-out 2>&1; rc=$?
+check "watch: a watch under a claude process is not orphaned → ALREADY" '[ $rc = 1 ] && [ "$(cat $tmp/ca-out)" = "ALREADY $oldp" ] && kill -0 $oldp 2>/dev/null'
+kill $oldp 2>/dev/null; sleep 1; rm -rf $tmp/watch-probe-ca
+# TERM ends a watch at once, not after its sleep
+MASTER_WATCH_NO_SWEEP=1 $w probe-tm --every 30 >/dev/null 2>&1 & tp=$!; sleep 2; t1=$SECONDS; kill $tp; wait $tp 2>/dev/null
+check "watch: TERM ends the loop at once" '[ $((SECONDS-t1)) -lt 3 ] && ! kill -0 $tp 2>/dev/null'
+rm -rf $tmp/watch-probe-tm
+
+# watch.sh: a failing channel command is reported once; a silent publish log is reported once
+out=$($w probe-ce --channel-cmd "echo boom >&2; exit 3" --once); check "watch: a failing channel command → CHANNEL-ERROR" '[ "$out" = "CHANNEL-ERROR rc=3 boom" ]'
+out=$($w probe-ce --channel-cmd "echo boom >&2; exit 3" --once); check "watch: the same channel failure wakes once" '[ -z "$out" ]'
+pl=$tmp/stale-publish.log; echo "published 1" > $pl; touch -t 202001010000 $pl
+out=$($w probe-ps --publish-log $pl --once); check "watch: a silent publish log wakes once (stale)" '[[ $out == "METRICS stale: publish log not written for "* ]]'
+out=$($w probe-ps --publish-log $pl --once); check "watch: the stale publish log does not wake twice" '[ -z "$out" ]'
+
+# heavy.sh: run-time limit, signal forwarding, process group kept after kill -9, xcode lock before slot, lock older than boot
+rm -rf $tmp/heavy; h=$skill/heavy.sh
+t1=$SECONDS; out=$(MASTER_HEAVY_MAX_RUN=1 $h sleep 20 2>&1); rc=$?
+check "heavy: a job over the run limit → exit 124 and one line" '[ $rc = 124 ] && [[ $out == *"run limit"* ]] && [ $((SECONDS-t1)) -lt 10 ]'
+MASTER_HEAVY_SLOTS=1 $h sleep 20 & hp=$!; sleep 2
+pg=$(cat $tmp/heavy/slot-1/pgid 2>/dev/null)
+check "heavy: the slot records the job's process group" '[ -n "$pg" ] && kill -0 -- -$pg 2>/dev/null'
+kill -9 $hp; wait $hp 2>/dev/null
+out=$(MASTER_HEAVY_SLOTS=1 MASTER_HEAVY_WAIT=0 $h true 2>&1); rc=$?
+check "heavy: kill -9 of heavy.sh keeps the slot held while the job lives" '[ $rc = 75 ] && [ -d $tmp/heavy/slot-1 ]'
+[[ $pg == <-> ]] && [ $pg -gt 1 ] && kill -- -$pg 2>/dev/null; sleep 1
+out=$(MASTER_HEAVY_SLOTS=1 MASTER_HEAVY_WAIT=0 $h true 2>&1); rc=$?
+check "heavy: the slot is free once the job's group is gone" '[ $rc = 0 ]'
+rm -rf $tmp/heavy
+MASTER_HEAVY_SLOTS=1 $h sleep 20 & hp=$!; sleep 2; pg=$(cat $tmp/heavy/slot-1/pgid)
+kill -TERM $hp; wait $hp 2>/dev/null; rc=$?; sleep 1
+check "heavy: TERM reaches the job's group, slot freed, exit 143" '[ $rc = 143 ] && ! kill -0 -- -$pg 2>/dev/null && [ ! -d $tmp/heavy/slot-1 ]'
+fx=$tmp/fake-xcodebuild; printf '#!/bin/zsh\necho "$@"\n' > $fx; chmod +x $fx
+mkdir -p $tmp/heavy/xcode-lock; echo $$ > $tmp/heavy/xcode-lock/pid
+MASTER_HEAVY_SLOTS=1 MASTER_HEAVY_WAIT=8 $h $fx test -scheme X >/dev/null 2>&1 & hp=$!; sleep 2
+check "heavy: a waiter for the xcode lock holds no slot" '[ ! -d $tmp/heavy/slot-1 ]'
+kill $hp 2>/dev/null; wait $hp 2>/dev/null; rm -rf $tmp/heavy
+mkdir -p $tmp/heavy/slot-1; echo $$ > $tmp/heavy/slot-1/pid
+out=$(MASTER_BOOT_EPOCH=$(( $(date +%s) + 100 )) MASTER_HEAVY_SLOTS=1 MASTER_HEAVY_WAIT=0 $h true 2>&1); rc=$?
+check "heavy: a slot dir older than boot is stale" '[ $rc = 0 ]'
+rm -rf $tmp/heavy
+mkdir -p $tmp/heavy/slot-1; echo $$ > $tmp/heavy/slot-1/pid; echo 1 > $tmp/heavy/slot-1/pgid
+touch -t $(date -v-10M +%Y%m%d%H%M) $tmp/heavy/slot-1
+out=$(MASTER_HEAVY_MAX_RUN=60 MASTER_HEAVY_SLOTS=1 MASTER_HEAVY_WAIT=0 $h true 2>&1); rc=$?
+check "heavy: a slot older than the run limit (+90 s) is stale whatever its pid says" '[ $rc = 0 ]'
+rm -rf $tmp/heavy
+mkdir -p $tmp/nobin; for f in /bin/* /usr/bin/*; do [ ${f:t} = timeout ] || [ ${f:t} = gtimeout ] || ln -sf $f $tmp/nobin/${f:t} 2>/dev/null; done
+out=$(PATH=$tmp/nobin $h zsh -c 'exit 5' 2>&1); rc=$?
+check "heavy: no timeout command → runs unlimited with one note, exit code kept" '[ $rc = 5 ] && [[ $out == *"no timeout / gtimeout"* ]]'
+rm -rf $tmp/heavy $tmp/nobin
 
 # The iTerm agent hooks that froze iTerm (05/12) must stay out of settings.json (iTerm re-adds them).
 st=${MASTER_SETTINGS:-$HOME/.claude/settings.json}

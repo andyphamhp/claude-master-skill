@@ -18,6 +18,7 @@ skill_dir=${0:A:h}
 # Per-machine limits (state/machine.env, not in git; see heavy.sh): fill unset MASTER_* vars, e.g. MASTER_MACHINE_MAX.
 [ -f $dir/machine.env ] && while IFS='=' read k v; do [[ $k =~ ^MASTER_[A-Z_]+$ ]] && [ -z "${(P)k}" ] && export $k=$v; done < $dir/machine.env
 source ${0:A:h}/perf-event.sh 2>/dev/null || perf_event() { return 0; }   # events.log for perf-report.sh; never affects output or exit code
+source ${0:A:h}/lib.sh
 pgrep -f "claude -n $name( |\$)" >/dev/null && { perf_event failed $name "name already running"; echo "FAILED $name: a session with that name is already running"; exit 1; }
 # Session limits PER PROJECT + machine check (Andy 03/12: "Mỗi dự án phải có tối thiểu 1 session chứ. Tối đa 4.
 # Check hiệu năng của máy trước khi cho phép mở session"; replaces the old global max of 02/12).
@@ -117,8 +118,10 @@ wait_claude() {
 }
 register() {
   tty=/dev/${${(z)line}[2]}
+  state_lock
   echo "$1 $tty $name" >> $dir/windows.log
   echo "$name $repo" >> $dir/repos.log
+  state_unlock
   perf_event opened $name "$2"
   echo "opened $name ($2 $1, $tty)"; exit 0
 }

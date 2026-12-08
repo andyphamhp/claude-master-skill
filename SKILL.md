@@ -150,9 +150,9 @@ For each request (pasted by Andy, read from the channel, or reported by a sessio
     (master's own `Master…` commits never wake it), new `.done.md` files, ended sessions, new site-status lines, new channel messages,
     a failed metrics publish, and runs `close-session.sh --sweep` every 10 min. It **exits only when something changed**, printing one
     line per event (`COMMIT` / `SITE` / `DONE` / `ENDED` / `CHANNEL` / `METRICS` / `SWEPT` / `TICK` / `TIMEOUT`); that exit wakes master. Master acts on the lines,
-    then does the heartbeat work below, then starts the watch again in the same turn. A second watch is refused (`ALREADY <pid>`).
+    then does the heartbeat work below, then starts the watch again in the same turn. A second watch is refused (`ALREADY <pid>`): on `ALREADY`, master does NOT start another and does not treat it as an event; the running watch will wake it, so master just ends the turn. A stale pid file (older than the boot, a pid that is not a watch of this master) never causes `ALREADY`, and a watch whose master died (parent pid 1) is killed and replaced. Other lines: `CHANNEL-ERROR rc=<n> …` (the channel command fails; fix or tell Andy once) and `METRICS stale …` (the publish log has not been written for `--publish-stale-h` hours, default 6: the publisher is probably dead; tell Andy once). `SWEPT` comes only when the sweep closed or killed something, or the list of suspect processes changed.
     **Timer only when needed:** `--tick-min 30` while a session is PAUSED, a Queued row waits for a busy machine, or a lead line is
-    unanswered; `--tick-min 60` while a session is in flight (the long-silence check below); the profile's channel-check interval if it
+    unanswered; **an open question to Andy → `--tick-min 5`** (the 5-minute "decide yourself" rule in "Talking to Andy" has no other timer; back to the slower timer once it is answered or decided); `--tick-min 60` while a session is in flight (the long-silence check below); the profile's channel-check interval if it
     has one; none otherwise. Each wake (any line) is a **heartbeat**: read notifications; check board sessions (alive? committed? done
     file?); nudge paused sessions; start Queued rows if slots are free; channel check if due; `checkpoint.sh tick`. Nothing in flight
     and nothing queued → do not start the watch again. Where no background job is available, fall back to ONE CronCreate check-in
@@ -269,7 +269,7 @@ to `main` (otherwise the site's ff push fails and its slow gates run again); a s
 The replies: `task:` → `start:` or `queued: <item> (<why>)`; `accept:` → `landed:` (or `blocked:`); `bounce:` → `start:` (the fix);
 `cancel:` → `cancelled:`; `stop:` → `stopped:`; `resume` → `resumed:`; `status?` → the status lines; `skill:` → `skill … ok <n>`;
 `answer:` → `got: <item>`. The lead keeps each sent line on its board (Waiting table: `site · <line> · sent at`) until the reply
-comes, and sends it again on every heartbeat. The site treats a repeat of a line it already acted on as a no-op and only replies
+comes, and sends it again on every heartbeat. After **2 hours** without a reply it stops: it marks that site `blocked` on the board, tells Andy once (one line: which line, which site, how long), and never sends that line again until the site answers anything. The site treats a repeat of a line it already acted on as a no-op and only replies
 again. **Neither side deletes its heartbeat** while a lead line is unanswered or a site item is `ready:` / accepted but not
 landed: "nothing in flight" means none of these either.
 
@@ -396,6 +396,8 @@ Master runs all day; its state lives in files (board, plan, status, ledger), not
 Andy 04/12: "cần có một cơ chế update memory bank, context rồi clean để tránh bị tràn context, dẫn tới việc nhầm lẫn cần tôi cấp
 quyền như 5 tiếng trước, ngoài ra giúp tiết kiệm token". What went wrong (03–04/12): a compaction summary listed "prices/money to
 clients wait for Andy"; Andy never said it; master froze every deploy for 5 hours on it. A summary is lossy and can invent.
+
+**Silent background failures:** every checkpoint also runs `~/.claude/skills/master/perf-log.sh --status`; if it says `not loaded` or the last sample is more than 10 minutes old, say so in the digest (one line) and re-run `perf-log.sh --install`.
 
 **When:** `~/.claude/skills/master/checkpoint.sh tick <master>` on every heartbeat prints `checkpoint due (…)` (every 6 heartbeats
 ≈ 2 h, or the last checkpoint is over 2 h old, or none yet) — then checkpoint in that same turn. Also: right after the harness

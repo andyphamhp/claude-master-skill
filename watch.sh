@@ -6,7 +6,7 @@
 # heartbeat cron, which cost a full model turn every time even when nothing had happened.
 #
 # usage: watch.sh <master> [--repo DIR]... [--branch B] [--skip RE] [--briefs DIR]... [--fetch-min N] [--channel-cmd CMD]
-#                 [--channel-min N] [--publish-log FILE] [--tick-min N] [--every S] [--max-hours H] [--once]
+#                 [--channel-min N] [--publish-log FILE] [--publish-stale-h H] [--tick-min N] [--every S] [--max-hours H] [--once]
 #   --repo DIR         a git repo: new commits on its main branch (and, with --fetch-min, new origin/site-status lines). Only main:
 #                      sessions' own branches move dozens of times a day and their end shows up as a done file or an ENDED line
 #                      (08/12 schuco data: 54-68 commit bursts a day would have woken master as often as the old cron).
@@ -19,6 +19,8 @@
 #                      (default 30); wakes with CHANNEL only when its output is new (08/12: Zalo went unread for 35 hours)
 #   --publish-log FILE the metrics publish log; wakes with METRICS when its last line changes and does not say "published"
 #                      (04-08/12: publishing failed 487 times in a background hook and nobody saw it for 3.5 days)
+#   --publish-stale-h H  also wake once (METRICS stale …) when the publish log was not written for H hours (default 6): the
+#                      background publisher itself may have died without writing a line
 #   --tick-min N       also wake every N minutes with TICK (only while something needs a timer: a PAUSED session, a Queued row waiting
 #                      for a busy machine, an unanswered lead line, a session in flight); left out → no timer at all
 #   --every S          seconds between checks (default 60)
@@ -30,16 +32,18 @@
 #   DONE <path>                                       a new done file
 #   ENDED <session>                                   a session master opened has ended (its slot is free)
 #   CHANNEL <n> new: <first line>                     new messages on the project's channel
-#   METRICS <last log line>                           the metrics publish failed
+#   METRICS <last log line>                           the metrics publish failed (or: METRICS stale …, the log is not written any more)
+#   CHANNEL-ERROR rc=<n> <first stderr line>          the channel command itself fails (once per distinct failure)
 #   SWEPT <sweep line>                                close-session.sh --sweep (run here every 10 min) closed or found something
 #   TICK / TIMEOUT
-# Refuses a second watch for the same master: "ALREADY <pid>", exit 1.
+# Refuses a second watch for the same master: "ALREADY <pid>", exit 1. A pid file left by a dead watch (older than the last boot,
+# pid now another program, or a watch whose parent died: ppid 1, which is killed) never blocks a new one.
 usage="usage: watch.sh <master> [--repo DIR]... [--branch B] [--skip RE] [--briefs DIR]... [--fetch-min N] [--channel-cmd CMD] [--channel-min N] [--publish-log FILE] [--tick-min N] [--every S] [--max-hours H] [--once]"
 m=$1
 [ -z "$m" ] && { echo $usage; exit 2; }
 shift
 repos=(); briefs=(); fetch=0; tick=0; every=60; maxh=12; once=0; branch=""; skip='^Master'
-chcmd=""; chmin=30; publog=""
+chcmd=""; chmin=30; publog=""; pubstale=6
 while [ $# -gt 0 ]; do
   case $1 in
     --repo) repos+=(${2:A}); shift 2 ;;
@@ -50,6 +54,7 @@ while [ $# -gt 0 ]; do
     --channel-cmd) chcmd=$2; shift 2 ;;
     --channel-min) chmin=$2; shift 2 ;;
     --publish-log) publog=${2:A}; shift 2 ;;
+    --publish-stale-h) pubstale=$2; shift 2 ;;
     --tick-min) tick=$2; shift 2 ;;
     --every) every=$2; shift 2 ;;
     --max-hours) maxh=$2; shift 2 ;;
@@ -58,13 +63,38 @@ while [ $# -gt 0 ]; do
   esac
 done
 dir=${MASTER_STATE_DIR:-${0:A:h}/state}; mkdir -p $dir
+source ${0:A:h}/lib.sh
 st=$dir/watch-$m; mkdir -p $st
 pidf=$st/pid
+has_claude_ancestor() {
+  local p=$1 i c
+  for i in {1..12}; do
+    p=$(ps -o ppid= -p $p 2>/dev/null | tr -d ' ')
+    [ -z "$p" ] || [ "$p" -le 1 ] && return 1
+    c=$(ps -o command= -p $p 2>/dev/null)
+    [[ $c =~ ${MASTER_WATCH_CLAUDE_RE:-'^(/[^ ]*/)?claude( |$)|claude-code/cli\.js|/claude/versions/'} ]] && return 0
+  done
+  return 1
+}
 if [ $once = 0 ]; then
   op=$(cat $pidf 2>/dev/null)
-  [ -n "$op" ] && [ "$op" != $$ ] && kill -0 $op 2>/dev/null && { echo "ALREADY $op"; exit 1; }
+  if [ -n "$op" ] && [ "$op" != $$ ] && kill -0 $op 2>/dev/null && ! older_than_boot $pidf; then
+    # alive only if it is a watch.sh of this master; a reused pid is some other program
+    if ps -o command= -p $op 2>/dev/null | grep -qE "watch\.sh $m( |\$)"; then
+      # Claude Code starts a background command under a wrapper zsh, so the parent is never pid 1 while master lives: the watch
+      # is orphaned when no live claude process is among its ancestors; then nobody reads its wake-up: end it and take over
+      if has_claude_ancestor $op; then echo "ALREADY $op"; exit 1; fi
+      kill $op 2>/dev/null
+      for i in {1..$(( (every + 5) * 2 ))}; do kill -0 $op 2>/dev/null || break; sleep 0.5; done
+      kill -9 $op 2>/dev/null
+    fi
+  fi
   echo $$ > $pidf
-  trap '[ "$(cat $pidf 2>/dev/null)" = $$ ] && rm -f $pidf' EXIT INT TERM HUP
+  trap '[ "$(cat $pidf 2>/dev/null)" = $$ ] && rm -f $pidf' EXIT
+  # a trapped TERM / INT / HUP would not stop the loop in zsh: it must exit, or kill never ends a watch
+  trap '[ -n "$slp" ] && kill $slp 2>/dev/null; exit 143' TERM
+  trap '[ -n "$slp" ] && kill $slp 2>/dev/null; exit 130' INT
+  trap '[ -n "$slp" ] && kill $slp 2>/dev/null; exit 129' HUP
 fi
 
 key() { echo ${1//\//_}; }
@@ -136,14 +166,28 @@ check() {
     [ -f $k ] && [ $state = fail ] && [ "$(cat $k)" != fail ] && out+=("METRICS ${line:0:200}")
     echo $state > $k
   fi
+  # the publish log itself has gone quiet: the publisher may be dead (wake once per stale log state)
+  if [ -n "$publog" ] && [ -f $publog ]; then
+    k=$st/publog-stale; local pm=$(stat -f %m $publog 2>/dev/null)
+    if [[ $pm == <-> ]] && [ $(( $(date +%s) - pm )) -ge $(( pubstale * 3600 )) ]; then
+      [ "$(cat $k 2>/dev/null)" != "$pm" ] && { echo $pm > $k; out+=("METRICS stale: publish log not written for $(( ($(date +%s) - pm) / 3600 )) h"); }
+    fi
+  fi
   [ ${#out} -gt 0 ] && printf '%s\n' "${out[@]}"
   return $(( ${#out} == 0 ))
 }
 
 # the channel's new-message command: wakes only when its output differs from the last output seen
 channel() {
-  local o k=$st/channel h
-  o=$(timeout 120 zsh -c "$chcmd" 2>/dev/null | grep -v '^[[:space:]]*$')
+  local o k=$st/channel h raw rc errf=$st/channel.err e
+  raw=$(timeout -k 10 120 zsh -c "$chcmd" 2>$errf); rc=$?
+  if [ $rc -ne 0 ]; then
+    e="CHANNEL-ERROR rc=$rc $(head -1 $errf | cut -c1-120)"
+    [ "$e" = "$(cat $st/channel-error 2>/dev/null)" ] && return 1
+    echo $e > $st/channel-error; echo $e; return 0
+  fi
+  rm -f $st/channel-error
+  o=$(echo "$raw" | grep -v '^[[:space:]]*$')
   [ -z "$o" ] && return 1
   h=$(echo "$o" | shasum | cut -c1-16)
   [ "$h" = "$(cat $k 2>/dev/null)" ] && return 1
@@ -160,11 +204,17 @@ while true; do
   fi
   check && exit 0
   if [ -n "$chcmd" ] && [ $(( now - lastchan )) -ge $(( chmin * 60 )) ]; then lastchan=$now; channel && exit 0; fi
-  if [ -z "$MASTER_WATCH_NO_SWEEP" ] && [ $(( now - lastsweep )) -ge 600 ]; then
-    s=$(${0:A:h}/close-session.sh --sweep 2>/dev/null); lastsweep=$now
-    [ -n "$s" ] && [ "$s" != "swept 0, orphans 0" ] && { echo "SWEPT $s"; exit 0; }
+  if [ -z "$MASTER_WATCH_NO_SWEEP" ] && [ $(( now - lastsweep )) -ge ${MASTER_SWEEP_EVERY:-600} ]; then
+    s=$(${=MASTER_SWEEP_CMD:-${0:A:h}/close-session.sh --sweep} 2>/dev/null); lastsweep=$now
+    # wake only for work done (closed / killed) or for a suspect list that differs from the one last reported (pids only: ages change)
+    sn=${${s#swept }%%,*}; so=${${s#*orphans }%%,*}; so=${so%% *}
+    sig=$(echo "$s" | sed -n 's/.*suspects [0-9]* (\(.*\))$/\1/p' | tr ';' '\n' | awk 'NF {print $1}' | sort | tr '\n' ' ')
+    last=$(cat $st/suspects 2>/dev/null)
+    echo "$sig" > $st/suspects
+    if [[ $sn == <-> && $so == <-> ]] && { [ $sn -gt 0 ] || [ $so -gt 0 ] || { [ -n "$sig" ] && [ "$sig" != "$last" ]; }; }; then echo "SWEPT $s"; exit 0; fi
   fi
   [ $tick -gt 0 ] && [ $(( now - t0 )) -ge $(( tick * 60 )) ] && { echo TICK; exit 0; }
   [ $(( now - t0 )) -ge $(( maxh * 3600 )) ] && { echo TIMEOUT; exit 0; }
-  sleep $every
+  sleep $every & slp=$!   # waited for, so a signal ends the watch at once
+  wait $slp; slp=""
 done

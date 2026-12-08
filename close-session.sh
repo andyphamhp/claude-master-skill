@@ -8,7 +8,8 @@ name=$1; [ -z "$name" ] && { echo "usage: close-session.sh <name> | --sweep"; ex
 # Every osascript call has a time limit: iTerm2 can stop answering (04/12, see open-session.sh) and master must not hang.
 osa() { timeout ${MASTER_OSA_TIMEOUT:-15} ${MASTER_OSASCRIPT:-osascript} "$@"; }
 scr=${MASTER_SCREEN:-screen}
-source ${0:A:h}/perf-event.sh 2>/dev/null || perf_event() { return 0; }   # events.log for perf-report.sh; never affects output or exit code
+source ${0:A:h}/perf-event.sh 2>/dev/null || perf_event() { return 0; }
+source ${0:A:h}/lib.sh   # events.log for perf-report.sh; never affects output or exit code
 # Orphans (Andy 04/12 15:03 "quá tải máy"): processes left by ended sessions whose parent is gone (ppid 1), of this user only:
 # headless Chrome of screenshot / print / walk tools (18/11: one blocked Chrome itself) and vitest / tsx workers.
 # Never a process that still has a live parent. MASTER_NO_ORPHANS=1 skips it (tests).
@@ -53,9 +54,19 @@ orphans() {
 }
 # --orphan-check (tests): print what the python rule would do ("kill <pid>" / "suspect <pid> <age>s <cwd>"), kill nothing.
 [ "$name" = "--orphan-check" ] && { MASTER_ORPHAN_DRY=1 orphans; exit 0; }
+# launcher files of sessions that are not running any more pile up in state/: drop those older than a day
+prune_launchers() {
+  local f nm sd=${MASTER_STATE_DIR:-${0:A:h}/state}
+  for f in $sd/launch-*.sh(N.mh+24) $sd/launch-*.command(N.mh+24); do
+    nm=${f:t}; nm=${nm#launch-}; nm=${nm%.*}
+    pgrep -f "claude -n $nm( |\$)" >/dev/null 2>&1 || rm -f $f
+  done
+}
 if [ "$name" = "--sweep" ]; then
-  log=${MASTER_STATE_DIR:-${0:A:h}/state}/windows.log; n=0; [ -f $log ] || { echo "swept 0, orphans $(orphans)"; exit 0; }
-  tmp=$(mktemp)
+  log=${MASTER_STATE_DIR:-${0:A:h}/state}/windows.log; n=0; prune_launchers; [ -f $log ] || { echo "swept 0, orphans $(orphans)"; exit 0; }
+  tmp=$(mktemp); snap=$(mktemp)
+  # the loop below can take a while (osascript); lines appended meanwhile are merged back under the lock at the end
+  state_lock; cp $log $snap; state_unlock
   while read wid tty sname; do
     if ps -t ${tty#/dev/} -o command= 2>/dev/null | grep -q "claude -n"; then echo "$wid $tty $sname" >> $tmp; continue; fi
     # a screen session ends by itself when claude exits; quit a leftover one (nothing is drawn, no dialog possible)
@@ -64,18 +75,26 @@ if [ "$name" = "--sweep" ]; then
     ps -t ${tty#/dev/} -o command= 2>/dev/null | grep -vqE '^-?(zsh|bash|login)' && { echo "$wid $tty $sname" >> $tmp; continue; }
     [ "$wid" = terminal ] && continue   # Terminal.app window: shows "[Process completed]", nothing to close by script
     osa -e "tell application \"iTerm2\" to close (first window whose id is $wid)" >/dev/null 2>&1 && n=$((n+1))
-  done < $log
-  mv $tmp $log
+  done < $snap
+  state_lock
+  # a line closed (removed) while the sweep ran stays out; lines appended meanwhile stay in
+  new=$(mktemp)
+  grep -xFf $log $tmp > $new 2>/dev/null
+  grep -vxFf $snap $log >> $new 2>/dev/null
+  mv $new $log; rm -f $tmp
   rlog=${log:h}/repos.log
   if [ -f $rlog ]; then
     rtmp=$(mktemp)
     while read hname hrepo; do pgrep -f "claude -n $hname( |\$)" >/dev/null && echo "$hname $hrepo" >> $rtmp; done < $rlog
     mv $rtmp $rlog
   fi
+  state_unlock
+  rm -f $snap
   # Terminal.app (fallback) windows stay open as "[Process completed]" after claude exits (Andy 04/12: "các session terminal gọi lên
   # đang không tự đóng à ?"). Close only windows whose tab has NO process left: nothing runs there, so Terminal shows no dialog,
   # and Andy's own idle shells (which still have login + zsh) are never touched. MASTER_NO_TERMINAL_SWEEP=1 skips it (tests).
-  if [ -z "$MASTER_NO_TERMINAL_SWEEP" ]; then
+  # (only when Terminal is already running: osascript would launch it otherwise)
+if [ -z "$MASTER_NO_TERMINAL_SWEEP" ] && ${MASTER_PGREP:-pgrep} -xq Terminal; then
     t=$(osa -e 'tell application "Terminal"
   set n to 0
   repeat with w in (every window)
@@ -102,7 +121,7 @@ if $scr -ls 2>/dev/null | grep -qE "[0-9]+\.${name}[[:space:]]"; then
   for i in {1..20}; do kill -0 $pid 2>/dev/null || break; sleep 1; done
   kill -0 $pid 2>/dev/null && { $scr -S $name -X quit >/dev/null 2>&1; sleep 2; }
   kill -0 $pid 2>/dev/null && { echo "$name (pid $pid) did not exit, screen quit did not end it"; exit 1; }
-  sed -i "" "/ $name\$/d" ${MASTER_STATE_DIR:-${0:A:h}/state}/windows.log 2>/dev/null
+  state_lock; sed -i "" "/ $name\$/d" ${MASTER_STATE_DIR:-${0:A:h}/state}/windows.log 2>/dev/null; state_unlock
   perf_event closed $name screen
   echo "closed $name (screen)"; exit 0
 fi
@@ -137,6 +156,6 @@ ps -t ${tty#/dev/} -o command= 2>/dev/null | grep -vqE '^-?(zsh|bash|login)' || 
     end repeat
   end repeat
 end repeat" >/dev/null
-sed -i "" "/ $name\$/d" ${MASTER_STATE_DIR:-${0:A:h}/state}/windows.log 2>/dev/null
+state_lock; sed -i "" "/ $name\$/d" ${MASTER_STATE_DIR:-${0:A:h}/state}/windows.log 2>/dev/null; state_unlock
 perf_event closed $name "$tty"
 echo "closed $name ($tty)"
