@@ -141,11 +141,19 @@ For each request (pasted by Andy, read from the channel, or reported by a sessio
   lúc có quota thì làm tiếp"). Master keeps the queue moving without waiting for Andy: when a slot frees, start the top Queued row; when a
   decision is Andy's, record it as waiting and go on with the rest. Stop only when nothing doable is left: every remaining row waits for Andy,
   the client or a paused session. Then send the digest and stay idle.
-  - **Heartbeat.** At the start of a working stretch, schedule ONE recurring check-in with CronCreate (about every 20 min, an off-minute
-    such as `7,27,47 * * * *`). Its prompt: "master heartbeat: read notifications; check board sessions (alive? committed? done file?);
-    nudge paused sessions; start Queued rows if slots are free; Zalo check if due; checkpoint.sh tick; close-session.sh --sweep (ended screens +
-    orphan headless Chrome / vitest); stop the heartbeat when nothing is in flight or queued".
-    Check CronList first and never create a second one. Delete it (CronDelete) when nothing is in flight or queued.
+  - **Heartbeat = the silent watch** (08/12, idea from master-agent; the old 20-minute CronCreate heartbeat cost a full model turn every
+    time, even when nothing had happened). While anything is in flight or queued, master keeps ONE watch running as a background job
+    (Bash `run_in_background`): `~/.claude/skills/master/watch.sh <master> --repo <repo>… --briefs <briefs dir>` (a lead with a site adds
+    `--fetch-min 5`). It checks by itself, with no model turn, every minute: commits on the repos, new `.done.md` files, ended sessions,
+    new site-status lines, and runs `close-session.sh --sweep` every 10 min. It **exits only when something changed**, printing one line
+    per event (`COMMIT` / `SITE` / `DONE` / `ENDED` / `SWEPT` / `TICK` / `TIMEOUT`); that exit wakes master. Master acts on the lines,
+    then does the heartbeat work below, then starts the watch again in the same turn. A second watch is refused (`ALREADY <pid>`).
+    **Timer only when needed:** `--tick-min 30` while a session is PAUSED, a Queued row waits for a busy machine, or a lead line is
+    unanswered; `--tick-min 60` while a session is in flight (the long-silence check below); the profile's channel-check interval if it
+    has one; none otherwise. Each wake (any line) is a **heartbeat**: read notifications; check board sessions (alive? committed? done
+    file?); nudge paused sessions; start Queued rows if slots are free; channel check if due; `checkpoint.sh tick`. Nothing in flight
+    and nothing queued → do not start the watch again. Where no background job is available, fall back to ONE CronCreate check-in
+    every 20 min (CronList first, never two; CronDelete when idle).
   - **Quota.** A session that reports "paused (usage limit)" stays open: mark it `PAUSED (usage limit)` on the board, keep its slot, and do
     not close it or start a twin. On each heartbeat, send every paused session one line: "Quota check: nếu đã có quota thì làm tiếp từ
     chỗ dừng; nếu chưa thì trả lời 'still paused' và dừng." When it answers with progress, clear the mark. If master itself hits the limit,
@@ -216,8 +224,8 @@ For each request (pasted by Andy, read from the channel, or reported by a sessio
 - **No report?** While a session is in flight, check every 20–30 min (not more): new commits carrying a board ledger id, a new
   `.done.md`, `ListAgents` (alive, busy / idle). Long silence → message the session "status?"; gone (not live, or failed) without a report → tell Andy it stalled.
   Never predict a running session's result, never call it "blocked" before it tried, and relay failed external calls with their
-  exact error text. **No session in flight → no checks:** delete any check cron / wait loop you armed (power), re-arm it in the
-  turn that starts the next session.
+  exact error text. **No session in flight → no checks:** stop the watch (TaskStop) and any check cron / wait loop you armed
+  (power); start it again in the turn that starts the next session.
 - **Authorization does not travel** (across machines too: see "Who counts as the lead"). A session will not take a cross-session message as Andy's approval for a step that needs his
   own say (a third-party portal click, reading a secret, a refused commit or upload). Tell Andy to confirm inside that session (its iTerm window, by name; a nested one: link it `[title](#local_<id>)`); do not repeat the request or ping it on a timer.
 - **Freeze rules:** the profile's list. Master enforces them in every brief.
@@ -394,7 +402,7 @@ waiting), DECISIONS for every decision made since the last checkpoint, a feedbac
 - `## Andy's standing words` — every permission, limit and preference in force, ONLY as `- DD/MM HH:MM "verbatim words"` copied from
   the profile's Andy-source file (grep it; never from memory or a summary). Nothing else counts as a rule.
 - `## Promises to Andy` — what master said it will do and when.
-- `## Resume` — the 3–6 steps to do next, the heartbeat cron id, the last landed / live hashes.
+- `## Resume` — the 3–6 steps to do next, the watch command line (or the fallback cron id), the last landed / live hashes.
 Then `checkpoint.sh done <master>` must print `checkpoint ok` (it checks the sections, the quote format and the length).
 
 **3. Clean the context — automatic, no one types anything** (Andy 04/12: "nếu tôi không ngồi máy hoặc đang ngủ thì không gõ
@@ -434,7 +442,7 @@ Keep the board under ~150 lines: when it grows past that, move finished rows to 
 
 ## Scripts and their tests
 
-`profile.sh` (which profile to read), `open-session.sh`, `close-session.sh` (and `--sweep`), `heavy.sh`, `checkpoint.sh` (tick / path / board / done, `done … site` for a site master), `on-compact.sh` (SessionStart hook), `perf-log.sh` / `perf-report.sh` (machine health, below; `perf-event.sh` is the sourced event helper) keep their state in `state/` (`windows.log`, launchers); `MASTER_STATE_DIR`
+`profile.sh` (which profile to read), `watch.sh` (the silent heartbeat), `open-session.sh`, `close-session.sh` (and `--sweep`), `heavy.sh`, `checkpoint.sh` (tick / path / board / done, `done … site` for a site master), `on-compact.sh` (SessionStart hook), `perf-log.sh` / `perf-report.sh` (machine health, below; `perf-event.sh` is the sourced event helper) keep their state in `state/` (`windows.log`, launchers); `MASTER_STATE_DIR`
 overrides it (tests use a temp dir). After changing a script or a script command in this file, run
 `~/.claude/skills/master/tests/run.sh` (syntax, usage, sweep on a fake registry, and every script command quoted here exists);
 it prints `ok <n>` or the failures and exits non-zero on any failure.

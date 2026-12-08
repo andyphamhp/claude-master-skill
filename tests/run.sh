@@ -281,6 +281,33 @@ out=$(MASTER_ORPHAN_MIN_AGE=3600 MASTER_CLAUDE_OLDEST=0 $skill/close-session.sh 
 check "a job younger than an hour is left alone" '[[ $out != *"$op"* ]]'
 kill $op 2>/dev/null; rm -rf $od
 
+# watch.sh: silent until something changes; reports commits, site-status lines, done files and ended sessions.
+w=$skill/watch.sh
+out=$($w 2>&1); rc=$?; check "watch no args → usage, exit 2" '[ $rc = 2 ] && [[ $out == usage:* ]]'
+wr=$(mktemp -d); git -C $wr init -q; gcm() { git -C $wr -c user.email=t@t -c user.name=t commit -q --allow-empty -m "$1"; }
+gcm base; wb=$(mktemp -d); : > $tmp/windows.log
+out=$($w probe-w --repo $wr --briefs $wb --once); check "watch: first check only records a baseline" '[ -z "$out" ]'
+out=$($w probe-w --repo $wr --briefs $wb --once); check "watch: nothing changed → prints nothing" '[ -z "$out" ]'
+gcm "R-1 item-a: first"; gcm "R-1 item-a: second"; touch $wb/item-a.done.md
+out=$($w probe-w --repo $wr --briefs $wb --once)
+check "watch: a moved branch and a new done file" '[[ $out == *"COMMIT ${wr:t} "*" (+1) R-1 item-a: second"* ]] && [[ $out == *"DONE ${wb:A}/item-a.done.md"* ]]'
+gcm "status one"; git -C $wr update-ref refs/remotes/origin/site-status HEAD
+out=$($w probe-w --repo $wr --once); check "watch: a new site-status branch reports its lines" '[[ $out == *"SITE status one"* ]]'
+gcm "start: item-b session x"; gcm "ready: item-b"; git -C $wr update-ref refs/remotes/origin/site-status HEAD
+out=$($w probe-w --repo $wr --once); check "watch: each new site line, oldest first" '[[ $out == *"SITE start: item-b session x"$'"'"'\n'"'"'"SITE ready: item-b"* ]]'
+(script -q /dev/null zsh -c "exec -a 'claude -n probe-ws-$$' sleep 30" </dev/null >/dev/null 2>&1 &); sleep 1
+t=$(ps -axo tty=,command= | awk -v n="claude -n probe-ws-$$" 'index($0, n) && $1 != "??" {print $1; exit}')
+echo "screen /dev/$t probe-ws-$$" > $tmp/windows.log
+$w probe-w --once >/dev/null; pkill -f "claude -n probe-ws-$$"; sleep 1
+out=$($w probe-w --once); check "watch: an ended session" '[ "$out" = "ENDED probe-ws-$$" ]'
+: > $tmp/windows.log
+MASTER_WATCH_NO_SWEEP=1 $w probe-w --repo $wr --every 1 > $tmp/watch-out & wp=$!; sleep 2
+out=$($w probe-w --repo $wr --every 1 2>&1); rc=$?; check "watch: a second watch for the same master is refused" '[ $rc = 1 ] && [ "$out" = "ALREADY $wp" ]'
+check "watch: a quiet loop keeps running" 'kill -0 $wp 2>/dev/null'
+gcm "R-2 item-c: done"; sleep 3
+check "watch: the loop exits on a change and prints it" '! kill -0 $wp 2>/dev/null && grep -q "R-2 item-c: done" $tmp/watch-out'
+kill $wp 2>/dev/null; rm -rf $wr $wb
+
 # The iTerm agent hooks that froze iTerm (05/12) must stay out of settings.json (iTerm re-adds them).
 st=${MASTER_SETTINGS:-$HOME/.claude/settings.json}
 check "settings.json has no iTerm it2 agent hooks" '! grep -q "it2.*handle-agent-hook" $st 2>/dev/null'
