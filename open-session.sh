@@ -8,7 +8,8 @@
 #   1. writes a launcher file (no shell quoting inside AppleScript),
 #   2. creates ONE window and records its id,
 #   3. waits up to 30 s for `claude -n <name>`; if it never shows up, closes THAT window and retries once,
-#   4. registers "<window-id> <tty> <name>" in state/windows.log so close-session.sh / --sweep can find it,
+#   4. registers "<window-id> <tty> <name>" in state/windows.log so close-session.sh / --sweep can find it (and "<name> <master-name>"
+#      in state/session-masters.log, which watch.sh reads so a watch reports only its own master's sessions),
 #      and "<name> <repo>" in state/repos.log for the one-session-per-repo check.
 # Prints one line: "opened <name> (window <id>, <tty>)" or "FAILED <name>: …" (exit 1).
 name=$1; model=$2; brief=$3; repo=${4:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}; master=${5:-${MASTER_NAME:-master}}
@@ -39,7 +40,7 @@ max=${MASTER_MAX_SESSIONS:-$(grep -Eo 'Max sessions: *[0-9]+' $(${0:A:h}/profile
 running=0
 if [ -f $dir/windows.log ]; then
   while read wid tty sname; do
-    ps -t ${tty#/dev/} -o command= 2>/dev/null | grep -q "claude -n" || continue
+    ps -t ${tty#/dev/} -o command= 2>/dev/null | grep -qE "claude -n $sname( |\$)" || continue
     srepo=$(awk -v n="$sname" '$1==n {print $2}' $dir/repos.log 2>/dev/null | tail -1)
     [ -n "$srepo" ] && [ "$(project_of $srepo)" = "$proj" ] && running=$((running+1))
   done < $dir/windows.log
@@ -119,8 +120,11 @@ wait_claude() {
 register() {
   tty=/dev/${${(z)line}[2]}
   state_lock
+  # a dead line left under this name by another master (not swept yet) must not pass for this session
+  sed -i "" "/ $name\$/d" $dir/windows.log 2>/dev/null; sed -i "" "/^$name /d" $dir/session-masters.log 2>/dev/null
   echo "$1 $tty $name" >> $dir/windows.log
   echo "$name $repo" >> $dir/repos.log
+  echo "$name $master" >> $dir/session-masters.log   # which master opened it: a watch reports only its own master's sessions
   state_unlock
   perf_event opened $name "$2"
   echo "opened $name ($2 $1, $tty)"; exit 0

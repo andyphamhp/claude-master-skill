@@ -2,7 +2,9 @@
 # Created by Andy
 # Close a finished implementer session: /exit its Claude, then end its screen (default) or close its iTerm window.
 # Usage: close-session.sh <session-name>   (the -n name master launched it with)
-name=$1; [ -z "$name" ] && { echo "usage: close-session.sh <name> | --sweep"; exit 2; }
+name=$1; [ -z "$name" ] && { echo "usage: close-session.sh <name> | --sweep [--master <master>]"; exit 2; }
+# --sweep --master M: touch only the sessions master M opened (state/session-masters.log) or that have no master record (older
+# than 09/12: cleanup for anyone); another master's dead shells are left for that master's own sweep. Without --master: all.
 # --sweep: quit every screen / close every window open-session.sh registered whose tty no longer runs claude (an empty shell left behind).
 # Only registered windows are touched, never Andy's own terminals. Also drops repos.log lines of sessions no longer running. Prints "swept <n>, orphans <m>".
 # Every osascript call has a time limit: iTerm2 can stop answering (04/12, see open-session.sh) and master must not hang.
@@ -63,12 +65,18 @@ prune_launchers() {
   done
 }
 if [ "$name" = "--sweep" ]; then
+  smaster=""; [ "$2" = --master ] && smaster=$3
   log=${MASTER_STATE_DIR:-${0:A:h}/state}/windows.log; n=0; prune_launchers; [ -f $log ] || { echo "swept 0, orphans $(orphans)"; exit 0; }
   tmp=$(mktemp); snap=$(mktemp)
   # the loop below can take a while (osascript); lines appended meanwhile are merged back under the lock at the end
   state_lock; cp $log $snap; state_unlock
   while read wid tty sname; do
-    if ps -t ${tty#/dev/} -o command= 2>/dev/null | grep -q "claude -n"; then echo "$wid $tty $sname" >> $tmp; continue; fi
+    if ps -t ${tty#/dev/} -o command= 2>/dev/null | grep -qE "claude -n $sname( |\$)"; then echo "$wid $tty $sname" >> $tmp; continue; fi
+    # a dead session of another master (09/12 watch-scope): not this sweep's to close, quit or forget
+    if [ -n "$smaster" ]; then
+      rec=$(awk -v n="$sname" '$1==n {print $2}' ${log:h}/session-masters.log 2>/dev/null | tail -1)
+      [ -n "$rec" ] && [ "$rec" != "$smaster" ] && { echo "$wid $tty $sname" >> $tmp; continue; }
+    fi
     # a screen session ends by itself when claude exits; quit a leftover one (nothing is drawn, no dialog possible)
     [ "$wid" = screen ] && { $scr -S $sname -X quit >/dev/null 2>&1 && n=$((n+1)); continue; }
     # something besides the shell still runs there (an MCP child of a killed claude): closing would raise iTerm's dialog; keep it
@@ -82,6 +90,17 @@ if [ "$name" = "--sweep" ]; then
   grep -xFf $log $tmp > $new 2>/dev/null
   grep -vxFf $snap $log >> $new 2>/dev/null
   mv $new $log; rm -f $tmp
+  # which sessions this sweep closed, with their master (a watch wakes with SWEPT only for its own master's); then drop the master
+  # records of sessions no longer registered
+  mlog=${log:h}/session-masters.log; [ -n "$smaster" ] && : > ${log:h}/sweep-closed   # only a scoped sweep reports
+  if [ -f $mlog ]; then
+    mtmp=$(mktemp)
+    while read mname mmaster; do
+      grep -qE " $mname\$" $log && echo "$mname $mmaster" >> $mtmp
+      grep -qE " $mname\$" $snap && ! grep -qE " $mname\$" $log && { [ -z "$smaster" ] || echo "$mname $mmaster" >> ${log:h}/sweep-closed; }
+    done < $mlog
+    mv $mtmp $mlog
+  fi
   rlog=${log:h}/repos.log
   if [ -f $rlog ]; then
     rtmp=$(mktemp)
@@ -121,7 +140,7 @@ if $scr -ls 2>/dev/null | grep -qE "[0-9]+\.${name}[[:space:]]"; then
   for i in {1..20}; do kill -0 $pid 2>/dev/null || break; sleep 1; done
   kill -0 $pid 2>/dev/null && { $scr -S $name -X quit >/dev/null 2>&1; sleep 2; }
   kill -0 $pid 2>/dev/null && { echo "$name (pid $pid) did not exit, screen quit did not end it"; exit 1; }
-  state_lock; sed -i "" "/ $name\$/d" ${MASTER_STATE_DIR:-${0:A:h}/state}/windows.log 2>/dev/null; state_unlock
+  state_lock; sed -i "" "/ $name\$/d" ${MASTER_STATE_DIR:-${0:A:h}/state}/windows.log 2>/dev/null; sed -i "" "/^$name /d" ${MASTER_STATE_DIR:-${0:A:h}/state}/session-masters.log 2>/dev/null; state_unlock
   perf_event closed $name screen
   echo "closed $name (screen)"; exit 0
 fi
@@ -156,6 +175,6 @@ ps -t ${tty#/dev/} -o command= 2>/dev/null | grep -vqE '^-?(zsh|bash|login)' || 
     end repeat
   end repeat
 end repeat" >/dev/null
-state_lock; sed -i "" "/ $name\$/d" ${MASTER_STATE_DIR:-${0:A:h}/state}/windows.log 2>/dev/null; state_unlock
+state_lock; sed -i "" "/ $name\$/d" ${MASTER_STATE_DIR:-${0:A:h}/state}/windows.log 2>/dev/null; sed -i "" "/^$name /d" ${MASTER_STATE_DIR:-${0:A:h}/state}/session-masters.log 2>/dev/null; state_unlock
 perf_event closed $name "$tty"
 echo "closed $name ($tty)"

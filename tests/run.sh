@@ -306,6 +306,7 @@ out=$($w probe-w --repo $wr --once); check "watch: each new site line, oldest fi
 (script -q /dev/null zsh -c "exec -a 'claude -n probe-ws-$$' sleep 30" </dev/null >/dev/null 2>&1 &); sleep 1
 t=$(ps -axo tty=,command= | awk -v n="claude -n probe-ws-$$" 'index($0, n) && $1 != "??" {print $1; exit}')
 echo "screen /dev/$t probe-ws-$$" > $tmp/windows.log
+echo "probe-ws-$$ probe-w" > $tmp/session-masters.log   # a session belongs to the master that opened it
 $w probe-w --once >/dev/null; pkill -f "claude -n probe-ws-$$"; sleep 1
 out=$($w probe-w --once); check "watch: an ended session" '[ "$out" = "ENDED probe-ws-$$" ]'
 : > $tmp/windows.log
@@ -478,18 +479,44 @@ mt=$(mktemp -d); mkdir $mt/perf; printf '2020-01-01T00:00:00\tmark\t-\told\n%s\t
 MASTER_STATE_DIR=$mt MASTER_PERF_DIAG_DIRS=$mt/none $skill/perf-log.sh; check "perf-log trims old events.log lines" '! grep -q "	old" $mt/perf/events.log && grep -q "	new" $mt/perf/events.log'
 rm -rf $mt
 
-# watch.sh: SWEPT wakes only for work done or a changed suspect list; the other sweeps stay silent
-printf '#!/bin/zsh\ncat %s/sweep-out\n' $tmp > $tmp/fakesweep; chmod +x $tmp/fakesweep
-sw() { MASTER_SWEEP_CMD=$tmp/fakesweep MASTER_SWEEP_EVERY=1 $w probe-sw --every 1 > $tmp/sw-out 2>&1 & swp=$!; }
-echo "swept 0, orphans 0, suspects 1 (123 5000s /x)" > $tmp/sweep-out; sw; sleep 4
-check "watch: a new suspect wakes with SWEPT" '! kill -0 $swp 2>/dev/null && grep -q "^SWEPT swept 0, orphans 0, suspects 1" $tmp/sw-out'
-echo "swept 0, orphans 0, suspects 1 (123 9000s /x)" > $tmp/sweep-out; sw; sleep 4
-check "watch: the same suspect (older now) stays silent" 'kill -0 $swp 2>/dev/null'; kill $swp 2>/dev/null; wait $swp 2>/dev/null; sleep 1
-echo "swept 1, orphans 0" > $tmp/sweep-out; sw; sleep 4
-check "watch: something closed wakes with SWEPT" '! kill -0 $swp 2>/dev/null && grep -q "^SWEPT swept 1" $tmp/sw-out'
-echo "swept 0, orphans 0, suspects 1 (456 100s /y)" > $tmp/sweep-out; sw; sleep 4
-check "watch: a changed suspect list wakes" '! kill -0 $swp 2>/dev/null && grep -q "^SWEPT" $tmp/sw-out'
-rm -rf $tmp/watch-probe-sw
+# watch.sh: SWEPT (09/12 watch-scope: the sweep is machine-wide, a watch wakes only for its own master's sessions closed or for a
+# suspect under its own --repo / --briefs dirs; the old four tests woke every watch for any sweep result and were rewritten)
+sd=$tmp/swd; mkdir -p $sd; sd=${sd:A}   # the watch resolves its dirs (/var → /private/var)
+printf '#!/bin/zsh\ncat %s/sweep-out\n[ -f %s/closed-out ] && cp %s/closed-out %s/sweep-closed\nexit 0\n' $tmp $tmp $tmp $tmp > $tmp/fakesweep; chmod +x $tmp/fakesweep
+sw() { MASTER_SWEEP_CMD=$tmp/fakesweep MASTER_SWEEP_EVERY=1 $w probe-sw --briefs $sd --every 1 > $tmp/sw-out 2>&1 & swp=$!; }
+rm -f $tmp/closed-out
+echo "swept 0, orphans 0, suspects 1 (123 5000s $sd/x)" > $tmp/sweep-out; sw; sleep 4
+check "watch: a suspect under its own dir wakes with SWEPT" '! kill -0 $swp 2>/dev/null && grep -q "^SWEPT suspect: 123 5000s $sd/x" $tmp/sw-out'
+echo "swept 0, orphans 0, suspects 1 (123 9000s $sd/x)" > $tmp/sweep-out; sw; sleep 4
+check "watch: the same own suspect (older now) stays silent" 'kill -0 $swp 2>/dev/null'; kill $swp 2>/dev/null; wait $swp 2>/dev/null; sleep 1
+echo "swept 0, orphans 0, suspects 1 (456 100s /elsewhere/y)" > $tmp/sweep-out; sw; sleep 4
+check "watch: a suspect outside its dirs wakes nobody" 'kill -0 $swp 2>/dev/null'; kill $swp 2>/dev/null; wait $swp 2>/dev/null; sleep 1
+echo "swept 3, orphans 2" > $tmp/sweep-out; echo "other-sess other-master" > $tmp/closed-out; sw; sleep 4
+check "watch: another master's session closed wakes nothing" 'kill -0 $swp 2>/dev/null'; kill $swp 2>/dev/null; wait $swp 2>/dev/null; sleep 1
+printf 'other-sess other-master\nown-sess probe-sw\n' > $tmp/closed-out; sw; sleep 4
+check "watch: its own session closed wakes with SWEPT" '! kill -0 $swp 2>/dev/null && grep -q "^SWEPT closed: own-sess$" $tmp/sw-out'
+echo "swept 0, orphans 0, suspects 1 (789 7000s /private/tmp/claude-501/${sd//[\/.]/-}/abc/job)" > $tmp/sweep-out; rm -f $tmp/closed-out; sw; sleep 4
+check "watch: a suspect in the scratchpad of a session started in its own dir wakes with SWEPT" '! kill -0 $swp 2>/dev/null && grep -q "^SWEPT suspect: 789 " $tmp/sw-out'
+rm -rf $tmp/watch-probe-sw $sd $tmp/closed-out
+
+# close-session --sweep: records which master's sessions it closed and prunes master records of sessions no longer registered
+printf 'screen /dev/ttys998 sweepdead-%s\n' $$ > $tmp/windows.log
+printf 'sweepdead-%s mX\ngone-%s mY\n' $$ $$ > $tmp/session-masters.log
+$skill/close-session.sh --sweep --master mX >/dev/null
+check "sweep: a closed session is listed with its master, master records are pruned" '[ "$(cat $tmp/sweep-closed)" = "sweepdead-$$ mX" ] && [ ! -s $tmp/session-masters.log ]'
+printf 'screen /dev/ttys994 plain-%s\n' $$ > $tmp/windows.log; : > $tmp/session-masters.log; echo stale > $tmp/sweep-closed
+MASTER_SCREEN=$stub/screen-noop $skill/close-session.sh --sweep >/dev/null
+check "a plain sweep never rewrites sweep-closed (only a scoped sweep reports)" '[ "$(cat $tmp/sweep-closed)" = stale ]'
+rm -f $tmp/windows.log $tmp/session-masters.log $tmp/sweep-closed
+# project B's sweep never closes project A's dead session (and A's never B's); records without a master are cleanup for anyone
+printf 'screen /dev/ttys991 sc-a-%s\nscreen /dev/ttys992 sc-b-%s\nscreen /dev/ttys993 sc-old-%s\n' $$ $$ $$ > $tmp/windows.log
+printf 'sc-a-%s mA\nsc-b-%s mB\n' $$ $$ > $tmp/session-masters.log
+out=$(MASTER_SCREEN=$stub/screen-noop $skill/close-session.sh --sweep --master mA)
+check "sweep --master A closes A's and unrecorded dead sessions, keeps B's" '[ "$out" = "swept 2, orphans 0" ] && [ "$(cat $tmp/windows.log)" = "screen /dev/ttys992 sc-b-$$" ] && [ "$(cat $tmp/sweep-closed)" = "sc-a-$$ mA" ] && grep -qx "sc-b-$$ mB" $tmp/session-masters.log'
+out=$(MASTER_SCREEN=$stub/screen-noop $skill/close-session.sh --sweep --master mA)
+check "sweep --master A again leaves B's session registered" '[ "$out" = "swept 0, orphans 0" ] && grep -q "sc-b-$$" $tmp/windows.log'
+out=$(MASTER_SCREEN=$stub/screen-noop $skill/close-session.sh --sweep --master mB)
+check "sweep --master B closes B's own dead session" '[ "$out" = "swept 1, orphans 0" ] && [ ! -s $tmp/windows.log ]'
 
 # watch.sh pid file: stale ones never block; an orphaned old watch is replaced
 mkdir -p $tmp/watch-probe-st; echo $$ > $tmp/watch-probe-st/pid
@@ -556,6 +583,33 @@ mkdir -p $tmp/nobin; for f in /bin/* /usr/bin/*; do [ ${f:t} = timeout ] || [ ${
 out=$(PATH=$tmp/nobin $h zsh -c 'exit 5' 2>&1); rc=$?
 check "heavy: no timeout command → runs unlimited with one note, exit code kept" '[ $rc = 5 ] && [[ $out == *"no timeout / gtimeout"* ]]'
 rm -rf $tmp/heavy $tmp/nobin
+
+# watch.sh scope (09/12 watch-scope): a watch wakes only for sessions its own master opened (state/session-masters.log "name master");
+# old 3-field windows.log lines with no master record are readable and never crash a watch.
+fakes() { # start a fake `claude -n NAME` on its own tty; prints "name tty"
+  (script -q /dev/null zsh -c "exec -a 'claude -n $1' sleep 60" </dev/null >/dev/null 2>&1 &); sleep 1
+  echo "$1 $(ps -axo tty=,command= | awk -v n="claude -n $1" 'index($0, n) && $1 != "??" {print $1; exit}')"
+}
+read na ta <<< "$(fakes scope-a-$$)"; read nb tb <<< "$(fakes scope-b-$$)"
+printf 'screen /dev/%s %s\nscreen /dev/%s %s\n' $ta $na $tb $nb > $tmp/windows.log
+printf '%s scope-mA\n%s scope-mB\n' $na $nb > $tmp/session-masters.log
+$w scope-mA --once >/dev/null; $w scope-mB --once >/dev/null
+pkill -f "claude -n $nb"; sleep 1
+out=$($w scope-mA --once); check "watch scope: A ignores the end of B's session" '[ -z "$out" ]'
+out=$($w scope-mB --once); check "watch scope: B reports its own ended session" '[ "$out" = "ENDED $nb" ]'
+pkill -f "claude -n $na"; sleep 1
+out=$($w scope-mA --once); check "watch scope: A reports its own ended session" '[ "$out" = "ENDED $na" ]'
+# old 3-field lines, no masters log: no crash, nothing reported for anybody
+rm -f $tmp/session-masters.log
+read nc tc <<< "$(fakes scope-c-$$)"; echo "screen /dev/$tc $nc" > $tmp/windows.log
+$w scope-mOld --once >/dev/null; pkill -f "claude -n $nc"; sleep 1
+out=$($w scope-mOld --once 2>&1); rc=$?; check "watch scope: an unrecorded (old) session crashes nothing and is not reported" '[ $rc = 0 ] && [ -z "$out" ]'
+# a state older than the stale limit is a new baseline: events of the gap are not reported
+read nd td <<< "$(fakes scope-d-$$)"; echo "screen /dev/$td $nd" > $tmp/windows.log; echo "$nd scope-mS" > $tmp/session-masters.log
+$w scope-mS --once >/dev/null; pkill -f "claude -n $nd"; sleep 1
+touch -t 202001010000 $tmp/watch-scope-mS/*
+out=$($w scope-mS --once); check "watch scope: state older than the stale limit is re-baselined, nothing reported" '[ -z "$out" ]'
+: > $tmp/windows.log; rm -f $tmp/session-masters.log; rm -rf $tmp/watch-scope-m*
 
 # The iTerm agent hooks that froze iTerm (05/12) must stay out of settings.json (iTerm re-adds them).
 st=${MASTER_SETTINGS:-$HOME/.claude/settings.json}

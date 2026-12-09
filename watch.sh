@@ -30,11 +30,12 @@
 #   COMMIT <repo> <branch> <hash> [(+n)] <subject>   the main branch moved (newest commit not skipped)
 #   SITE <line>                                       a new site-status line (each one, oldest first)
 #   DONE <path>                                       a new done file
-#   ENDED <session>                                   a session master opened has ended (its slot is free)
+#   ENDED <session>                                   a session THIS master opened (state/session-masters.log) has ended; other masters' never
 #   CHANNEL <n> new: <first line>                     new messages on the project's channel
 #   METRICS <last log line>                           the metrics publish failed (or: METRICS stale …, the log is not written any more)
 #   CHANNEL-ERROR rc=<n> <first stderr line>          the channel command itself fails (once per distinct failure)
-#   SWEPT <sweep line>                                close-session.sh --sweep (run here every 10 min) closed or found something
+#   SWEPT closed: <sessions> | SWEPT suspect: <pid age cwd>[; …]   close-session.sh --sweep (run here every 10 min) closed a session
+#                      of this master's, or lists a suspect process under one of this watch's --repo / --briefs dirs (new list only)
 #   TICK / TIMEOUT
 # Refuses a second watch for the same master: "ALREADY <pid>", exit 1. A pid file left by a dead watch (older than the last boot,
 # pid now another program, or a watch whose parent died: ppid 1, which is killed) never blocks a new one.
@@ -111,6 +112,12 @@ refs_of() {
 
 check() {
   local out=() r k old new ref h line f n subjects shown
+  # a watch that was not running for a long while (its state is not rewritten any more) starts again from a fresh baseline:
+  # what happened while nobody watched is not an event of this run
+  if [ -f $st/last-check ] && [ $(( $(date +%s) - $(stat -f %m $st/last-check 2>/dev/null || echo 0) )) -ge ${MASTER_WATCH_STALE_S:-7200} ]; then
+    rm -f $st/refs-*(N) $st/done-*(N) $st/live $st/suspects
+  fi
+  touch $st/last-check
   for r in $repos; do
     k=$st/refs-$(key $r)
     new=$(refs_of $r)
@@ -146,12 +153,14 @@ check() {
     fi
     echo "$new" > $k
   done
-  # sessions master opened (windows.log) that no longer run claude
+  # sessions THIS master opened (windows.log joined with session-masters.log; a session with no master record, from before
+  # 09/12, belongs to nobody) that no longer run claude
   k=$st/live
   new=""
   if [ -f $dir/windows.log ]; then
     while read wid tty sname; do
-      ps -t ${tty#/dev/} -o command= 2>/dev/null | grep -q "claude -n" && new+="$sname"$'\n'
+      grep -qxF "$sname $m" $dir/session-masters.log 2>/dev/null || continue
+      ps -t ${tty#/dev/} -o command= 2>/dev/null | grep -qE "claude -n $sname( |\$)" && new+="$sname"$'\n'
     done < $dir/windows.log
   fi
   new=$(echo -n "$new" | sort)
@@ -205,13 +214,26 @@ while true; do
   check && exit 0
   if [ -n "$chcmd" ] && [ $(( now - lastchan )) -ge $(( chmin * 60 )) ]; then lastchan=$now; channel && exit 0; fi
   if [ -z "$MASTER_WATCH_NO_SWEEP" ] && [ $(( now - lastsweep )) -ge ${MASTER_SWEEP_EVERY:-600} ]; then
-    s=$(${=MASTER_SWEEP_CMD:-${0:A:h}/close-session.sh --sweep} 2>/dev/null); lastsweep=$now
-    # wake only for work done (closed / killed) or for a suspect list that differs from the one last reported (pids only: ages change)
-    sn=${${s#swept }%%,*}; so=${${s#*orphans }%%,*}; so=${so%% *}
-    sig=$(echo "$s" | sed -n 's/.*suspects [0-9]* (\(.*\))$/\1/p' | tr ';' '\n' | awk 'NF {print $1}' | sort | tr '\n' ' ')
+    rm -f $dir/sweep-closed
+    s=$(${=MASTER_SWEEP_CMD:-${0:A:h}/close-session.sh --sweep --master $m} 2>/dev/null); lastsweep=$now
+    echo "$s" > $st/last-sweep
+    # the sweep is machine-wide: wake only for what belongs to this master: a session of its own that the sweep closed, or a
+    # suspect process (pid, age, cwd / command) under one of its --repo / --briefs dirs; the suspect list must differ from the last one
+    closed=$(awk -v m=$m '$2==m {print $1}' $dir/sweep-closed 2>/dev/null | tr '\n' ' ')
+    mine=()
+    for ent in ${(s:; :)${${s#*suspects * \(}%\)}}; do
+      [[ $s == *"suspects "* ]] || break
+      for d in $repos $briefs; do
+        # a path under the dir, or a Claude scratchpad of a session started in it (/private/tmp/claude-<uid>/<dir with / and . as ->/…)
+        [[ " $ent " == *" $d"(/*|\ *) || $ent == */claude-*/${d//[\/.]/-}/* ]] && { mine+=($ent); break; }
+      done
+    done
+    sig=$(printf '%s\n' $mine | awk 'NF {print $1}' | sort | tr '\n' ' ')
     last=$(cat $st/suspects 2>/dev/null)
     echo "$sig" > $st/suspects
-    if [[ $sn == <-> && $so == <-> ]] && { [ $sn -gt 0 ] || [ $so -gt 0 ] || { [ -n "$sig" ] && [ "$sig" != "$last" ]; }; }; then echo "SWEPT $s"; exit 0; fi
+    [ -n "$closed" ] && echo "SWEPT closed: ${closed% }"
+    [ -n "$sig" ] && [ "$sig" != "$last" ] && echo "SWEPT suspect: ${(j:; :)mine}"
+    [ -n "$closed" ] || { [ -n "$sig" ] && [ "$sig" != "$last" ]; } && exit 0
   fi
   [ $tick -gt 0 ] && [ $(( now - t0 )) -ge $(( tick * 60 )) ] && { echo TICK; exit 0; }
   [ $(( now - t0 )) -ge $(( maxh * 3600 )) ] && { echo TIMEOUT; exit 0; }
