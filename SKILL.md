@@ -85,11 +85,9 @@ For each request (pasted by Andy, read from the channel, or reported by a sessio
    the files, not your conclusion; it writes `<briefs dir>/<item>.review.md` and reports back). Master does not review.
    If the profile names a **review runner**, a review is one command (it prints one line, the review lands in the file;
    master reads only that line, then hands the file to the session that acts on it); otherwise a review session.
-   **Review auth (Andy 02/12):** every review (code / PR, request, outward-message) runs on the **API key first** (key file from the
-   profile, e.g. `~/Keys/anthropic/…env`, never printed). If the API is out of credit / usage / billing, or still rate-limited after one retry,
-   the same job re-runs on the **normal Claude subscription** (`env -u ANTHROPIC_API_KEY`). The runner's one-line output says
-   `auth=api|subscription`. A project without such a runner: the review session does the same (API key first, subscription fallback), and a
-   new project gets a runner built to this rule before its first review.
+   **Review auth (Andy 09/12: "không dùng API key nữa"):** every review (code / PR, request, outward-message) runs on the **normal
+   Claude subscription only**, never an API key: run it with `env -u ANTHROPIC_API_KEY` and never source a key file from `~/Keys/anthropic`.
+   A review runner that still reads an API key is changed to this rule before its next review.
 5. **Decide its place:** priority **P0** (production bug, wrong price/data loss — interrupt Andy) · **P1** (blocks the client or the
    main product) · **P2** (queued) · **parked** (needs client/Andy). Put it in the plan queue (or board intake) with its ledger id,
    spec (if any), effort and state. Never reorder items already in progress without telling Andy.
