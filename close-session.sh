@@ -100,7 +100,7 @@ if [ "$name" = "--sweep" ]; then
     mtmp=$(mktemp)
     while read mname mmaster; do
       grep -qE " $mname\$" $log && echo "$mname $mmaster" >> $mtmp
-      grep -qE " $mname\$" $snap && ! grep -qE " $mname\$" $log && { [ "$mmaster" != "$smaster" ] || echo "$mname $mmaster" >> ${log:h}/sweep-closed-$smaster; }
+      grep -qE " $mname\$" $snap && ! grep -qE " $mname\$" $log && { [ -z "$smaster" ] || [ "$mmaster" != "$smaster" ] || echo "$mname $mmaster" >> ${log:h}/sweep-closed-$smaster; }
     done < $mlog
     mv $mtmp $mlog
   fi
