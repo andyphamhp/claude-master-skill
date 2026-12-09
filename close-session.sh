@@ -10,6 +10,9 @@ name=$1; [ -z "$name" ] && { echo "usage: close-session.sh <name> | --sweep [--m
 # Every osascript call has a time limit: iTerm2 can stop answering (04/12, see open-session.sh) and master must not hang.
 osa() { timeout ${MASTER_OSA_TIMEOUT:-15} ${MASTER_OSASCRIPT:-osascript} "$@"; }
 scr=${MASTER_SCREEN:-screen}
+# `screen -S <name>` also matches a longer name that starts with it (10/12 review: it quit another project's `fix-ui` for a dead `fix`):
+# always address a screen as <pid>.<name>, found by an exact name match in `screen -ls`; nothing found → nothing to quit
+scr_full() { $scr -ls 2>/dev/null | awk -v n="$1" '{i=index($1,"."); if (i && substr($1,i+1)==n) {print $1; exit}}'; }
 source ${0:A:h}/perf-event.sh 2>/dev/null || perf_event() { return 0; }
 source ${0:A:h}/lib.sh   # events.log for perf-report.sh; never affects output or exit code
 # Orphans (Andy 04/12 15:03 "quá tải máy"): processes left by ended sessions whose parent is gone (ppid 1), of this user only:
@@ -78,7 +81,7 @@ if [ "$name" = "--sweep" ]; then
       [ -n "$rec" ] && [ "$rec" != "$smaster" ] && { echo "$wid $tty $sname" >> $tmp; continue; }
     fi
     # a screen session ends by itself when claude exits; quit a leftover one (nothing is drawn, no dialog possible)
-    [ "$wid" = screen ] && { $scr -S $sname -X quit >/dev/null 2>&1 && n=$((n+1)); continue; }
+    [ "$wid" = screen ] && { f=$(scr_full $sname); [ -n "$f" ] && $scr -S $f -X quit >/dev/null 2>&1; n=$((n+1)); continue; }
     # something besides the shell still runs there (an MCP child of a killed claude): closing would raise iTerm's dialog; keep it
     ps -t ${tty#/dev/} -o command= 2>/dev/null | grep -vqE '^-?(zsh|bash|login)' && { echo "$wid $tty $sname" >> $tmp; continue; }
     [ "$wid" = terminal ] && continue   # Terminal.app window: shows "[Process completed]", nothing to close by script
@@ -92,12 +95,12 @@ if [ "$name" = "--sweep" ]; then
   mv $new $log; rm -f $tmp
   # which sessions this sweep closed, with their master (a watch wakes with SWEPT only for its own master's); then drop the master
   # records of sessions no longer registered
-  mlog=${log:h}/session-masters.log; [ -n "$smaster" ] && : > ${log:h}/sweep-closed   # only a scoped sweep reports
+  mlog=${log:h}/session-masters.log; [ -n "$smaster" ] && : > ${log:h}/sweep-closed-$smaster   # only a scoped sweep reports, one file per master (concurrent sweeps)
   if [ -f $mlog ]; then
     mtmp=$(mktemp)
     while read mname mmaster; do
       grep -qE " $mname\$" $log && echo "$mname $mmaster" >> $mtmp
-      grep -qE " $mname\$" $snap && ! grep -qE " $mname\$" $log && { [ -z "$smaster" ] || echo "$mname $mmaster" >> ${log:h}/sweep-closed; }
+      grep -qE " $mname\$" $snap && ! grep -qE " $mname\$" $log && { [ "$mmaster" != "$smaster" ] || echo "$mname $mmaster" >> ${log:h}/sweep-closed-$smaster; }
     done < $mlog
     mv $mtmp $mlog
   fi
@@ -136,9 +139,10 @@ pid=${${(z)line}[1]}; tty=/dev/${${(z)line}[2]}
 # A screen session: type /exit, then Enter as its own keystroke (sent together, Claude takes them as a paste and does not run it;
 # -p 0 is needed for a detached session). Still running after 20 s → quit the screen (hang-up ends claude). No AppleScript.
 if $scr -ls 2>/dev/null | grep -qE "[0-9]+\.${name}[[:space:]]"; then
-  $scr -S $name -p 0 -X stuff '/exit'; sleep 1; $scr -S $name -p 0 -X stuff $'\r'
+  sf=$(scr_full $name); sf=${sf:-$name}
+  $scr -S $sf -p 0 -X stuff '/exit'; sleep 1; $scr -S $sf -p 0 -X stuff $'\r'
   for i in {1..20}; do kill -0 $pid 2>/dev/null || break; sleep 1; done
-  kill -0 $pid 2>/dev/null && { $scr -S $name -X quit >/dev/null 2>&1; sleep 2; }
+  kill -0 $pid 2>/dev/null && { $scr -S $sf -X quit >/dev/null 2>&1; sleep 2; }
   kill -0 $pid 2>/dev/null && { echo "$name (pid $pid) did not exit, screen quit did not end it"; exit 1; }
   state_lock; sed -i "" "/ $name\$/d" ${MASTER_STATE_DIR:-${0:A:h}/state}/windows.log 2>/dev/null; sed -i "" "/^$name /d" ${MASTER_STATE_DIR:-${0:A:h}/state}/session-masters.log 2>/dev/null; state_unlock
   perf_event closed $name screen

@@ -14,6 +14,7 @@
 # Prints one line: "opened <name> (window <id>, <tty>)" or "FAILED <name>: …" (exit 1).
 name=$1; model=$2; brief=$3; repo=${4:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}; master=${5:-${MASTER_NAME:-master}}
 [ -z "$name" -o -z "$model" -o -z "$brief" ] && { echo "usage: open-session.sh <name> <model> <brief-path> [repo-dir] [master-name]"; exit 2; }
+[[ $name =~ '^[A-Za-z0-9_-]+$' ]] || { echo "FAILED $name: a session name uses only letters, digits, - and _ (it is matched in log files and screen names)"; exit 2; }
 dir=${MASTER_STATE_DIR:-${0:A:h}/state}; mkdir -p $dir
 skill_dir=${0:A:h}
 # Per-machine limits (state/machine.env, not in git; see heavy.sh): fill unset MASTER_* vars, e.g. MASTER_MACHINE_MAX.
@@ -137,7 +138,8 @@ register() {
 if [ "${MASTER_UI:-screen}" = screen ]; then
   ${MASTER_SCREEN:-screen} -U -dmS $name env TERM=xterm-256color $launcher
   wait_claude && register screen "screen"
-  ${MASTER_SCREEN:-screen} -S $name -X quit >/dev/null 2>&1
+  sf=$(${MASTER_SCREEN:-screen} -ls 2>/dev/null | awk -v n="$name" '{i=index($1,"."); if (i && substr($1,i+1)==n) {print $1; exit}}')
+  [ -n "$sf" ] && ${MASTER_SCREEN:-screen} -S $sf -X quit >/dev/null 2>&1
   perf_event failed $name "claude did not start in screen"
   echo "FAILED $name: claude did not start in screen (launcher $launcher)"; exit 1
 fi

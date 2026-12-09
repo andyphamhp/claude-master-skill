@@ -114,7 +114,8 @@ check() {
   local out=() r k old new ref h line f n subjects shown
   # a watch that was not running for a long while (its state is not rewritten any more) starts again from a fresh baseline:
   # what happened while nobody watched is not an event of this run
-  if [ -f $st/last-check ] && [ $(( $(date +%s) - $(stat -f %m $st/last-check 2>/dev/null || echo 0) )) -ge ${MASTER_WATCH_STALE_S:-7200} ]; then
+  # (no last-check file = state left by an older watch.sh: its `live` list holds sessions of every master, so it is stale too)
+  if [ ! -f $st/last-check ] || [ $(( $(date +%s) - $(stat -f %m $st/last-check 2>/dev/null || echo 0) )) -ge ${MASTER_WATCH_STALE_S:-7200} ]; then
     rm -f $st/refs-*(N) $st/done-*(N) $st/live $st/suspects
   fi
   touch $st/last-check
@@ -214,12 +215,12 @@ while true; do
   check && exit 0
   if [ -n "$chcmd" ] && [ $(( now - lastchan )) -ge $(( chmin * 60 )) ]; then lastchan=$now; channel && exit 0; fi
   if [ -z "$MASTER_WATCH_NO_SWEEP" ] && [ $(( now - lastsweep )) -ge ${MASTER_SWEEP_EVERY:-600} ]; then
-    rm -f $dir/sweep-closed
+    rm -f $dir/sweep-closed-$m
     s=$(${=MASTER_SWEEP_CMD:-${0:A:h}/close-session.sh --sweep --master $m} 2>/dev/null); lastsweep=$now
     echo "$s" > $st/last-sweep
     # the sweep is machine-wide: wake only for what belongs to this master: a session of its own that the sweep closed, or a
     # suspect process (pid, age, cwd / command) under one of its --repo / --briefs dirs; the suspect list must differ from the last one
-    closed=$(awk -v m=$m '$2==m {print $1}' $dir/sweep-closed 2>/dev/null | tr '\n' ' ')
+    closed=$(awk -v m=$m '$2==m {print $1}' $dir/sweep-closed-$m 2>/dev/null | tr '\n' ' ')
     mine=()
     for ent in ${(s:; :)${${s#*suspects * \(}%\)}}; do
       [[ $s == *"suspects "* ]] || break

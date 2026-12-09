@@ -482,7 +482,7 @@ rm -rf $mt
 # watch.sh: SWEPT (09/12 watch-scope: the sweep is machine-wide, a watch wakes only for its own master's sessions closed or for a
 # suspect under its own --repo / --briefs dirs; the old four tests woke every watch for any sweep result and were rewritten)
 sd=$tmp/swd; mkdir -p $sd; sd=${sd:A}   # the watch resolves its dirs (/var → /private/var)
-printf '#!/bin/zsh\ncat %s/sweep-out\n[ -f %s/closed-out ] && cp %s/closed-out %s/sweep-closed\nexit 0\n' $tmp $tmp $tmp $tmp > $tmp/fakesweep; chmod +x $tmp/fakesweep
+printf '#!/bin/zsh\ncat %s/sweep-out\n[ -f %s/closed-out ] && cp %s/closed-out %s/sweep-closed-probe-sw\nexit 0\n' $tmp $tmp $tmp $tmp > $tmp/fakesweep; chmod +x $tmp/fakesweep
 sw() { MASTER_SWEEP_CMD=$tmp/fakesweep MASTER_SWEEP_EVERY=1 $w probe-sw --briefs $sd --every 1 > $tmp/sw-out 2>&1 & swp=$!; }
 rm -f $tmp/closed-out
 echo "swept 0, orphans 0, suspects 1 (123 5000s $sd/x)" > $tmp/sweep-out; sw; sleep 4
@@ -502,17 +502,17 @@ rm -rf $tmp/watch-probe-sw $sd $tmp/closed-out
 # close-session --sweep: records which master's sessions it closed and prunes master records of sessions no longer registered
 printf 'screen /dev/ttys998 sweepdead-%s\n' $$ > $tmp/windows.log
 printf 'sweepdead-%s mX\ngone-%s mY\n' $$ $$ > $tmp/session-masters.log
-$skill/close-session.sh --sweep --master mX >/dev/null
-check "sweep: a closed session is listed with its master, master records are pruned" '[ "$(cat $tmp/sweep-closed)" = "sweepdead-$$ mX" ] && [ ! -s $tmp/session-masters.log ]'
-printf 'screen /dev/ttys994 plain-%s\n' $$ > $tmp/windows.log; : > $tmp/session-masters.log; echo stale > $tmp/sweep-closed
+MASTER_SCREEN=$stub/screen-noop $skill/close-session.sh --sweep --master mX >/dev/null
+check "sweep: a closed session is listed with its master, master records are pruned" '[ "$(cat $tmp/sweep-closed-mX)" = "sweepdead-$$ mX" ] && [ ! -s $tmp/session-masters.log ]'
+printf 'screen /dev/ttys994 plain-%s\n' $$ > $tmp/windows.log; : > $tmp/session-masters.log; echo stale > $tmp/sweep-closed-mX
 MASTER_SCREEN=$stub/screen-noop $skill/close-session.sh --sweep >/dev/null
-check "a plain sweep never rewrites sweep-closed (only a scoped sweep reports)" '[ "$(cat $tmp/sweep-closed)" = stale ]'
-rm -f $tmp/windows.log $tmp/session-masters.log $tmp/sweep-closed
+check "a plain sweep never rewrites sweep-closed (only a scoped sweep reports)" '[ "$(cat $tmp/sweep-closed-mX)" = stale ]'
+rm -f $tmp/windows.log $tmp/session-masters.log $tmp/sweep-closed-mX $tmp/sweep-closed-mA
 # project B's sweep never closes project A's dead session (and A's never B's); records without a master are cleanup for anyone
 printf 'screen /dev/ttys991 sc-a-%s\nscreen /dev/ttys992 sc-b-%s\nscreen /dev/ttys993 sc-old-%s\n' $$ $$ $$ > $tmp/windows.log
 printf 'sc-a-%s mA\nsc-b-%s mB\n' $$ $$ > $tmp/session-masters.log
 out=$(MASTER_SCREEN=$stub/screen-noop $skill/close-session.sh --sweep --master mA)
-check "sweep --master A closes A's and unrecorded dead sessions, keeps B's" '[ "$out" = "swept 2, orphans 0" ] && [ "$(cat $tmp/windows.log)" = "screen /dev/ttys992 sc-b-$$" ] && [ "$(cat $tmp/sweep-closed)" = "sc-a-$$ mA" ] && grep -qx "sc-b-$$ mB" $tmp/session-masters.log'
+check "sweep --master A closes A's and unrecorded dead sessions, keeps B's" '[ "$out" = "swept 2, orphans 0" ] && [ "$(cat $tmp/windows.log)" = "screen /dev/ttys992 sc-b-$$" ] && [ "$(cat $tmp/sweep-closed-mA)" = "sc-a-$$ mA" ] && grep -qx "sc-b-$$ mB" $tmp/session-masters.log'
 out=$(MASTER_SCREEN=$stub/screen-noop $skill/close-session.sh --sweep --master mA)
 check "sweep --master A again leaves B's session registered" '[ "$out" = "swept 0, orphans 0" ] && grep -q "sc-b-$$" $tmp/windows.log'
 out=$(MASTER_SCREEN=$stub/screen-noop $skill/close-session.sh --sweep --master mB)
@@ -610,6 +610,24 @@ $w scope-mS --once >/dev/null; pkill -f "claude -n $nd"; sleep 1
 touch -t 202001010000 $tmp/watch-scope-mS/*
 out=$($w scope-mS --once); check "watch scope: state older than the stale limit is re-baselined, nothing reported" '[ -z "$out" ]'
 : > $tmp/windows.log; rm -f $tmp/session-masters.log; rm -rf $tmp/watch-scope-m*
+
+# state left by an older watch.sh (no last-check) lists sessions of every master as live: the first run on new code is a fresh baseline
+mkdir -p $tmp/watch-scope-mOld2; printf 'order-list\nsome-other-project-session\n' > $tmp/watch-scope-mOld2/live
+: > $tmp/windows.log; rm -f $tmp/session-masters.log
+out=$($w scope-mOld2 --once 2>&1); check "watch scope: old state without last-check is re-baselined, no ENDED for others' sessions" '[ -z "$out" ]'
+rm -rf $tmp/watch-scope-mOld2
+# `screen -S fix` also matches `fix-ui` (another project's): the sweep of a dead `fix` must address only the exact <pid>.fix
+printf '#!/bin/zsh\n[ "$1" = -ls ] && { printf "\\t11.fix-ui\\t(Detached)\\n"; exit 0; }\necho "$*" >> %s/screen-args\nexit 0\n' $tmp > $stub/screen-prefix; chmod +x $stub/screen-prefix
+echo "screen /dev/ttys990 fix" > $tmp/windows.log; rm -f $tmp/screen-args
+MASTER_SCREEN=$stub/screen-prefix $skill/close-session.sh --sweep >/dev/null
+check "sweep never quits a screen whose name only starts with the dead session's name" '[ ! -s $tmp/windows.log ] && [ ! -e $tmp/screen-args ]'
+printf '#!/bin/zsh\n[ "$1" = -ls ] && { printf "\\t11.fix-ui\\t(Detached)\\n\\t12.fix\\t(Detached)\\n"; exit 0; }\necho "$*" >> %s/screen-args\nexit 0\n' $tmp > $stub/screen-prefix
+echo "screen /dev/ttys990 fix" > $tmp/windows.log
+MASTER_SCREEN=$stub/screen-prefix $skill/close-session.sh --sweep >/dev/null
+check "sweep quits the exact <pid>.name screen" '[ "$(cat $tmp/screen-args)" = "-S 12.fix -X quit" ]'
+rm -f $tmp/windows.log $tmp/screen-args
+out=$($skill/open-session.sh 'bad.name' sonnet /dev/null 2>&1); rc=$?
+check "open-session refuses a name with regex characters" '[ $rc = 2 ] && [[ $out == "FAILED bad.name:"* ]]'
 
 # The iTerm agent hooks that froze iTerm (05/12) must stay out of settings.json (iTerm re-adds them).
 st=${MASTER_SETTINGS:-$HOME/.claude/settings.json}
