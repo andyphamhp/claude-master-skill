@@ -621,9 +621,15 @@ pfix; export MASTER_SCREEN=$tmp/screen-prompt
 out=$($w prompt-mA --once); check "watch prompt: a permission prompt on a live screen → one PROMPT line" '[ "$out" = "PROMPT $np Do you want to proceed?" ]'
 out=$($w prompt-mA --once); check "watch prompt: the same prompt again → no line" '[ -z "$out" ]'
 printf 'all done\n' > $tmp/screen-fixture; out=$($w prompt-mA --once); check "watch prompt: the prompt cleared → no line" '[ -z "$out" ]'
+pfix; out=$($w prompt-mA --once); check "watch prompt: one blank check in between is not a clear → silent" '[ -z "$out" ]'
+printf 'all done\n' > $tmp/screen-fixture; $w prompt-mA --once >/dev/null; $w prompt-mA --once >/dev/null
 pfix; out=$($w prompt-mA --once); check "watch prompt: the same prompt back after it cleared → wakes again" '[ "$out" = "PROMPT $np Do you want to proceed?" ]'
-printf 'cat y\n\nDo you want to make this edit to z?\n' > $tmp/screen-fixture
-out=$($w prompt-mA --once); check "watch prompt: a different prompt wakes" '[ "$out" = "PROMPT $np Do you want to make this edit to z?" ]'
+printf 'Do you want to proceed?\n\xe2\x9d\xaf 1. Yes\n  2. No\n\xe2\x9c\xbb Working... (esc to interrupt)\n' > $tmp/screen-fixture
+rm -f $tmp/watch-prompt-mA/prompt-*; out=$($w prompt-mA --once); check "watch prompt: a busy screen (esc to interrupt) → no PROMPT" '[ -z "$out" ]'
+printf 'echo Do you want to proceed?\nDo you want to proceed?\nran fine\nmore output\n' > $tmp/screen-fixture
+out=$($w prompt-mA --once); check "watch prompt: the phrase as tool output with no menu → no PROMPT" '[ -z "$out" ]'
+printf 'cat y\n\nDo you want to make this edit to z?\n\xe2\x9d\xaf 1. Yes\n  2. No\n' > $tmp/screen-fixture
+out=$($w prompt-mA --once); check "watch prompt: an edit prompt with its menu wakes" '[ "$out" = "PROMPT $np Do you want to make this edit to z?" ]'
 out=$($w prompt-mB --once); check "watch prompt: another master's session is not reported" '[ -z "$out" ]'
 unset MASTER_SCREEN; kill $(ps -axo pid=,command= | awk -v n="claude -n $np" 'index($0,n) && !/awk/ {print $1}') 2>/dev/null
 : > $tmp/windows.log; rm -f $tmp/session-masters.log $tmp/screen-fixture; rm -rf $tmp/watch-prompt-m*

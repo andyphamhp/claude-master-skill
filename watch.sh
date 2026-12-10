@@ -122,14 +122,17 @@ screen_prompt() {
   timeout 5 $sc -S $id -p 0 -X hardcopy $hc >/dev/null 2>&1 </dev/null
   for i in {1..10}; do [ -s $hc ] && break; sleep 0.2; done
   [ -f $hc ] || return 1
-  txt=$(LC_ALL=C tr -d '\000' < $hc | LC_ALL=C grep -v '^[[:space:]]*$' | tail -40); rm -f $hc
-  # the last question line; a bare "❯ 1. Yes" menu takes the line above it
-  q=$(print -r -- "$txt" | LC_ALL=C grep -nE 'Do you want to (proceed|make this edit|create|overwrite|delete)' | tail -1)
-  if [ -z "$q" ]; then
-    q=$(print -r -- "$txt" | LC_ALL=C grep -nE '^[^[:alnum:]]*1\. Yes' | tail -1)
-    [ -z "$q" ] && return 1
-    i=$(( ${q%%:*} - 1 )); [ $i -ge 1 ] && q="$i:$(print -r -- "$txt" | sed -n ${i}p)"
-  fi
+  txt=$(LC_ALL=C tr -d '\000' < $hc | LC_ALL=C grep -v '^[[:space:]]*$' | tail -12); rm -f $hc
+  # only a real, active prompt: a busy session ("esc to interrupt") is never one, and the question must sit in the bottom block
+  # with its "1. Yes" menu right below it (the phrase alone can be tool output)
+  print -r -- "$txt" | LC_ALL=C grep -qiE 'esc to interrupt' && return 1
+  q=$(print -r -- "$txt" | LC_ALL=C grep -nE '^[^[:alnum:]]*1\. Yes' | tail -1)
+  [ -z "$q" ] && return 1
+  i=$(( ${q%%:*} - 1 ))
+  # the question line is the one above the menu (a long command may sit between, so look up to 3 lines above for the phrase)
+  q=$(print -r -- "$txt" | sed -n "$(( i > 3 ? i - 3 : 1 )),${i}p" | LC_ALL=C grep -E 'Do you want to|Would you like to' | tail -1)
+  [ -z "$q" ] && return 1
+  q="$i:$q"
   i=${q%%:*}; q=${q#*:}
   # the hash covers the question and the 3 lines above it (the command asked about), not the spinner or clock below
   printf '%s\t%s\n' "$(print -r -- "$q" | tr -s ' \t' ' ' | sed 's/^ //' | cut -c1-120)" "$(print -r -- "$txt" | sed -n "$(( i > 3 ? i - 3 : 1 )),${i}p" | shasum | cut -c1-16)"
@@ -191,12 +194,14 @@ check() {
       [ $wid = screen ] || continue
       p=$(screen_prompt $sname)
       if [ -n "$p" ]; then
+        rm -f $st/prompt-$sname.miss
         [ "$(cat $st/prompt-$sname 2>/dev/null)" = "${p#*$'\t'}" ] || { out+=("PROMPT $sname ${p%$'\t'*}"); echo "${p#*$'\t'}" > $st/prompt-$sname; }
-      else rm -f $st/prompt-$sname; fi
+      elif [ -f $st/prompt-$sname.miss ]; then rm -f $st/prompt-$sname $st/prompt-$sname.miss   # absent on two checks in a row: cleared
+      else touch $st/prompt-$sname.miss; fi   # one blip (a redraw, a failed hardcopy) is not a clear
     done < $dir/windows.log
   fi
   new=$(echo -n "$new" | sort)
-  for f in $st/prompt-*(N); do [[ $'\n'$new$'\n' == *$'\n'${f:t:s/prompt-/}$'\n'* ]] || rm -f $f; done
+  for f in $st/prompt-*(N); do [[ $'\n'$new$'\n' == *$'\n'${${f:t:s/prompt-/}%.miss}$'\n'* ]] || rm -f $f; done
   if [ -f $k ]; then
     for f in ${(f)"$(comm -23 $k <(echo "$new"))"}; do [ -n "$f" ] && out+=("ENDED $f"); done
   fi
