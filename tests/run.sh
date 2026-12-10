@@ -611,6 +611,23 @@ touch -t 202001010000 $tmp/watch-scope-mS/*
 out=$($w scope-mS --once); check "watch scope: state older than the stale limit is re-baselined, nothing reported" '[ -z "$out" ]'
 : > $tmp/windows.log; rm -f $tmp/session-masters.log; rm -rf $tmp/watch-scope-m*
 
+# watch.sh PROMPT: a live screen session of this master showing a permission prompt wakes once; the same prompt stays silent; after it
+# clears and comes back it wakes again; another master's session is skipped (fake screen: a MASTER_SCREEN stub serving a fixture)
+read np tp <<< "$(fakes prompt-a-$$)"
+printf 'screen /dev/%s %s\n' $tp $np > $tmp/windows.log; echo "$np prompt-mA" > $tmp/session-masters.log
+printf '#!/bin/zsh\n[ "$1" = -ls ] && { printf "\\t77.%s\\t(Detached)\\n"; exit 0; }\ncp %s/screen-fixture "$7"\n' $np $tmp > $tmp/screen-prompt; chmod +x $tmp/screen-prompt
+pfix() { printf 'ls -la x\n\nDo you want to proceed?\n\xe2\x9d\xaf 1. Yes\n  2. No\n' > $tmp/screen-fixture; }
+pfix; export MASTER_SCREEN=$tmp/screen-prompt
+out=$($w prompt-mA --once); check "watch prompt: a permission prompt on a live screen → one PROMPT line" '[ "$out" = "PROMPT $np Do you want to proceed?" ]'
+out=$($w prompt-mA --once); check "watch prompt: the same prompt again → no line" '[ -z "$out" ]'
+printf 'all done\n' > $tmp/screen-fixture; out=$($w prompt-mA --once); check "watch prompt: the prompt cleared → no line" '[ -z "$out" ]'
+pfix; out=$($w prompt-mA --once); check "watch prompt: the same prompt back after it cleared → wakes again" '[ "$out" = "PROMPT $np Do you want to proceed?" ]'
+printf 'cat y\n\nDo you want to make this edit to z?\n' > $tmp/screen-fixture
+out=$($w prompt-mA --once); check "watch prompt: a different prompt wakes" '[ "$out" = "PROMPT $np Do you want to make this edit to z?" ]'
+out=$($w prompt-mB --once); check "watch prompt: another master's session is not reported" '[ -z "$out" ]'
+unset MASTER_SCREEN; kill $(ps -axo pid=,command= | awk -v n="claude -n $np" 'index($0,n) && !/awk/ {print $1}') 2>/dev/null
+: > $tmp/windows.log; rm -f $tmp/session-masters.log $tmp/screen-fixture; rm -rf $tmp/watch-prompt-m*
+
 # state left by an older watch.sh (no last-check) lists sessions of every master as live: the first run on new code is a fresh baseline
 mkdir -p $tmp/watch-scope-mOld2; printf 'order-list\nsome-other-project-session\n' > $tmp/watch-scope-mOld2/live
 : > $tmp/windows.log; rm -f $tmp/session-masters.log

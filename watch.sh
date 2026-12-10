@@ -31,6 +31,8 @@
 #   SITE <line>                                       a new site-status line (each one, oldest first)
 #   DONE <path>                                       a new done file
 #   ENDED <session>                                   a session THIS master opened (state/session-masters.log) has ended; other masters' never
+#   PROMPT <session> <question>                       a session THIS master opened sits on a permission prompt ("Do you want to
+#                      proceed?" …): once per prompt (a new one, or the same one after it cleared and came back, wakes again)
 #   CHANNEL <n> new: <first line>                     new messages on the project's channel
 #   METRICS <last log line>                           the metrics publish failed (or: METRICS stale …, the log is not written any more)
 #   CHANNEL-ERROR rc=<n> <first stderr line>          the channel command itself fails (once per distinct failure)
@@ -110,8 +112,31 @@ refs_of() {
   h=$(git -C $1 rev-parse -q --verify refs/remotes/origin/site-status 2>/dev/null) && echo "refs/remotes/origin/site-status $h"
 }
 
+# the screen's text for a live screen session: the last permission prompt on it, as "<one-line question>\t<hash>"; nothing when none
+# (a session not in screen, or one with no screen, is skipped silently)
+screen_prompt() {
+  local sc=${MASTER_SCREEN:-screen} id hc txt q i
+  id=$($sc -ls 2>/dev/null | awk -v n="$1" '{i=index($1,"."); if (i && substr($1,i+1)==n) {print $1; exit}}')
+  [ -z "$id" ] && return 1
+  hc=$st/hardcopy-$1; rm -f $hc
+  timeout 5 $sc -S $id -p 0 -X hardcopy $hc >/dev/null 2>&1 </dev/null
+  for i in {1..10}; do [ -s $hc ] && break; sleep 0.2; done
+  [ -f $hc ] || return 1
+  txt=$(LC_ALL=C tr -d '\000' < $hc | LC_ALL=C grep -v '^[[:space:]]*$' | tail -40); rm -f $hc
+  # the last question line; a bare "❯ 1. Yes" menu takes the line above it
+  q=$(print -r -- "$txt" | LC_ALL=C grep -nE 'Do you want to (proceed|make this edit|create|overwrite|delete)' | tail -1)
+  if [ -z "$q" ]; then
+    q=$(print -r -- "$txt" | LC_ALL=C grep -nE '^[^[:alnum:]]*1\. Yes' | tail -1)
+    [ -z "$q" ] && return 1
+    i=$(( ${q%%:*} - 1 )); [ $i -ge 1 ] && q="$i:$(print -r -- "$txt" | sed -n ${i}p)"
+  fi
+  i=${q%%:*}; q=${q#*:}
+  # the hash covers the question and the 3 lines above it (the command asked about), not the spinner or clock below
+  printf '%s\t%s\n' "$(print -r -- "$q" | tr -s ' \t' ' ' | sed 's/^ //' | cut -c1-120)" "$(print -r -- "$txt" | sed -n "$(( i > 3 ? i - 3 : 1 )),${i}p" | shasum | cut -c1-16)"
+}
+
 check() {
-  local out=() r k old new ref h line f n subjects shown
+  local out=() p r k old new ref h line f n subjects shown
   # a watch that was not running for a long while (its state is not rewritten any more) starts again from a fresh baseline:
   # what happened while nobody watched is not an event of this run
   # (no last-check file = state left by an older watch.sh: its `live` list holds sessions of every master, so it is stale too)
@@ -161,10 +186,17 @@ check() {
   if [ -f $dir/windows.log ]; then
     while read wid tty sname; do
       grep -qxF "$sname $m" $dir/session-masters.log 2>/dev/null || continue
-      ps -t ${tty#/dev/} -o command= 2>/dev/null | grep -qE "claude -n $sname( |\$)" && new+="$sname"$'\n'
+      ps -t ${tty#/dev/} -o command= 2>/dev/null | grep -qE "claude -n $sname( |\$)" || continue
+      new+="$sname"$'\n'
+      [ $wid = screen ] || continue
+      p=$(screen_prompt $sname)
+      if [ -n "$p" ]; then
+        [ "$(cat $st/prompt-$sname 2>/dev/null)" = "${p#*$'\t'}" ] || { out+=("PROMPT $sname ${p%$'\t'*}"); echo "${p#*$'\t'}" > $st/prompt-$sname; }
+      else rm -f $st/prompt-$sname; fi
     done < $dir/windows.log
   fi
   new=$(echo -n "$new" | sort)
+  for f in $st/prompt-*(N); do [[ $'\n'$new$'\n' == *$'\n'${f:t:s/prompt-/}$'\n'* ]] || rm -f $f; done
   if [ -f $k ]; then
     for f in ${(f)"$(comm -23 $k <(echo "$new"))"}; do [ -n "$f" ] && out+=("ENDED $f"); done
   fi
