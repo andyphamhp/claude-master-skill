@@ -636,6 +636,8 @@ printf 'Do you want to proceed?\no\2401. Yes\n  2. No\n' > $tmp/screen-fixture
 out=$($w prompt-mA --once); check "watch prompt: a real screen-4.00 menu line (o + no-break space) → PROMPT" '[ "$out" = "PROMPT $np Do you want to proceed?" ]'
 printf 'Do you want to proceed?\no\2401. Yes\n  2. No\n\no\240Ch\n  bypass permissions on (shift+tab to cycle)\n' > $tmp/screen-fixture
 rm -f $tmp/watch-prompt-mA/prompt-*; out=$($w prompt-mA --once); check "watch prompt: a quoted menu above a real idle input line + footer → no PROMPT" '[ -z "$out" ]'
+printf 'Do you want to proceed?\no\2401. Yes\n  2. No\n\no\n' > $tmp/screen-fixture
+rm -f $tmp/watch-prompt-mA/prompt-*; out=$($w prompt-mA --once); check "watch prompt: a quoted menu above an empty input line → no PROMPT" '[ -z "$out" ]'
 out=$($w prompt-mB --once); check "watch prompt: another master's session is not reported" '[ -z "$out" ]'
 unset MASTER_SCREEN; kill $(ps -axo pid=,command= | awk -v n="claude -n $np" 'index($0,n) && !/awk/ {print $1}') 2>/dev/null
 : > $tmp/windows.log; rm -f $tmp/session-masters.log $tmp/screen-fixture; rm -rf $tmp/watch-prompt-m*

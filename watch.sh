@@ -134,7 +134,7 @@ screen_prompt() {
   [ -z "$q" ] && return 1
   # an idle session (its input box or "? for shortcuts" footer below the menu) only quotes a menu in old output
   # (screen 4.00 writes one byte per character: the input line's "❯ " is "o" + a no-break space; a menu line "N. …" is never an input line)
-  print -r -- "$txt" | sed -n "$(( i + 2 )),\$p" | LC_ALL=C grep -vE '[0-9]\. ' | LC_ALL=C grep -qE "$(printf 'for shortcuts|^(o[^[:alnum:]]|> |\342\235\257)')" && return 1
+  print -r -- "$txt" | sed -n "$(( i + 2 )),\$p" | LC_ALL=C grep -vE '[0-9]\. ' | LC_ALL=C grep -qE "$(printf 'for shortcuts|^(o([^[:alnum:]]|$)|> |\342\235\257)')" && return 1
   # the hash covers the question and the 3 lines above the menu (the command asked about), not what is drawn below
   printf '%s\t%s\n' "$(print -r -- "$q" | LC_ALL=C sed 's/[^[:print:]]//g' | tr -s ' \t' ' ' | sed 's/^ *//' | cut -c1-120)" "$(print -r -- "$txt" | sed -n "$(( i > 3 ? i - 3 : 1 )),${i}p" | shasum | cut -c1-16)"
 }
