@@ -630,6 +630,8 @@ printf 'echo Do you want to proceed?\nDo you want to proceed?\nran fine\nmore ou
 out=$($w prompt-mA --once); check "watch prompt: the phrase as tool output with no menu → no PROMPT" '[ -z "$out" ]'
 printf 'cat y\n\nDo you want to make this edit to z?\n\xe2\x9d\xaf 1. Yes\n  2. No\n' > $tmp/screen-fixture
 out=$($w prompt-mA --once); check "watch prompt: an edit prompt with its menu wakes" '[ "$out" = "PROMPT $np Do you want to make this edit to z?" ]'
+printf 'Do you want to proceed?\n\xe2\x9d\xaf 1. Yes\n  2. No\n\n> \n  ? for shortcuts\n' > $tmp/screen-fixture
+out=$($w prompt-mA --once); check "watch prompt: a quoted menu above an idle input box → no PROMPT" '[ -z "$out" ]'
 out=$($w prompt-mB --once); check "watch prompt: another master's session is not reported" '[ -z "$out" ]'
 unset MASTER_SCREEN; kill $(ps -axo pid=,command= | awk -v n="claude -n $np" 'index($0,n) && !/awk/ {print $1}') 2>/dev/null
 : > $tmp/windows.log; rm -f $tmp/session-masters.log $tmp/screen-fixture; rm -rf $tmp/watch-prompt-m*

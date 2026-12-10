@@ -132,10 +132,10 @@ screen_prompt() {
   # the question line is the one above the menu (a long command may sit between, so look up to 3 lines above for the phrase)
   q=$(print -r -- "$txt" | sed -n "$(( i > 3 ? i - 3 : 1 )),${i}p" | LC_ALL=C grep -E 'Do you want to|Would you like to' | tail -1)
   [ -z "$q" ] && return 1
-  q="$i:$q"
-  i=${q%%:*}; q=${q#*:}
-  # the hash covers the question and the 3 lines above it (the command asked about), not the spinner or clock below
-  printf '%s\t%s\n' "$(print -r -- "$q" | tr -s ' \t' ' ' | sed 's/^ //' | cut -c1-120)" "$(print -r -- "$txt" | sed -n "$(( i > 3 ? i - 3 : 1 )),${i}p" | shasum | cut -c1-16)"
+  # an idle session (its input box or "? for shortcuts" footer below the menu) only quotes a menu in old output
+  print -r -- "$txt" | sed -n "$(( i + 2 )),\$p" | LC_ALL=C grep -qE '^[[:space:][:punct:]]*> |\? for shortcuts|^.{0,4}[│|] *> ' && return 1
+  # the hash covers the question and the 3 lines above the menu (the command asked about), not what is drawn below
+  printf '%s\t%s\n' "$(print -r -- "$q" | LC_ALL=C sed 's/[^[:print:]]//g' | tr -s ' \t' ' ' | sed 's/^ *//' | cut -c1-120)" "$(print -r -- "$txt" | sed -n "$(( i > 3 ? i - 3 : 1 )),${i}p" | shasum | cut -c1-16)"
 }
 
 check() {
