@@ -126,7 +126,7 @@ screen_prompt() {
   # only a real, active prompt: a busy session ("esc to interrupt") is never one, and the question must sit in the bottom block
   # with its "1. Yes" menu right below it (the phrase alone can be tool output)
   print -r -- "$txt" | LC_ALL=C grep -qiE 'esc to interrupt' && return 1
-  q=$(print -r -- "$txt" | LC_ALL=C grep -nE '^[^[:alnum:]]*1\. Yes' | tail -1)
+  q=$(print -r -- "$txt" | LC_ALL=C grep -nE '(^|[[:space:]])1\. Yes' | tail -1)
   [ -z "$q" ] && return 1
   i=$(( ${q%%:*} - 1 ))
   # the question line is the one above the menu (a long command may sit between, so look up to 3 lines above for the phrase)
