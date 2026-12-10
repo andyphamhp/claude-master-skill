@@ -126,14 +126,15 @@ screen_prompt() {
   # only a real, active prompt: a busy session ("esc to interrupt") is never one, and the question must sit in the bottom block
   # with its "1. Yes" menu right below it (the phrase alone can be tool output)
   print -r -- "$txt" | LC_ALL=C grep -qiE 'esc to interrupt' && return 1
-  q=$(print -r -- "$txt" | LC_ALL=C grep -nE '(^|[[:space:]])1\. Yes' | tail -1)
+  q=$(print -r -- "$txt" | LC_ALL=C grep -nE '(^|[^[:alnum:]])1\. Yes' | tail -1)
   [ -z "$q" ] && return 1
   i=$(( ${q%%:*} - 1 ))
   # the question line is the one above the menu (a long command may sit between, so look up to 3 lines above for the phrase)
   q=$(print -r -- "$txt" | sed -n "$(( i > 3 ? i - 3 : 1 )),${i}p" | LC_ALL=C grep -E 'Do you want to|Would you like to' | tail -1)
   [ -z "$q" ] && return 1
   # an idle session (its input box or "? for shortcuts" footer below the menu) only quotes a menu in old output
-  print -r -- "$txt" | sed -n "$(( i + 2 )),\$p" | LC_ALL=C grep -qE '^[[:space:][:punct:]]*> |\? for shortcuts|^.{0,4}[│|] *> ' && return 1
+  # (screen 4.00 writes one byte per character: the input line's "❯ " is "o" + a no-break space; a menu line "N. …" is never an input line)
+  print -r -- "$txt" | sed -n "$(( i + 2 )),\$p" | LC_ALL=C grep -vE '[0-9]\. ' | LC_ALL=C grep -qE "$(printf 'for shortcuts|^(o[^[:alnum:]]|> |\342\235\257)')" && return 1
   # the hash covers the question and the 3 lines above the menu (the command asked about), not what is drawn below
   printf '%s\t%s\n' "$(print -r -- "$q" | LC_ALL=C sed 's/[^[:print:]]//g' | tr -s ' \t' ' ' | sed 's/^ *//' | cut -c1-120)" "$(print -r -- "$txt" | sed -n "$(( i > 3 ? i - 3 : 1 )),${i}p" | shasum | cut -c1-16)"
 }
