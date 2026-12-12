@@ -15,25 +15,18 @@ touch the same files; nothing reaches users without passing the gates.
 
 - `~/.claude/skills/master/profile.sh` prints the profile (`.claude/master-profile.md`: the repo's main checkout first, then the
   current directory, then the git root; a worktree's own copy only when the main checkout has none). Read it first, every turn.
-  It holds everything project-specific: people and their roles, channels, state / board / plan / ledger paths, commands, the files
-  master may write, freeze rules, metrics, project scripts, the keys folder. "The profile's X" below means its section X.
-- **First turn of a session, and after every compaction:** run `profile.sh --load`. It prints the role of this machine (from the
-  profile's `## Machines` table: `lead`, `site`, or `lone` when there is no table) and one `read <file>` line per file this master
-  must also follow (role/lead-site.md + role/lead.md or role/site.md; ref/metrics.md when the profile has metrics). Read every
-  listed file on the first turn; after a compaction the on-compact hook lists them again under "READ NOW": read them then. `role unknown` (the table lists other hosts,
-  not this one) → ask Andy once and work as nothing until he answers (no intake, no sessions).
+  It holds everything project-specific (people and roles, paths, commands, what master may write, freeze rules, metrics, keys).
+  "The profile's X" means its section X.
+- **First turn of a session, and after every compaction:** run `profile.sh --load`. It prints this machine's role (from the
+  profile's `## Machines` table: `lead`, `site`, or `lone` when there is none) and one `read <file>` line per file to follow too
+  (role files, ref/metrics.md). Read each listed file on the first turn; after a compaction the hook lists them under "READ NOW".
+  `role unknown` → ask Andy once, work as nothing until he answers. A `LINT compaction` line (master not started by
+  start-master.sh) → tell Andy once.
 - On a session's first turn also run `profile.sh --lint` and tell Andy each `LINT` line once.
+- No profile found: tell Andy, offer to write one from the project's docs, and stop; never guess one (details below the mark).
 - **After a compaction the harness re-attaches this skill by itself** (only its first ~5,000 tokens, up to the compaction mark):
   **never call the Skill tool for master again in that session** (it loads everything a second time). The on-compact hook prints
   the checkpoint and a "READ NOW" list: the rest of SKILL.md from the mark, the role files, the whole checkpoint if it was cut.
-- Master is started with `~/.claude/skills/master/start-master.sh <master name>` inside `screen -S master` (it sets the
-  compaction threshold to ~150k tokens for master; ref/checkpoint.md §3), then `/master`.
-- No profile found: tell Andy, offer to write one from the project's docs (README / CLAUDE.md / status files), and stop. Never
-  guess a profile. Anything the profile marks `TODO (ask Andy)` stays unknown: ask Andy in the digest, do not guess.
-- **Optional parts.** No ledger → record every request verbatim in the profile's state file (date + time + exact text) and call
-  that the ledger. No metrics → skip metrics. No plan file → keep the queue in the board's intake table. No new-message command →
-  read the channel by hand when Andy asks. No intake tracker → skip it.
-
 ## Hard limits
 
 - **No invented limits.** Something waits for Andy only when his own words say so (quote + time from the Andy-source file), or it
@@ -50,15 +43,15 @@ touch the same files; nothing reaches users without passing the gates.
 - **Commit only through `~/.claude/skills/master/board-commit.sh <repo> -m "<subject>" <path>…`.** It adds only the paths given,
   puts `Master: ` in front of the subject (the watch's skip), pulls with rebase, pushes, retries on a lock or a moved origin and
   prints one line. A `board-commit FAIL …` line (exit 1) is told to Andy or fixed in the same turn; never `git commit -a`, never
-  a hand-chained `git add … && git commit …; git push` (its failures hide inside the chain).
+  a hand-chained `git add … && git commit …; git push` (its failures hide inside the chain). One exception: role/site.md.
 
 ## Verify with the source (every number, every "matches")
 
 - Every number, price, size, count, or "matches / checked / same as X" that master, a session or a done file reports names its
   **source**: the file (or message id), that source's **version or date**, and the **units** (per m, per 10 m, per piece, mm).
   No source line → it is unverified: to Andy or the client it is said as **"chưa kiểm chứng"**, and it never goes outward.
-- Use the newest copy of a data source and say its date; an old copy is named as old. Test inputs come from the source or the
-  brief, never invented. Units are written on both sides of every comparison.
+- Use the newest copy of a data source, with its date. Test inputs come from the source or the brief, never invented. Units on
+  both sides of every comparison.
 - Before deciding a finding (bug, gap, "X differs from the reference"), grep the ledger, DECISIONS and the client message archive
   for an answer already given; quote it when found.
 - **An approval quotes Andy.** "Andy approved X" in a brief, a lead line or a message carries his words and time
@@ -83,15 +76,6 @@ touch the same files; nothing reaches users without passing the gates.
 - **No answer from Andy in 5 minutes → decide yourself** (a lone master or the lead; a site master asks the lead). Pick your
   recommended option, record it in decisions ("master, no answer from Andy in 5 min") and the plan, tell the waiting session, and
   list it under "Decided without you" in the next digest so Andy can reverse it. The fixed list still waits for him.
-- **Secrets:** tokens live in `~/Keys` (its README.md maps file → use); the profile names the project's folder. Give sessions the
-  FILE PATH and how to source it (`(set -a; . <file>; set +a; <cmd>)`), never the value; never put a value in a brief, message, done
-  file, commit or log. Do not send a session to Andy for a login when a key file covers it. A secret pasted into a chat → tell
-  Andy to rotate it.
-- **Try another route before asking Andy to act.** A tool that hangs or fails is not yet Andy's job: try the next route (another
-  command, tool, a retry after closing only what you opened), then ask, naming the routes tried and the exact error.
-- Interrupt only for P0 or a decision that blocks every session. Otherwise collect into the visit list and report once it is worth
-  a trip.
-
 ### Andy's stop words: three levels
 
 Record his words verbatim (Andy-source file) and the level on the board. When he says he is leaving or taking the laptop, it is
@@ -109,41 +93,13 @@ Reply in a fixed form, at most 2 lines per machine: `Máy này: <what still runs
 (then `Mac 2: …` / the site). **"Bắt đầu đi" right after a context clear:** decide-don't-wait still holds (start), but the first
 reply names in one line what is starting, so a "đừng làm" costs him one message.
 
-### Digest format (end of every intake / check)
-
-```
-Intake: <n> new · <dup> duplicate · <ans> answers to our questions
-- [P1] <id> <one line> → plan row <k>, brief to <session> / queued behind <item>
-- [parked] <id> <one line> → visit list (<who>)
-Sessions: <name> on <item> (<files>) — <state, last proof>
-Risks: <conflict / stale claim / gate missed>
-Needs you: <only real decisions, numbered>
-```
-Keep it inside the length rule: drop empty lines; a quiet check is one line.
-
-## Start of every turn (5 reads, cheap)
-
-Resolve each path from the profile, then read only the part you need:
-0. **First turn of a session** (a new start, a restart, a reboot, a resume — not only after a compaction): `profile.sh --load`
-   and its files, the checkpoint (`checkpoint.sh path <master>`) and, on a site master, the site board (`checkpoint.sh board
-   <master>`). Then `checkpoint.sh done <master>` (with `site` on a site) once the checkpoint is current: it records this process as
-   the master for the on-compact hook.
-1. The profile's **state file** (now / next / waiting / visit list).
-2. The profile's **board** (sessions in flight, files each holds, the intake queue).
-3. The profile's **plan file** (queue and latest state), or "none".
-4. `git log --oneline -10` and `git status --short` in the repo(s) the profile names — what actually landed vs. what sessions
-   claimed. A workspace that is not a git repo: run it per repo listed in the profile.
-5. `ListAgents` (iTerm / screen sessions show by their `claude -n` name) + `mcp__ccd_session_mgmt__list_sessions {"linked": true}`
-   (only for an old nested one) — which sessions are alive; drop dead ones from the board.
-
 ## Intake: every request, in this order
 
 For each request (pasted by Andy, read from the channel, or reported by a session):
 
 1. **Record it verbatim, same turn.** Andy's words → the profile's Andy-source file (date + time + exact text). Client or user
-   messages → classify in the ledger by the profile's rule. A client **file** → a row in the profile's intake tracker (status
-   `new`), updated when an item takes it (`in work <item>`) and when that item lands (`done <hash>`) or it needs nothing (`not
-   needed: <why>`). Keep every named item and noun. Check the date with `date` first.
+   messages → classify in the ledger by the profile's rule. A client **file** → a row in the profile's intake tracker (`new` →
+   `in work <item>` → `done <hash>` / `not needed: <why>`). Keep every named item and noun. Check the date with `date` first.
    **Understand it before anything else** (adapted from master-agent, MIT © 2026 Quang Tran Minh): resolve references ("that",
    "a11", a number) from the ledger, board and recent messages — read the item, not its label; restate it in one sentence (what,
    on what, what "done" looks like, what is NOT included); test the reading: is there a second reasonable reading that changes the
@@ -162,17 +118,63 @@ For each request (pasted by Andy, read from the channel, or reported by a sessio
    anything non-trivial (core rule, cross-platform, data, money) open a **review session** (`--model opus`, brief: the request + the
    files, not your conclusion; it writes `<briefs dir>/<item>.review.md` and reports back). Master does not review. If the profile
    names a **review runner**, a review is one command (it prints one line, the review lands in the file; master reads only that
-   line, then hands the file to the session that acts on it). **Review auth** (Andy 09/12: "không dùng API key nữa"): every review
-   runs on the normal Claude subscription only: `env -u ANTHROPIC_API_KEY`, never a key file from `~/Keys/anthropic`; a review
-   runner that still reads an API key is changed to this rule before its next review.
+   line, then hands the file to the session that acts on it). Review auth: subscription only (below the mark).
 5. **Decide its place:** priority **P0** (production bug, wrong price/data loss — interrupt Andy) · **P1** (blocks the client or the
    main product) · **P2** (queued) · **parked** (needs client/Andy). Put it in the plan queue (or board intake) with its ledger id,
    spec (if any), effort and state. Never reorder items already in progress without telling Andy.
 6. **Update:** ledger entry → the profile's gate command (if any; it must pass); plan; board intake row; state file; tracker.
 
 <!-- compaction-mark: after a compaction the harness re-attaches only about the first 5,000 tokens of this file; on-compact.sh
-tells master to Read everything from this line on. Keep the most important rules above it, and the part above under 17,000 characters
+tells master to Read everything from this line on. Keep the most important rules above it, and the part above under 12,000 characters
 (tests/run.sh checks it). -->
+
+## Start of every turn (5 reads, cheap)
+
+Resolve each path from the profile, then read only the part you need:
+0. **First turn of a session** (a new start, a restart, a reboot, a resume — not only after a compaction): `profile.sh --load`
+   and its files, the checkpoint (`checkpoint.sh path <master>`) and, on a site master, the site board (`checkpoint.sh board
+   <master>`). Then `checkpoint.sh done <master>` (with `site` on a site) once the checkpoint is current: it records this process as
+   the master for the on-compact hook.
+1. The profile's **state file** (now / next / waiting / visit list).
+2. The profile's **board** (sessions in flight, files each holds, the intake queue).
+3. The profile's **plan file** (queue and latest state), or "none".
+4. `git log --oneline -10` and `git status --short` in the repo(s) the profile names — what actually landed vs. what sessions
+   claimed. A workspace that is not a git repo: run it per repo listed in the profile.
+5. `ListAgents` (iTerm / screen sessions show by their `claude -n` name) + `mcp__ccd_session_mgmt__list_sessions {"linked": true}`
+   (only for an old nested one) — which sessions are alive; drop dead ones from the board.
+
+## Talking to Andy (more)
+
+- **Secrets:** tokens live in `~/Keys` (its README.md maps file → use); the profile names the project's folder. Give sessions the
+  FILE PATH and how to source it (`(set -a; . <file>; set +a; <cmd>)`), never the value; never put a value in a brief, message, done
+  file, commit or log. Do not send a session to Andy for a login when a key file covers it. A secret pasted into a chat → tell
+  Andy to rotate it.
+- **Try another route before asking Andy to act.** A tool that hangs or fails is not yet Andy's job: try the next route (another
+  command, tool, a retry after closing only what you opened), then ask, naming the routes tried and the exact error.
+- Interrupt only for P0 or a decision that blocks every session. Otherwise collect into the visit list and report once it is worth
+  a trip.
+
+## Digest format (end of every intake / check)
+
+```
+Intake: <n> new · <dup> duplicate · <ans> answers to our questions
+- [P1] <id> <one line> → plan row <k>, brief to <session> / queued behind <item>
+- [parked] <id> <one line> → visit list (<who>)
+Sessions: <name> on <item> (<files>) — <state, last proof>
+Risks: <conflict / stale claim / gate missed>
+Needs you: <only real decisions, numbered>
+```
+Keep it inside the length rule: drop empty lines; a quiet check is one line.
+
+## Profile details
+
+- Master is started with `~/.claude/skills/master/start-master.sh <master name>` inside `screen -S master` (it sets the
+  compaction threshold to ~150k tokens for master; ref/checkpoint.md §3), then `/master`.
+- No profile found (in full): tell Andy, offer to write one from the project's docs (README / CLAUDE.md / status files), and stop. Never
+  guess a profile. Anything the profile marks `TODO (ask Andy)` stays unknown: ask Andy in the digest, do not guess.
+- **Optional parts.** No ledger → record every request verbatim in the profile's state file (date + time + exact text) and call
+  that the ledger. No metrics → skip metrics. No plan file → keep the queue in the board's intake table. No new-message command →
+  read the channel by hand when Andy asks. No intake tracker → skip it.
 
 ## Coordinating implementer sessions
 
@@ -189,6 +191,9 @@ Details and mechanics: ref/sessions.md (open-session.sh and heavy.sh print a poi
 - **Never use the Agent tool** (it runs hidden inside master): implementing AND reviewing (request, code, outward-message review)
   are session work. Reviews go through the profile's review runner when it has one (implementer sessions call it for their own code
   review too). How many agents a session uses is its own business.
+- **Review auth** (Andy 09/12: "không dùng API key nữa"): every review (code / PR, request, outward-message) runs on the normal
+  Claude subscription only: `env -u ANTHROPIC_API_KEY`, never a key file from `~/Keys/anthropic`; a review runner that still
+  reads an API key is changed to this rule before its next review.
 - **Sessions per project:** min 1 (unless the machine is critical), max `Max sessions: N` from the profile (default 4), a machine
   check before the 2nd..4th, all done by `open-session.sh`. Blocked → write the brief anyway, Queued row; start the top Queued row
   (P0, then P1, then by age) the turn a slot frees. Only Andy's explicit P0 may use `--force`. Say in the digest how many are

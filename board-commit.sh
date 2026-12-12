@@ -19,6 +19,9 @@
 # Prints ONE line:
 #   board-commit ok <hash> pushed (<n> files)  |  board-commit ok <hash> committed, not pushed (--no-push)
 #   board-commit nothing to commit (<paths>)                                           exit 0
+#     (an earlier master commit still ahead of origin — a rerun after a failed push — is pushed instead: "ok … pushed (0 files, 1 earlier …)")
+#   Unpushed commits on the branch that are not master's (subject without the prefix word) → FAIL push, nothing committed:
+#   master never pushes someone else's work under its name.
 #   board-commit FAIL <step>: <first error line>                                       exit 1
 #   usage: …                                                                           exit 2
 # MASTER_GIT_TRIES (default 5) and MASTER_GIT_WAIT (seconds between tries, default 2) tune the retries (tests).
@@ -28,9 +31,9 @@ shift
 msg=""; push=1; prefix="Master: "; paths=()
 while [ $# -gt 0 ]; do
   case $1 in
-    -m) msg=$2; shift 2 ;;
+    -m) [ $# -ge 2 ] || { echo $usage; exit 2; }; msg=$2; shift 2 ;;
     --no-push) push=0; shift ;;
-    --prefix) prefix=$2; shift 2 ;;
+    --prefix) [ $# -ge 2 ] || { echo $usage; exit 2; }; prefix=$2; shift 2 ;;
     --) shift; paths+=("$@"); break ;;
     -*) echo $usage; exit 2 ;;
     *) paths+=("$1"); shift ;;
@@ -57,15 +60,28 @@ g() {
   return 1
 }
 branch=$(git symbolic-ref -q --short HEAD) || { echo "board-commit FAIL branch: HEAD is detached (master commits on a branch)"; exit 1; }
-g add -A -- "${paths[@]}" || fail add
-if git diff --cached --quiet -- "${paths[@]}" 2>/dev/null; then
-  echo "board-commit nothing to commit (${(j:, :)paths})"; exit 0
+has_up=0; git rev-parse -q --verify '@{upstream}' >/dev/null 2>&1 && has_up=1
+# Commits already ahead of the upstream before this run. Master's own (subject starts with the prefix word: a run whose push
+# failed) are pushed now; anyone else's are never pushed under master's name: refuse before committing anything.
+earlier=0
+if [ $push = 1 ] && [ $has_up = 1 ]; then
+  foreign=$(git log --format='%h %s' '@{upstream}..HEAD' | awk -v w="$p0" 'index($2, w) != 1' | head -3 | tr '\n' ';')
+  [ -n "$foreign" ] && { echo "board-commit FAIL push: $branch holds unpushed commits not made by master: ${foreign%;} (nothing committed; push or move them first)"; exit 1; }
+  earlier=$(git rev-list --count '@{upstream}..HEAD')
 fi
-n=$(git diff --cached --name-only -- "${paths[@]}" | wc -l | tr -d ' ')
-g commit -q --only -m "$msg" -- "${paths[@]}" || fail commit
+g add -A -- "${paths[@]}" || fail add
+n=0
+if git diff --cached --quiet -- "${paths[@]}" 2>/dev/null; then
+  # nothing new, but an earlier master commit still waits for its push (a rerun after a failed push): go on and push it
+  [ $earlier -gt 0 ] || { echo "board-commit nothing to commit (${(j:, :)paths})"; exit 0; }
+else
+  n=$(git diff --cached --name-only -- "${paths[@]}" | wc -l | tr -d ' ')
+  g commit -q --only -m "$msg" -- "${paths[@]}" || fail commit
+fi
 h=$(git rev-parse --short HEAD)
 [ $push = 0 ] && { echo "board-commit ok $h committed, not pushed ($n files)"; exit 0; }
-git rev-parse -q --verify '@{upstream}' >/dev/null 2>&1 || { echo "board-commit FAIL push: branch $branch has no upstream (commit $h is local; use --no-push or set one)"; exit 1; }
+[ $has_up = 1 ] || { echo "board-commit FAIL push: branch $branch has no upstream (commit $h is local; use --no-push or set one)"; exit 1; }
+what="$n files$([ $earlier -gt 0 ] && echo ", $earlier earlier master commit(s)")"
 for i in {1..$tries}; do
   if ! g pull -q --rebase --autostash; then
     if [ -d "$(git rev-parse --git-path rebase-merge)" ] || [ -d "$(git rev-parse --git-path rebase-apply)" ]; then
@@ -75,7 +91,14 @@ for i in {1..$tries}; do
     fi
     fail pull
   fi
-  g push -q && { echo "board-commit ok $(git rev-parse --short HEAD) pushed ($n files)"; exit 0; }
+  # the rebase worked but putting the other changes back did not: the checkout holds a conflicted file and git kept them in a
+  # stash. Nothing is pushed; name both, so they are fixed by hand before a rerun (which then pushes the commit).
+  files=$(git diff --name-only --diff-filter=U | tr '\n' ' ')
+  if [ -n "$files" ] || grep -q 'Applying autostash resulted in conflicts' $err; then
+    st=$(git stash list | grep -m1 -i autostash | cut -d: -f1)
+    echo "board-commit FAIL autostash: conflict in ${files% } (other uncommitted changes; they are kept in ${st:-a stash}; commit $(git rev-parse --short HEAD) is local, not pushed)"; exit 1
+  fi
+  g push -q && { echo "board-commit ok $(git rev-parse --short HEAD) pushed ($what)"; exit 0; }
   # refused because origin moved between our pull and push: pull again
   grep -qE 'rejected|fetch first|non-fast-forward|stale info' $err || fail push
   sleep $wait_s

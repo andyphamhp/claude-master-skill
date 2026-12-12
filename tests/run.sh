@@ -37,6 +37,7 @@ export MASTER_STATE_DIR=$tmp MASTER_NO_ORPHANS=1
 export MASTER_NO_TERMINAL_SWEEP=1   # never close real Terminal windows from a test
 export MASTER_WATCH_CLAUDE_RE='run\.sh'   # watch.sh: the test run stands in for the claude that owns a watch
 export MASTER_CLAUDE_MATCH=zsh   # on-compact.sh wants a claude pid; here the test shell stands in for it
+export MASTER_CLAUDE_CMD='claude -n probe --autocompact 200k'   # profile.sh --load: the claude it checks (the real one may lack it)
 pass=0; fail=0
 check() { if eval "$2"; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL $1"; fi; }
 
@@ -149,7 +150,7 @@ for e in PROMPT SWEPT CHANNEL-ERROR METRICS TIMEOUT ALREADY rebaseline timer; do
 for e in open limits heavy locks close done-check; do check "ref/sessions.md has §$e" 'grep -q "^## §$e" $skill/ref/sessions.md'; done
 # the part the harness re-attaches after a compaction (first ~5,000 tokens) holds the core rules and stays small
 head_txt=$(awk '/compaction-mark/{exit} {print}' $skill/SKILL.md)
-check "SKILL.md above the compaction mark is under 17,000 characters (${#head_txt})" '[ ${#head_txt} -lt 17000 ]'
+check "SKILL.md above the compaction mark is under 12,000 characters (${#head_txt}; re-attach keeps ~5,000 tokens)" '[ ${#head_txt} -lt 12000 ]'
 for c in "board-commit.sh" "chưa kiểm chứng" "never call the Skill tool" "Andy's stop words: three levels" "since.sh" "An approval quotes Andy" "Every message stands alone" "profile.sh --load"; do
   check "SKILL.md core (above the mark) keeps: $c" '[[ $head_txt == *"$c"* ]]'
 done
@@ -438,6 +439,22 @@ rm $bcA/old.md; out=$($bc $bcA -m "drop old" old.md)
 check "board-commit: a deleted path is committed as deleted" '[[ $out == "board-commit ok "* ]] && ! git -C $bare cat-file -e main:old.md 2>/dev/null'
 printf 'board 6\n' > $bcA/board.md; out=$($bc $bcA -m "local" --no-push board.md)
 check "board-commit --no-push commits only" '[[ $out == "board-commit ok "*" committed, not pushed (1 files)" ]]'
+# review: a rerun after a failed push used to say "nothing to commit" while the commit sat unpushed
+out=$($bc $bcA -m "board" board.md); rc=$?
+check "board-commit: rerun with nothing new pushes master's earlier unpushed commit" '[ $rc = 0 ] && [[ $out == "board-commit ok "*" pushed (0 files, 1 earlier master commit(s))" ]] && [ "$(git -C $bare rev-parse main)" = "$(git -C $bcA rev-parse HEAD)" ]'
+# review: someone else's unpushed local commit must not be pushed under master's name
+printf 'other work\n' > $bcA/other.txt; gA commit -q -m "R-9 someone: local work" other.txt; hd=$(git -C $bcA rev-parse HEAD)
+printf 'board 8\n' > $bcA/board.md; out=$($bc $bcA -m "board" board.md); rc=$?
+check "board-commit: refuses when the branch holds another author's unpushed commit, commits nothing" '[ $rc = 1 ] && [[ $out == "board-commit FAIL push: main holds unpushed commits not made by master: "*"R-9 someone: local work"* ]] && [ "$(git -C $bcA rev-parse HEAD)" = $hd ] && ! git -C $bare log main | grep -q "R-9 someone"'
+gA reset -q --hard origin/main
+# review: an autostash that conflicts left a UU file + stash@{0} and still printed "ok … pushed"
+gB pull -q; printf 'B side\n' > $bcB/other.txt; gB commit -q -am "R-7 z: other"; gB push -q 2>/dev/null
+printf 'A side, uncommitted\n' > $bcA/other.txt; printf 'board 9\n' > $bcA/board.md
+out=$($bc $bcA -m "board" board.md); rc=$?
+check "board-commit: an autostash conflict → FAIL naming the file and the stash, nothing pushed" '[ $rc = 1 ] && [[ $out == "board-commit FAIL autostash: conflict in other.txt"*"stash@{0}"* ]] && ! git -C $bare log -1 --format=%s main | grep -q "^Master: board$"'
+gA checkout -q -- . 2>/dev/null; gA reset -q --hard origin/main; gA stash drop -q 2>/dev/null
+# review: an option with no value looped forever ("shift count must be <= $#")
+out=$(timeout 5 $bc $bcA board.md -m 2>&1); rc=$?; check "board-commit: -m with no value → usage, exit 2 (no loop)" '[ $rc = 2 ] && [[ $out == usage:* ]]'
 gA checkout -q -b no-up; printf 'board 7\n' > $bcA/board.md; out=$($bc $bcA -m "x" board.md); rc=$?
 check "board-commit: no upstream → FAIL push, exit 1" '[ $rc = 1 ] && [[ $out == "board-commit FAIL push: branch no-up has no upstream"* ]]'
 unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
@@ -458,6 +475,19 @@ check "since: master lists only accept / land / deploy lines" '[[ $out == *"mast
 check "since: board rows" '[[ $out == *"board: sessions 2 (s1, s2) · queued 1 · waiting 0"* ]]'
 check "since: tracker open files" '[[ $out == *"tracker: 3 files, 2 open — CHECK002.xlsx (in work item-a); prices.xlsx (new)"* ]]'
 out=$($skill/since.sh 2>&1); rc=$?; check "since no args → usage, exit 2" '[ $rc = 2 ] && [[ $out == usage:* ]]'
+# review: "… live" never matched (\> is literal in macOS awk); item lines uncapped; the "—" placeholder row counted as a session
+gs "Master: web live"; printf '| — | nothing | \n' >> $tmp/since-board.md; sed -i "" 's/^| s2 | item-c |$/| — | placeholder |/' $tmp/since-board.md
+out=$(MASTER_SINCE_ITEMS=1 $skill/since.sh $sr "2026-12-05" --board $tmp/since-board.md)
+check "since: a master '… live' line is listed" '[[ $out == *"master: "*" Master: web live"* ]]'
+check "since: items capped, the rest named in one line" '[[ $out == *"- deploy-9 ("* ]] && [[ $out != *"- item-a ("* ]] && [[ $out == *"- +1 more items: item-a"* ]]'
+check "since: a — placeholder row is not counted" '[[ $out == *"board: sessions 1 (s1) · queued 1"* ]]'
+# statusline.sh (review: untracked, yet the 90 % weekly stop on both Macs reads its file): saves the JSON, prints the usage
+sh_home=$tmp/sl-home; mkdir -p $sh_home
+out=$(echo '{"model":{"display_name":"Opus"},"rate_limits":{"seven_day":{"used_percentage":41.6},"five_hour":{"used_percentage":7}}}' | HOME=$sh_home $skill/statusline.sh)
+check "statusline: prints model and usage, saves statusline-last.json" '[ "$out" = "Opus · 5h 7% · week 42%" ] && grep -q seven_day $sh_home/.claude/master/statusline-last.json'
+# review: the split contradicted itself in two places
+grep -q 'diff <old>..<new> -- SKILL.md role ref' $skill/role/lead-site.md; check "role/lead-site.md: a site re-reads SKILL.md, role and ref after a skill pull" '[ $? = 0 ]'
+grep -q 'one written exception' $skill/role/site.md && grep -q 'One exception: role/site.md' $skill/SKILL.md; check "the site-status hand push / worktree remove is written down as the one exception" '[ $? = 0 ]'
 
 # worktree-done.sh (review 08-12/12: 19 landed worktrees left, disk 8 GB; `git worktree remove` deletes ignored files silently)
 wd=$skill/worktree-done.sh; wrp=$tmp/wd-r; git init -q -b main $wrp
@@ -477,8 +507,19 @@ gw $wrp worktree add -q $tmp/wd-busy -b busy; (cd $tmp/wd-busy && exec -a "probe
 out=$($wd $tmp/wd-busy); check "worktree-done: a live process in it keeps the worktree" '[[ $out == *"a live process works in it" ]]'
 kill $wdp 2>/dev/null; wait $wdp 2>/dev/null
 out=$($wd $wrp); check "worktree-done: never the main checkout" '[[ $out == *": main checkout" ]] && [ -d $wrp/.git ]'
-out=$($wd --sweep $wrp --dry); check "worktree-done --sweep --dry removes nothing" '[[ $out == "worktrees to remove 1, kept 3 ("* ]] && [ -d $tmp/wd-busy ]'
-out=$($wd --sweep $wrp); check "worktree-done --sweep: removes the landed one, names the kept ones" '[[ $out == "worktrees removed 1, kept 3 ("*"wd-open: not in main"* ]] && [ ! -d $tmp/wd-busy ] && [ -d $tmp/wd-open ]'
+# a landed worktree with a commit of its own (the sweep's only removable kind)
+gw $wrp worktree add -q $tmp/wd-land2 -b land2; gw $tmp/wd-land2 commit -q --allow-empty -m "R-3 land2: x"; gw $wrp merge -q --ff-only land2
+out=$($wd --sweep $wrp --dry); check "worktree-done --sweep: a worktree younger than 2 h is kept" '[[ $out == "worktrees to remove 0, kept 5 ("*"wd-land2: younger than 2 h"* ]]'
+export MASTER_WT_MIN_AGE_H=0
+out=$($wd --sweep $wrp --dry); check "worktree-done --sweep --dry removes nothing" '[[ $out == "worktrees to remove 1, kept 4 ("* ]] && [ -d $tmp/wd-land2 ]'
+out=$($wd --sweep $wrp)
+check "worktree-done --sweep: removes the landed one with own commits, names the kept ones" '[[ $out == "worktrees removed 1, kept 4 ("*"wd-open: not in main"* ]] && [ ! -d $tmp/wd-land2 ] && [ -d $tmp/wd-open ]'
+check "worktree-done --sweep: a clean worktree with no commits of its own (HEAD = main) is kept (review)" '[[ $out == *"wd-busy: no commits of its own"* ]] && [ -d $tmp/wd-busy ]'
+unset MASTER_WT_MIN_AGE_H
+# review: an option with no value looped forever ("shift count must be <= $#")
+for mc in "$wd --sweep" "$wd $wrp --main" "$skill/since.sh $wrp today --board" "$skill/watch.sh probe-x --repo" "$skill/watch.sh probe-x --tick-min"; do
+  out=$(timeout 5 zsh -c "$mc" 2>&1); rc=$?; check "missing option value → usage, exit 2: ${mc#$skill/}" '[ $rc = 2 ] && [[ $out == usage:* ]]'
+done
 
 # pmlog.sh: the time comes from the clock; every bad row is listed; unknown lists and caller times are refused.
 pf=$tmp/pm-log.json; printf '{"_about":"x","bounces":[{"at":"2026-12-04 21:2x","what":"a"},{"at":"2026-12-05 00:4x","what":"b"}],"escapeReviews":[{"key":"k","verdict":"escape"}]}' > $pf
@@ -606,6 +647,10 @@ out=$(MASTER_HOST=nowhere $skill/profile.sh --load $lp2); check "profile --load:
 printf '# p\n' > $lp2/.claude/master-profile.md
 out=$($skill/profile.sh --load $lp2); check "profile --load: no Machines table → lone, no role files" '[[ $out == *"role lone"* ]] && [[ $out != *"read "* ]]'
 for f in ${(f)"$(MASTER_HOST=probe-host $skill/profile.sh --load $lp2 | sed -n 's/^read //p')"} $skill/role/lead-site.md $skill/role/lead.md $skill/role/site.md $skill/ref/metrics.md; do check "profile --load file exists: ${f:t}" '[ -f $f ]'; done
+# review: nothing enforced the compaction settings; a master started without start-master.sh gets a LINT line
+out=$(MASTER_CLAUDE_CMD="claude -n schuco-lead --remote-control" $skill/profile.sh --load $lp2)
+check "profile --load: a claude without --autocompact → LINT compaction" '[[ $out == *"LINT compaction: this claude was not started with --autocompact"* ]]'
+out=$($skill/profile.sh --load $lp2); check "profile --load: with --autocompact → no LINT" '[[ $out != *LINT* ]]'
 rm -rf $lp2
 # start-master.sh / open-session.sh: master and its sessions compact near ~150k (review 08-12/12), the global settings untouched
 out=$(MASTER_DRY=1 $skill/start-master.sh probe-lead --remote-control); check "start-master: autocompact window + master settings, extra args kept" '[ "$out" = "claude -n probe-lead --autocompact 200k --settings $skill/master-settings.json --remote-control" ]'

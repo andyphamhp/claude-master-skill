@@ -57,18 +57,18 @@ repos=(); briefs=(); fetch=0; tick=0; every=60; maxh=12; once=0; rebase=0; branc
 chcmd=""; chmin=30; publog=""; pubstale=6
 while [ $# -gt 0 ]; do
   case $1 in
-    --repo) repos+=(${2:A}); shift 2 ;;
-    --branch) branch=$2; shift 2 ;;
-    --skip) skip=$2; shift 2 ;;
-    --briefs) briefs+=(${2:A}); shift 2 ;;
-    --fetch-min) fetch=$2; shift 2 ;;
-    --channel-cmd) chcmd=$2; shift 2 ;;
-    --channel-min) chmin=$2; shift 2 ;;
-    --publish-log) publog=${2:A}; shift 2 ;;
-    --publish-stale-h) pubstale=$2; shift 2 ;;
-    --tick-min) tick=$2; shift 2 ;;
-    --every) every=$2; shift 2 ;;
-    --max-hours) maxh=$2; shift 2 ;;
+    --repo) [ $# -ge 2 ] || { echo $usage; exit 2; }; repos+=(${2:A}); shift 2 ;;
+    --branch) [ $# -ge 2 ] || { echo $usage; exit 2; }; branch=$2; shift 2 ;;
+    --skip) [ $# -ge 2 ] || { echo $usage; exit 2; }; skip=$2; shift 2 ;;
+    --briefs) [ $# -ge 2 ] || { echo $usage; exit 2; }; briefs+=(${2:A}); shift 2 ;;
+    --fetch-min) [ $# -ge 2 ] || { echo $usage; exit 2; }; fetch=$2; shift 2 ;;
+    --channel-cmd) [ $# -ge 2 ] || { echo $usage; exit 2; }; chcmd=$2; shift 2 ;;
+    --channel-min) [ $# -ge 2 ] || { echo $usage; exit 2; }; chmin=$2; shift 2 ;;
+    --publish-log) [ $# -ge 2 ] || { echo $usage; exit 2; }; publog=${2:A}; shift 2 ;;
+    --publish-stale-h) [ $# -ge 2 ] || { echo $usage; exit 2; }; pubstale=$2; shift 2 ;;
+    --tick-min) [ $# -ge 2 ] || { echo $usage; exit 2; }; tick=$2; shift 2 ;;
+    --every) [ $# -ge 2 ] || { echo $usage; exit 2; }; every=$2; shift 2 ;;
+    --max-hours) [ $# -ge 2 ] || { echo $usage; exit 2; }; maxh=$2; shift 2 ;;
     --once) once=1; shift ;;
     --rebaseline) once=1; rebase=1; shift ;;
     *) echo "watch: unknown argument $1"; exit 2 ;;

@@ -13,7 +13,8 @@
 #   --tracker FILE the client-file intake tracker (a markdown table with a "File" and a "Status" column): files still open
 # Prints (data in English; master writes the Vietnamese message for Andy from it):
 #   since <since> · <branch> @<head>: <n> commits, <k> items, <m> by master
-#   - <item> (<id>, <n> commits, last <hash> <dd/mm HH:MM>): <newest subject>      one line per item, newest first
+#   - <item> (<id>, <n> commits, last <hash> <dd/mm HH:MM>): <newest subject>      one line per item, newest first, at most
+#   - +<n> more items: <names>                                   MASTER_SINCE_ITEMS (default 15); the rest by name only
 #   - other: <n> commits (<newest subject>)                    commits with neither "<id> <item>:" nor "<item>:" in front
 #   master: <hash> <subject>                                                         accept / land / deploy lines (max 8)
 #   board: sessions <n> (<names>) · queued <n> · waiting <n>
@@ -26,11 +27,11 @@ shift 2
 branch=""; fetch=0; skip='^Master'; board=""; tracker=""
 while [ $# -gt 0 ]; do
   case $1 in
-    --branch) branch=$2; shift 2 ;;
+    --branch) [ $# -ge 2 ] || { echo $usage; exit 2; }; branch=$2; shift 2 ;;
     --fetch) fetch=1; shift ;;
-    --skip) skip=$2; shift 2 ;;
-    --board) board=$2; shift 2 ;;
-    --tracker) tracker=$2; shift 2 ;;
+    --skip) [ $# -ge 2 ] || { echo $usage; exit 2; }; skip=$2; shift 2 ;;
+    --board) [ $# -ge 2 ] || { echo $usage; exit 2; }; board=$2; shift 2 ;;
+    --tracker) [ $# -ge 2 ] || { echo $usage; exit 2; }; tracker=$2; shift 2 ;;
     *) echo $usage; exit 2 ;;
   esac
 done
@@ -41,13 +42,13 @@ if [ $fetch = 1 ]; then timeout 60 git -C $repo fetch -q origin 2>/dev/null; ref
 head=$(git -C $repo rev-parse -q --short --verify $ref) || { echo "since: no branch $ref in $repo"; exit 1; }
 log=$(git -C $repo log --first-parent --since="$since" --format='%h%x09%ad%x09%s' --date=format:'%d/%m %H:%M' $ref)
 # split master's bookkeeping from the work; group the work by its "<id> <item>:" subject
-print -r -- "$log" | awk -F'\t' -v skip="$skip" -v since="$since" -v br="$branch" -v head="$head" '
+print -r -- "$log" | awk -F'\t' -v cap="${MASTER_SINCE_ITEMS:-15}" -v skip="$skip" -v since="$since" -v br="$branch" -v head="$head" '
   NF < 3 { next }
   {
     total++
     if (skip != "" && $3 ~ skip) {
       m++
-      if ($3 ~ /[Aa]ccept|ACCEPT|[Ll]anded|LANDED|[Dd]eploy|[Ll]ive\>/ && nm < 8) ml[++nm] = $1 " " substr($3, 1, 110)
+      if ($3 ~ /[Aa]ccept|ACCEPT|[Ll]anded|LANDED|[Dd]eploy|[Ll]ive([^a-z]|$)/ && nm < 8) ml[++nm] = $1 " " substr($3, 1, 110)
       next
     }
     # "<id> <item>: …" (a ledger id: has a digit or a capital) or a bare "<item>: …"
@@ -62,15 +63,18 @@ print -r -- "$log" | awk -F'\t' -v skip="$skip" -v since="$since" -v br="$branch
   }
   END {
     printf "since %s · %s @%s: %d commits, %d items, %d by master\n", since, br, head, total, k, m
-    for (i = 1; i <= k; i++) { it = order[i]; printf "- %s (%s, %d commits, last %s): %s\n", it, ids[it], n[it], last[it], subj[it] }
+    # a long window would print dozens of lines (a 2-day report: 71 lines / 7,700 chars): the newest `cap` items, then a count
+    for (i = 1; i <= k && i <= cap; i++) { it = order[i]; printf "- %s (%s, %d commits, last %s): %s\n", it, ids[it], n[it], last[it], subj[it] }
+    if (k > cap) { more = ""; for (i = cap + 1; i <= k && i <= cap + 12; i++) more = more (more == "" ? "" : ", ") order[i]; printf "- +%d more items: %s%s\n", k - cap, more, (k > cap + 12 ? ", …" : "") }
     if (o) printf "- other: %d commits (%s)\n", o, osubj
     for (i = 1; i <= nm; i++) print "master: " ml[i]
   }'
 # rows of a markdown table under "## <name>" (header and separator lines left out)
-rows() { awk -v h="^## $2" '$0 ~ h {s=1; next} /^## /{s=0} s && /^\|/ && !/^\|[-:| ]+\|[[:space:]]*$/ {n++; if (n > 1) print}' $1; }
+# (a placeholder row whose first cell is "—", "-" or empty is not a row)
+rows() { awk -F'|' -v h="^## $2" '$0 ~ h {s=1; next} /^## /{s=0} s && /^\|/ && !/^\|[-:| ]+\|[[:space:]]*$/ {n++; if (n == 1) next; c = $2; gsub(/^ +| +$/, "", c); if (c != "" && c != "—" && c != "-") print}' $1; }
 if [ -n "$board" ]; then
   if [ -f $board ]; then
-    ses=$(rows $board Sessions); names=$(print -r -- "$ses" | awk -F'|' 'NF > 2 {gsub(/^ +| +$/, "", $2); if ($2 != "" && $2 != "—" && $2 != "-") printf "%s%s", (c++ ? ", " : ""), substr($2, 1, 40)}')
+    ses=$(rows $board Sessions); names=$(print -r -- "$ses" | awk -F'|' 'NF > 2 {gsub(/^ +| +$/, "", $2); printf "%s%s", (c++ ? ", " : ""), substr($2, 1, 40)}')
     cnt() { [ -z "$1" ] && echo 0 || print -r -- "$1" | grep -c .; }
     echo "board: sessions $(cnt "$ses")${names:+ ($names)} · queued $(cnt "$(rows $board Queued)") · waiting $(cnt "$(rows $board Waiting)")"
   else echo "board: no file $board"; fi

@@ -16,6 +16,10 @@
 #     read <file>                           one per file: role/lead-site.md + role/lead.md or role/site.md; ref/metrics.md when the
 #                                           profile has a "## Metrics" section
 #   The host is `scutil --get LocalHostName` (MASTER_HOST overrides it, tests); the role is the first word of the row's Role cell.
+#     LINT compaction: …                    the claude process this runs under (CLAUDE_PID, else the first claude ancestor) was not
+#                                           started with --autocompact, i.e. not by start-master.sh: it compacts on the global
+#                                           settings (~588k on a 1M window). Nothing enforced this before (review). MASTER_CLAUDE_CMD
+#                                           gives the command line to check (tests); no claude process found → no line.
 lint=0; load=0
 [ "$1" = "--lint" ] && { lint=1; shift; }
 [ "$1" = "--load" ] && { load=1; shift; }
@@ -42,6 +46,19 @@ if [ $load = 1 ]; then
     esac
   fi
   grep -q '^## Metrics' $found && echo "read $sk/ref/metrics.md"
+  ccmd=$MASTER_CLAUDE_CMD
+  if [ -z "$ccmd" ]; then
+    cp=$CLAUDE_PID
+    if [[ $cp != <-> ]]; then
+      cp=$$
+      for i in {1..12}; do
+        cp=$(ps -o ppid= -p $cp 2>/dev/null | tr -d ' '); [ -z "$cp" ] || [ "$cp" -le 1 ] && { cp=""; break; }
+        [[ $(ps -o command= -p $cp 2>/dev/null) =~ '^(/[^ ]*/)?claude( |$)|claude-code/cli\.js|/claude/versions/' ]] && break
+      done
+    fi
+    [[ $cp == <-> ]] && ccmd=$(ps -o command= -p $cp 2>/dev/null)
+  fi
+  [ -n "$ccmd" ] && [[ $ccmd != *--autocompact* ]] && echo "LINT compaction: this claude was not started with --autocompact (not by start-master.sh): it compacts on the global settings (~588k). Restart master with ~/.claude/skills/master/start-master.sh <name> at a quiet moment (ref/checkpoint.md §3)"
   exit 0
 fi
 [ $lint = 0 ] && { echo $found; exit 0; }

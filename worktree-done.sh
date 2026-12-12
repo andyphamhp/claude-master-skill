@@ -15,6 +15,12 @@
 #     build, .build, DerivedData, __pycache__, .pytest_cache, .venv, venv, coverage, .turbo, .next, .vite, .cache, *.pyc,
 #     .DS_Store, *.tsbuildinfo); anything else (test inputs, evidence, DXF work files) keeps the worktree;
 #   - no live process has its working directory inside it (a session or server still using it).
+# --sweep also keeps (review: a sweep removed a freshly made clean worktree, HEAD = main, e.g. one made for a queued item or another
+# session's on the shared Mac):
+#   - a worktree with no commits of its own: its HEAD reflog has no commit / merge / rebase / cherry-pick / pull entry, so "in main"
+#     only means it was never used;
+#   - a worktree younger than MASTER_WT_MIN_AGE_H hours (default 2; its admin dir's birth time).
+# The single-worktree form removes what master names (it just accepted that item), with the other checks above.
 # Branches are not deleted (a merged branch costs no disk). --dry says what it would do and changes nothing.
 # Prints: "removed <wt>" (exit 0) | "kept <wt>: <why>" (exit 3) | for --sweep one line
 #         "worktrees removed <n>, kept <k>[ (<name>: <why>; …)]" (exit 0). Usage → exit 2, a git error → exit 1.
@@ -22,8 +28,8 @@ usage="usage: worktree-done.sh <worktree> | --sweep <repo>  [--main B] [--dry]"
 sweep=0; target=""; mainb=""; dry=0
 while [ $# -gt 0 ]; do
   case $1 in
-    --sweep) sweep=1; target=$2; shift 2 ;;
-    --main) mainb=$2; shift 2 ;;
+    --sweep) [ $# -ge 2 ] || { echo $usage; exit 2; }; sweep=1; target=$2; shift 2 ;;
+    --main) [ $# -ge 2 ] || { echo $usage; exit 2; }; mainb=$2; shift 2 ;;
     --dry) dry=1; shift ;;
     -*) echo $usage; exit 2 ;;
     *) target=$1; shift ;;
@@ -47,6 +53,12 @@ why_keep() {
     git -C $rp rev-parse -q --verify $b >/dev/null 2>&1 && git -C $rp merge-base --is-ancestor $h $b 2>/dev/null && { ok=1; break; }
   done
   [ $ok = 1 ] || { echo "not in $mainb (${h:0:9})"; return; }
+  if [ $sweep = 1 ]; then
+    local gd born
+    gd=$(git -C $wt rev-parse --absolute-git-dir 2>/dev/null); born=$(stat -f %B $gd 2>/dev/null)
+    [[ $born == <-> ]] && [ $(( $(date +%s) - born )) -lt $(( ${MASTER_WT_MIN_AGE_H:-2} * 3600 )) ] && { echo "younger than ${MASTER_WT_MIN_AGE_H:-2} h"; return; }
+    git -C $wt reflog --format=%gs HEAD 2>/dev/null | grep -qE '^(commit|merge|rebase|cherry-pick|pull)' || { echo "no commits of its own (empty or just made)"; return; }
+  fi
   [ -n "$(git -C $wt status --porcelain --untracked-files=all 2>/dev/null)" ] && { echo "uncommitted or untracked files"; return; }
   for ign in ${(f)"$(git -C $wt status --porcelain --ignored 2>/dev/null | sed -n 's/^!! //p')"}; do
     p=${ign%/}; ok=0

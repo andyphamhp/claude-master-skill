@@ -60,6 +60,6 @@ The skill itself is the private repo `andyphamhp/claude-master-skill`, cloned at
 per machine, never in git). Only the lead changes the skill: commit + push, then tell each site master `skill: git pull @<hash>`; the site
 master runs `git -C ~/.claude/skills/master pull --ff-only` and `tests/run.sh`, then checks that
 `git -C ~/.claude/skills/master rev-parse --short HEAD` is the hash it was told (a pull that failed or found nothing new leaves the old
-one), **re-reads what changed** (`git -C ~/.claude/skills/master diff <old>..<new> -- SKILL.md`: the running session still holds the
-SKILL.md it loaded at start, and the new rules apply from this turn on), and replies `skill <HEAD> ok <n>`. A different hash → `blocked: skill at <HEAD>, told <hash>` with the pull's error; the lead
+one), **re-reads what changed** (`git -C ~/.claude/skills/master diff <old>..<new> -- SKILL.md role ref`: the running session still holds the
+SKILL.md, role and ref files it loaded, and the new rules apply from this turn on), and replies `skill <HEAD> ok <n>`. A different hash → `blocked: skill at <HEAD>, told <hash>` with the pull's error; the lead
 does not send it work that depends on the new rules until the hashes match.

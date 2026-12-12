@@ -28,7 +28,11 @@ both. Everything in SKILL.md applies, except what this file says.
   records the line as an empty commit on the branch `site-status` (an orphan branch, never merged; the commit **subject is the
   line itself**), made in a throwaway worktree (`git worktree add --detach <tmp> origin/site-status`, or `git worktree add --orphan
   -b site-status <tmp>` the first time), pushed with `git push origin HEAD:site-status`, then `git worktree remove <tmp>`. Then it
-  keeps working on what is not blocked. It retries the SendMessage on its next heartbeat; a `ready:` item stays unlanded until an
+  keeps working on what is not blocked.
+  **This is the one written exception** to "master commits only through board-commit.sh" and "worktrees are removed only with
+  worktree-done.sh": the site-status commit is empty, on an orphan branch that is never merged, in a throwaway worktree the site
+  master made itself a moment before; board-commit.sh (main-branch files, rebase onto upstream) and worktree-done.sh (landed work
+  only) do not fit it. Nothing else uses hand git push or `git worktree remove`. It retries the SendMessage on its next heartbeat; a `ready:` item stays unlanded until an
   `accept:` arrives.
 - Its own heartbeat, checkpoint and on-compact hook work the same. Its checkpoint adds a `## Lead's tasks` section (one line per
   task: `- <item> P<n> brief <path> @<hash> — <state>`; the standing words stay Andy's own quotes only), and it closes the
