@@ -7,6 +7,7 @@ All in `~/.claude/skills/master/`. They keep their state in `state/` (`windows.l
 | Script | What it does |
 |---|---|
 | `profile.sh` | which profile to read; `--lint` (naming / launch rules); `--load` (role and the files to read at Step 0) |
+| `master` | Andy's one command: `master` [project] / `master --list`; name from the Machines row, screen `m-<project>`, re-attach if running |
 | `start-master.sh` | starts master: `claude -n <name> --autocompact 200k --settings master-settings.json` (ref/checkpoint.md §3) |
 | `watch.sh` | the silent heartbeat (ref/watch.md); `--rebaseline` absorbs events already handled |
 | `board-commit.sh` | master's commits: only the given paths, `Master: ` subject, pull --rebase + push with retries, one line, exit code |

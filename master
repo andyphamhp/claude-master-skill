@@ -1,0 +1,42 @@
+#!/bin/zsh
+# Created by Andy
+# One command to open (or return to) the master of a project.  Andy 12/12: "mở master thế này rất phức tạp".
+# usage:  master              in the project folder (or any folder / worktree inside it)
+#         master <project>    from anywhere: ~/Workplace/<project> (case-insensitive)
+#         master --list       the masters running on this Mac
+# What it does:
+#   - finds the project's master profile (profile.sh), so a worktree opens the main checkout's master;
+#   - the master name: this Mac's row of the profile's Machines table (first word of the Hostname cell); a table without
+#     this Mac → refuse; no table at all → "<project>-lead";
+#   - a screen named m-<project> already running → re-attach to it (nothing new is started);
+#   - else starts it in that screen through start-master.sh (compaction ~150k, Remote Control on) with "/master" as the
+#     first prompt, so master runs Step 0 by itself.
+# Leave the screen with Ctrl-a d (master keeps running); `master` again brings it back.
+# MASTER_DRY=1 prints what it would run (tests). MASTER_HOST overrides the host (tests).
+sk=${0:A:h}
+ws=${MASTER_WORKSPACE:-$HOME/Workplace}
+if [ "$1" = "--list" ]; then screen -ls 2>/dev/null | grep -o -E '[0-9]+\.m-[^[:space:]]+' | sed 's/^[0-9]*\.//' ; exit 0; fi
+if [ -n "$1" ]; then
+  d=$(find $ws -maxdepth 1 -type d -iname "$1" 2>/dev/null | head -1)
+  [ -z "$d" ] && { echo "master: no project \"$1\" in $ws"; exit 2; }
+else d=$PWD; fi
+prof=$($sk/profile.sh $d) || { echo "master: no master profile for $d (want .claude/master-profile.md; run /master once there to write one)"; exit 1; }
+root=${prof:h:h}
+proj=${(L)root:t}
+host=${MASTER_HOST:-$(scutil --get LocalHostName 2>/dev/null || hostname -s)}
+name=$(awk -v h="$host" -F'|' '/^## Machines/{s=1; next} /^## /{s=0} s && /^\|/ { c=$2; split(c, w, " "); if (w[1]==h) {print $4; exit} }' $prof \
+       | grep -o -E '[A-Za-z0-9][A-Za-z0-9_-]*' | head -1)
+if [ -z "$name" ]; then
+  # a Machines table that does not list this Mac: refuse (a guessed name would start a second lead); no table: one machine
+  awk '/^## Machines/{s=1; next} /^## /{s=0} s && /^\|/ && !/^\|[-:| ]+\|[[:space:]]*$/ && !/Hostname/ {n++} END {exit n>0 ? 0 : 1}' $prof \
+    && { echo "master: this Mac ($host) is not in the Machines table of $prof — add its row first"; exit 1; }
+  name=$proj-lead
+fi
+scr=m-$proj
+if screen -ls 2>/dev/null | grep -q -E "[0-9]+\.${scr}[[:space:]]"; then
+  [ -n "$MASTER_DRY" ] && { echo "attach $scr"; exit 0; }
+  exec screen -d -r $scr
+fi
+cmd=(screen -S $scr $sk/start-master.sh $name --remote-control /master)
+[ -n "$MASTER_DRY" ] && { echo "cd $root && ${cmd[*]}"; exit 0; }
+cd $root && exec "${cmd[@]}"

@@ -168,8 +168,10 @@ Keep it inside the length rule: drop empty lines; a quiet check is one line.
 
 ## Profile details
 
-- Master is started with `~/.claude/skills/master/start-master.sh <master name>` inside `screen -S master` (it sets the
-  compaction threshold to ~150k tokens for master; ref/checkpoint.md §3), then `/master`.
+- Andy starts master with one command: `master` in the project folder, or `master <project>` from anywhere (the `master`
+  script, linked into ~/.local/bin). It reads the name from the profile's Machines row for this Mac, runs start-master.sh
+  (compaction ~150k; ref/checkpoint.md §3) in screen `m-<project>` with `/master` as the first prompt, or re-attaches
+  to that screen when it already runs. When you tell Andy how to (re)start master, give him only `master`.
 - No profile found (in full): tell Andy, offer to write one from the project's docs (README / CLAUDE.md / status files), and stop. Never
   guess a profile. Anything the profile marks `TODO (ask Andy)` stays unknown: ask Andy in the digest, do not guess.
 - **Optional parts.** No ledger → record every request verbatim in the profile's state file (date + time + exact text) and call
