@@ -61,11 +61,11 @@ g() {
 }
 branch=$(git symbolic-ref -q --short HEAD) || { echo "board-commit FAIL branch: HEAD is detached (master commits on a branch)"; exit 1; }
 has_up=0; git rev-parse -q --verify '@{upstream}' >/dev/null 2>&1 && has_up=1
-# Commits already ahead of the upstream before this run. Master's own (subject starts with the prefix word: a run whose push
+# Commits already ahead of the upstream before this run. Master's own (subject's first word is exactly the prefix word, e.g. "Master:"; "Masterplan" is foreign: a run whose push
 # failed) are pushed now; anyone else's are never pushed under master's name: refuse before committing anything.
 earlier=0
 if [ $push = 1 ] && [ $has_up = 1 ]; then
-  foreign=$(git log --format='%h %s' '@{upstream}..HEAD' | awk -v w="$p0" 'index($2, w) != 1' | head -3 | tr '\n' ';')
+  foreign=$(git log --format='%h %s' '@{upstream}..HEAD' | awk -v w="$p0" '!($2 == w || $2 == w ":")' | head -3 | tr '\n' ';')
   [ -n "$foreign" ] && { echo "board-commit FAIL push: $branch holds unpushed commits not made by master: ${foreign%;} (nothing committed; push or move them first)"; exit 1; }
   earlier=$(git rev-list --count '@{upstream}..HEAD')
 fi

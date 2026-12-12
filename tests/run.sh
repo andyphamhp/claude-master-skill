@@ -447,6 +447,11 @@ printf 'other work\n' > $bcA/other.txt; gA commit -q -m "R-9 someone: local work
 printf 'board 8\n' > $bcA/board.md; out=$($bc $bcA -m "board" board.md); rc=$?
 check "board-commit: refuses when the branch holds another author's unpushed commit, commits nothing" '[ $rc = 1 ] && [[ $out == "board-commit FAIL push: main holds unpushed commits not made by master: "*"R-9 someone: local work"* ]] && [ "$(git -C $bcA rev-parse HEAD)" = $hd ] && ! git -C $bare log main | grep -q "R-9 someone"'
 gA reset -q --hard origin/main
+# review 2: a foreign subject that merely starts with the prefix letters ("Masterplan") is still foreign
+printf 'plan\n' > $bcA/plan.txt; gA add plan.txt; gA commit -q -m "Masterplan: session work" plan.txt; hd=$(git -C $bcA rev-parse HEAD)
+printf 'board 8b\n' > $bcA/board.md; out=$($bc $bcA -m "board" board.md); rc=$?
+check "board-commit: 'Masterplan:' is not a master commit" '[ $rc = 1 ] && [[ $out == *"Masterplan: session work"* ]] && [ "$(git -C $bcA rev-parse HEAD)" = $hd ]'
+gA reset -q --hard origin/main
 # review: an autostash that conflicts left a UU file + stash@{0} and still printed "ok … pushed"
 gB pull -q; printf 'B side\n' > $bcB/other.txt; gB commit -q -am "R-7 z: other"; gB push -q 2>/dev/null
 printf 'A side, uncommitted\n' > $bcA/other.txt; printf 'board 9\n' > $bcA/board.md
