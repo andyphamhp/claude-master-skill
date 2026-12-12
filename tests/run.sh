@@ -427,6 +427,44 @@ gA checkout -q -b no-up; printf 'board 7\n' > $bcA/board.md; out=$($bc $bcA -m "
 check "board-commit: no upstream → FAIL push, exit 1" '[ $rc = 1 ] && [[ $out == "board-commit FAIL push: branch no-up has no upstream"* ]]'
 unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
 
+# since.sh ("từ đêm qua đã làm gì"): items from main's subjects, master's bookkeeping apart, board rows, open tracker files
+sr=$tmp/since-r; git init -q -b main $sr; gs() { git -C $sr -c user.email=t@t -c user.name=t commit -q --allow-empty -m "$1"; }
+GIT_COMMITTER_DATE="2026-12-01T10:00:00" GIT_AUTHOR_DATE="2026-12-01T10:00:00" gs "R-0 old-item: before the window"
+gs "R-1 item-a: first"; gs "R-1 item-a: second"; gs "deploy-9: web live"; gs "Master: Andy 11/12: board"; gs "Master: item-a accepted"; gs "fix a typo"
+git -C $sr checkout -q -b side; gs "R-2 side-item: not on main"; git -C $sr checkout -q main
+printf '## Sessions\n| Session | Item |\n|---|---|\n| s1 | item-b |\n| s2 | item-c |\n\n## Queued\n| P | Item |\n|---|---|\n| P2 | q1 |\n\n## Waiting\n| Who | What |\n|---|---|\n' > $tmp/since-board.md
+printf '| Received | From | File | What | Status |\n|---|---|---|---|---|\n| 11/12 | Tiến | CHECK001.xlsx | FP job | done abc123 |\n| 11/12 | Tiến | CHECK002.xlsx | FP job | in work item-a |\n| 11/12 | Lịch | prices.xlsx | prices | new |\n' > $tmp/since-tracker.md
+out=$($skill/since.sh $sr "2026-12-05" --board $tmp/since-board.md --tracker $tmp/since-tracker.md); rc=$?
+check "since: header counts commits, items, master's" '[ $rc = 0 ] && [[ ${${(f)out}[1]} == "since 2026-12-05 · main @"*": 6 commits, 2 items, 2 by master" ]]'
+check "since: one line per item, newest first, ids kept" '[[ $out == *"- deploy-9 (-, 1 commits, last "*"): web live"*"- item-a (R-1, 2 commits, last "*"): second"* ]]'
+check "since: commits outside the window or off main are left out" '[[ $out != *old-item* ]] && [[ $out != *side-item* ]]'
+check "since: an unparsed subject is counted as other" '[[ $out == *"- other: 1 commits (fix a typo)"* ]]'
+check "since: master lists only accept / land / deploy lines" '[[ $out == *"master: "*" Master: item-a accepted"* ]] && [[ $out != *"Andy 11/12: board"* ]]'
+check "since: board rows" '[[ $out == *"board: sessions 2 (s1, s2) · queued 1 · waiting 0"* ]]'
+check "since: tracker open files" '[[ $out == *"tracker: 3 files, 2 open — CHECK002.xlsx (in work item-a); prices.xlsx (new)"* ]]'
+out=$($skill/since.sh 2>&1); rc=$?; check "since no args → usage, exit 2" '[ $rc = 2 ] && [[ $out == usage:* ]]'
+
+# worktree-done.sh (review 08-12/12: 19 landed worktrees left, disk 8 GB; `git worktree remove` deletes ignored files silently)
+wd=$skill/worktree-done.sh; wrp=$tmp/wd-r; git init -q -b main $wrp
+gw() { git -C $1 -c user.email=t@t -c user.name=t "${@:2}"; }
+printf 'node_modules/\nwork/\n' > $wrp/.gitignore; gw $wrp add -A; gw $wrp commit -q -m base
+gw $wrp worktree add -q $tmp/wd-landed -b landed; gw $tmp/wd-landed commit -q --allow-empty -m "R-1 landed: x"; gw $wrp merge -q --ff-only landed
+mkdir -p $tmp/wd-landed/node_modules/m; touch $tmp/wd-landed/node_modules/m/i.js
+out=$($wd $tmp/wd-landed); rc=$?
+check "worktree-done: a landed, clean worktree (only node_modules ignored) is removed" '[ $rc = 0 ] && [ "$out" = "removed ${tmp:A}/wd-landed" ] && [ ! -d $tmp/wd-landed ]'
+gw $wrp worktree add -q $tmp/wd-open -b open; gw $tmp/wd-open commit -q --allow-empty -m "R-2 open: wip"
+out=$($wd $tmp/wd-open); rc=$?; check "worktree-done: work not in main → kept, exit 3" '[ $rc = 3 ] && [[ $out == "kept ${tmp:A}/wd-open: not in main"* ]] && [ -d $tmp/wd-open ]'
+gw $wrp worktree add -q $tmp/wd-ign -b ign; mkdir -p $tmp/wd-ign/work/dw70; touch $tmp/wd-ign/work/dw70/input.dxf
+out=$($wd $tmp/wd-ign); rc=$?; check "worktree-done: ignored test inputs keep the worktree (03/12 loss)" '[ $rc = 3 ] && [[ $out == *"ignored files kept: work"* ]] && [ -f $tmp/wd-ign/work/dw70/input.dxf ]'
+gw $wrp worktree add -q $tmp/wd-dirty -b dirty; touch $tmp/wd-dirty/new.txt
+out=$($wd $tmp/wd-dirty); check "worktree-done: an untracked file keeps the worktree" '[[ $out == *"uncommitted or untracked files" ]]'
+gw $wrp worktree add -q $tmp/wd-busy -b busy; (cd $tmp/wd-busy && exec -a "probe-wdbusy-$$" sleep 30) & wdp=$!; sleep 1
+out=$($wd $tmp/wd-busy); check "worktree-done: a live process in it keeps the worktree" '[[ $out == *"a live process works in it" ]]'
+kill $wdp 2>/dev/null; wait $wdp 2>/dev/null
+out=$($wd $wrp); check "worktree-done: never the main checkout" '[[ $out == *": main checkout" ]] && [ -d $wrp/.git ]'
+out=$($wd --sweep $wrp --dry); check "worktree-done --sweep --dry removes nothing" '[[ $out == "worktrees to remove 1, kept 3 ("* ]] && [ -d $tmp/wd-busy ]'
+out=$($wd --sweep $wrp); check "worktree-done --sweep: removes the landed one, names the kept ones" '[[ $out == "worktrees removed 1, kept 3 ("*"wd-open: not in main"* ]] && [ ! -d $tmp/wd-busy ] && [ -d $tmp/wd-open ]'
+
 # pmlog.sh: the time comes from the clock; every bad row is listed; unknown lists and caller times are refused.
 pf=$tmp/pm-log.json; printf '{"_about":"x","bounces":[{"at":"2026-12-04 21:2x","what":"a"},{"at":"2026-12-05 00:4x","what":"b"}],"escapeReviews":[{"key":"k","verdict":"escape"}]}' > $pf
 out=$($skill/pmlog.sh check $pf); rc=$?; check "pmlog check lists every bad row" '[ $rc = 1 ] && [ $(echo "$out" | grep -c "^BAD bounces") = 2 ]'
