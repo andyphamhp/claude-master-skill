@@ -92,10 +92,16 @@ done
 # nice 10: the job yields CPU to the UI (WindowServer, iTerm, Claude TUIs) and to interactive work; it is not throttled when the Mac is idle.
 # Cap each job's worker fan-out (04/12 perf-log: with slots respected, Mac 2 still hit load 270 and a 166 s stall: every vitest run
 # starts one worker per core, so 2 slots = 2× the cores). Default per job = cores / slots − 1 (min 2); MASTER_HEAVY_WORKERS overrides.
-# Vitest 2 and 5 read VITEST_MAX_WORKERS / _THREADS / _FORKS; numeric Python libs read the *_NUM_THREADS ones. A value the caller set wins.
-w=${MASTER_HEAVY_WORKERS:-$(( $(sysctl -n hw.ncpu 2>/dev/null || echo 4) / slots - 1 ))}; [ $w -lt 2 ] && w=2
+# Vitest 2 and 5 read VITEST_MAX_WORKERS / _THREADS / _FORKS; numeric Python libs read the *_NUM_THREADS ones.
+# The default is also capped at half the cores (10/12 20:16: with MASTER_HEAVY_SLOTS=1 the old formula gave 9 workers on a
+# 10-core Mac; one suite run took the load to ~254 and froze the Mac 194 s). A caller's own count may go lower, never higher:
+# a value above the cap is lowered to it (it used to win). MASTER_HEAVY_WORKERS (the machine's own setting) is taken as is.
+ncpu=$(sysctl -n hw.ncpu 2>/dev/null || echo 4)
+w=$(( ncpu / slots - 1 )); [ $w -gt $(( ncpu / 2 )) ] && w=$(( ncpu / 2 ))
+w=${MASTER_HEAVY_WORKERS:-$w}; [ $w -lt 2 ] && w=2
 for v in VITEST_MAX_WORKERS VITEST_MAX_THREADS VITEST_MAX_FORKS OMP_NUM_THREADS OPENBLAS_NUM_THREADS MKL_NUM_THREADS VECLIB_MAXIMUM_THREADS NUMEXPR_MAX_THREADS; do
-  [ -z "${(P)v}" ] && export $v=$w
+  if [[ ${(P)v} == <-> ]] && [ ${(P)v} -le $w ]; then continue; fi   # a lower count the caller chose stays
+  export $v=$w
 done
 # vitest 2 refuses a max below its default min ("minThreads and maxThreads must not conflict", Mac 2 04/12): set the mins to 1.
 for v in VITEST_MIN_THREADS VITEST_MIN_FORKS; do [ -z "${(P)v}" ] && export $v=1; done

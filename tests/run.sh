@@ -1,10 +1,38 @@
 #!/bin/zsh
 # Created by Andy
 # Tests for the master skill scripts. Safe to run any time: it never opens a window and never touches a live session
-# (state goes to a temp dir via MASTER_STATE_DIR; the only osascript call targets a window id that does not exist).
+# (state goes to a temp dir via MASTER_STATE_DIR; osascript, open and screen are stubs unless a test names its own stub).
 # Idea from master-agent's tests (MIT © 2026 Quang Tran Minh): every script command quoted in SKILL.md must exist and run.
 # Prints "ok <n>" or one "FAIL …" line per failure; exit 1 on any failure.
-skill=${0:A:h:h}; tmp=$(mktemp -d); trap 'rm -rf $tmp' EXIT
+skill=${0:A:h:h}; tmp=$(mktemp -d)
+# Every process a test starts dies with the run (10/12: four real `claude -n probe-scr-…` sessions started by this file sat idle
+# for 32 h in Terminal.app windows). Three guards:
+#  1. nothing can open a real UI: open / osascript / screen default to a stub that fails and MASTER_UI is cleared, so a test
+#     that forgets its own stub (or a caller's MASTER_UI=iterm) still opens nothing;
+#  2. every child carries MASTER_TEST_RUN in its environment, and every fake process name ends in -$$;
+#  3. cleanup_run (on exit, and before the summary) kills what is left of both, by pid; a survivor fails the run.
+unset MASTER_UI MASTER_NAME
+printf '#!/bin/zsh\nexit 1\n' > $tmp/no-ui; chmod +x $tmp/no-ui
+export MASTER_OPEN=$tmp/no-ui MASTER_OSASCRIPT=$tmp/no-ui MASTER_SCREEN=$tmp/no-ui
+export MASTER_TEST_RUN=$$-$RANDOM
+own_cmd=$(ps -o command= -p $$)
+test_pids() {  # live processes of this run: the environment marker (ps -e appends the environment) or a probe name ending in -$$
+  ps -axeww -o pid=,command= 2>/dev/null | while read -r p c; do
+    [ "$p" = $$ ] && continue
+    [[ $c == "$own_cmd"* ]] && continue                      # a subshell of this script (the one running this loop, too)
+    [[ ${c%% *} == (|*/)(ps|awk|grep|sed) ]] && continue
+    [[ $c == *"MASTER_TEST_RUN=$MASTER_TEST_RUN"* || $c =~ "probe-[A-Za-z0-9]*-$$( |\$)" ]] && echo $p
+  done
+}
+cleanup_run() {
+  local pids=(${(f)"$(test_pids)"}) s
+  [ ${#pids} -gt 0 ] && { kill ${pids[@]} 2>/dev/null; sleep 1; kill -9 ${pids[@]} 2>/dev/null; }
+  # a real screen session a test may have started under a probe name
+  for s in ${(f)"$(command screen -ls 2>/dev/null | awk -v p="-$$" '{i=index($1,"."); n=substr($1,i+1)} i && n ~ ("^probe-.*" p "$") {print $1}')"}; do
+    command screen -S $s -X quit >/dev/null 2>&1
+  done
+}
+trap 'cleanup_run; rm -rf $tmp' EXIT
 export MASTER_STATE_DIR=$tmp MASTER_NO_ORPHANS=1
 export MASTER_NO_TERMINAL_SWEEP=1   # never close real Terminal windows from a test
 export MASTER_WATCH_CLAUDE_RE='run\.sh'   # watch.sh: the test run stands in for the claude that owns a watch
@@ -140,6 +168,11 @@ out=$(MASTER_SHARED_REPO=1 MASTER_SCREEN=$stub/screen-noop MASTER_OSASCRIPT=$stu
   $skill/open-session.sh probe-scr-$$ sonnet /dev/null $tmp probe-master 2>&1); rc=$?
 check "screen launch failure → FAILED … in screen" '[ $rc = 1 ] && [[ $out == "FAILED probe-scr-$$: claude did not start in screen"* ]]'
 check "screen launch never calls osascript" '[ ! -e $tmp/osa-called ]'
+# The 09/12 leak: an open-session test that reached the iTerm / Terminal.app path with the real `open` started a real claude.
+# With no per-test stub at all (and MASTER_UI=iterm), the harness defaults must still open nothing.
+out=$(MASTER_UI=iterm MASTER_SHARED_REPO=1 MASTER_OSA_TIMEOUT=1 MASTER_START_WAIT=1 \
+  $skill/open-session.sh probe-ui-$$ sonnet /dev/null $tmp probe-master 2>&1); rc=$?
+check "harness: an unstubbed open-session opens nothing (FAILED, no claude started)" '[ $rc = 1 ] && ! pgrep -f "claude -n probe-ui-$$" >/dev/null'
 echo "screen /dev/ttys997 probe-scr-dead" > $tmp/windows.log
 out=$(MASTER_SCREEN=$stub/screen-noop $skill/close-session.sh --sweep)
 check "sweep quits a dead screen entry" '[ "$out" = "swept 1, orphans 0" ] && [ ! -s $tmp/windows.log ]'
@@ -243,7 +276,11 @@ out=$(MASTER_HOOK_PID=1 $skill/on-compact.sh); check "hook prints nothing for ot
 grep -q 'PHẢI chạy qua ~/.claude/skills/master/heavy.sh' $skill/open-session.sh; check "launch prompt carries the heavy.sh rule" '[ $? = 0 ]'
 
 out=$(MASTER_HEAVY_WORKERS=3 $skill/heavy.sh zsh -c 'echo $VITEST_MAX_WORKERS $OMP_NUM_THREADS $VITEST_MIN_THREADS $VITEST_MIN_FORKS'); check "heavy caps workers per job (mins 1)" '[ "$out" = "3 3 1 1" ]'
-out=$(VITEST_MAX_WORKERS=7 MASTER_HEAVY_WORKERS=3 $skill/heavy.sh zsh -c 'echo $VITEST_MAX_WORKERS'); check "heavy keeps a caller's worker count" '[ "$out" = 7 ]'
+out=$(VITEST_MAX_WORKERS=2 MASTER_HEAVY_WORKERS=3 $skill/heavy.sh zsh -c 'echo $VITEST_MAX_WORKERS'); check "heavy keeps a caller's lower worker count" '[ "$out" = 2 ]'
+out=$(VITEST_MAX_WORKERS=9 OMP_NUM_THREADS=9 MASTER_HEAVY_WORKERS=3 $skill/heavy.sh zsh -c 'echo $VITEST_MAX_WORKERS $OMP_NUM_THREADS'); check "heavy lowers a caller's higher worker count to the cap (10/12: 9 workers froze the Mac)" '[ "$out" = "3 3" ]'
+ncpu=$(sysctl -n hw.ncpu); mkdir -p $tmp/hv-empty
+out=$(MASTER_STATE_DIR=$tmp/hv-empty MASTER_HEAVY_SLOTS=1 $skill/heavy.sh zsh -c 'echo $VITEST_MAX_WORKERS'); exp=$(( ncpu / 2 )); [ $exp -lt 2 ] && exp=2
+check "heavy: one slot still caps the default at half the cores ($out, want $exp)" '[ "$out" = $exp ]'
 
 fx=$tmp/xcodebuild; printf '#!/bin/zsh\necho "$@"\n' > $fx; chmod +x $fx
 out=$(MASTER_HEAVY_WORKERS=3 $skill/heavy.sh $fx test -scheme X); check "heavy caps xcodebuild test (jobs + sim workers)" '[ "$out" = "test -scheme X -jobs 3 -parallel-testing-worker-count 2" ]'
@@ -663,5 +700,11 @@ check "open-session refuses a name with regex characters" '[ $rc = 2 ] && [[ $ou
 # The iTerm agent hooks that froze iTerm (05/12) must stay out of settings.json (iTerm re-adds them).
 st=${MASTER_SETTINGS:-$HOME/.claude/settings.json}
 check "settings.json has no iTerm it2 agent hooks" '! grep -q "it2.*handle-agent-hook" $st 2>/dev/null'
+
+# last: nothing this run started is still alive (the cleanup kills it; a survivor of kill -9 means a guard is broken)
+n_left=$(test_pids | wc -l | tr -d ' '); [ $n_left -gt 0 ] && echo "cleanup: killing $n_left leftover test process(es)"
+cleanup_run
+left=$(test_pids | tr '\n' ' ')
+check "no process of this test run is left (${left:-none})" '[ -z "$left" ]'
 
 [ $fail = 0 ] && { echo "ok $pass"; exit 0; }; echo "failed $fail of $((pass+fail))"; exit 1
