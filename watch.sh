@@ -12,7 +12,8 @@
 #                      (08/12 schuco data: 54-68 commit bursts a day would have woken master as often as the old cron).
 #   --branch B         the branch to watch (default: main, else master)
 #   --skip RE          commits whose subject matches RE never wake master (default '^Master': master's own bookkeeping commits,
-#                      119 on 05/12, would otherwise wake it again right after every turn that commits)
+#                      119 on 05/12, would otherwise wake it again right after every turn that commits). board-commit.sh puts
+#                      "Master: " in front of every subject, so a commit master titles "Andy 09/12: …" is skipped too
 #   --briefs DIR       a folder whose new *.done.md files are reported
 #   --fetch-min N      git fetch every N minutes (a lead with a site: the site's fallback lines arrive only by fetch)
 #   --channel-cmd CMD  the profile's new-message command (prints one line per message); run every --channel-min minutes
@@ -26,6 +27,11 @@
 #   --every S          seconds between checks (default 60)
 #   --max-hours H      wake with TIMEOUT after H hours (default 12), so a forgotten watch never runs forever
 #   --once             one check, print, exit (tests; the first ever check only records the baseline)
+#   --rebaseline       one check that records the current state as seen, prints what it absorbed as "seen <EVENT> …" lines and
+#                      exits; the channel command is not run (its messages are never absorbed). Master runs it before starting the
+#                      watch at the end of a turn whose events it already handled: otherwise the restarted watch wakes it again for
+#                      the same commit / done file (review 08-12/12: ~96 "already handled in the previous turn" replies). A "seen"
+#                      line master had not handled yet is still news: handle it in that turn.
 # Prints one line per event, then exits 0:
 #   COMMIT <repo> <branch> <hash> [(+n)] <subject>   the main branch moved (newest commit not skipped)
 #   SITE <line>                                       a new site-status line (each one, oldest first)
@@ -39,13 +45,15 @@
 #   SWEPT closed: <sessions> | SWEPT suspect: <pid age cwd>[; …]   close-session.sh --sweep (run here every 10 min) closed a session
 #                      of this master's, or lists a suspect process under one of this watch's --repo / --briefs dirs (new list only)
 #   TICK / TIMEOUT
+# In the loop (not --once / --rebaseline), a wake with a rare event (PROMPT, SWEPT, CHANNEL-ERROR, METRICS, TIMEOUT) ends with one
+# more line, "see ~/.claude/skills/master/ref/watch.md §<EVENT> …": what to do for it lives there, not in SKILL.md.
 # Refuses a second watch for the same master: "ALREADY <pid>", exit 1. A pid file left by a dead watch (older than the last boot,
 # pid now another program, or a watch whose parent died: ppid 1, which is killed) never blocks a new one.
-usage="usage: watch.sh <master> [--repo DIR]... [--branch B] [--skip RE] [--briefs DIR]... [--fetch-min N] [--channel-cmd CMD] [--channel-min N] [--publish-log FILE] [--tick-min N] [--every S] [--max-hours H] [--once]"
+usage="usage: watch.sh <master> [--repo DIR]... [--branch B] [--skip RE] [--briefs DIR]... [--fetch-min N] [--channel-cmd CMD] [--channel-min N] [--publish-log FILE] [--tick-min N] [--every S] [--max-hours H] [--once | --rebaseline]"
 m=$1
 [ -z "$m" ] && { echo $usage; exit 2; }
 shift
-repos=(); briefs=(); fetch=0; tick=0; every=60; maxh=12; once=0; branch=""; skip='^Master'
+repos=(); briefs=(); fetch=0; tick=0; every=60; maxh=12; once=0; rebase=0; branch=""; skip='^Master'
 chcmd=""; chmin=30; publog=""; pubstale=6
 while [ $# -gt 0 ]; do
   case $1 in
@@ -62,6 +70,7 @@ while [ $# -gt 0 ]; do
     --every) every=$2; shift 2 ;;
     --max-hours) maxh=$2; shift 2 ;;
     --once) once=1; shift ;;
+    --rebaseline) once=1; rebase=1; shift ;;
     *) echo "watch: unknown argument $1"; exit 2 ;;
   esac
 done
@@ -243,6 +252,14 @@ channel() {
   echo "CHANNEL $(echo "$o" | wc -l | tr -d ' ') new: $(echo "$o" | head -1 | cut -c1-120)"
 }
 
+# print a wake's lines; a rare event adds the pointer to its section of ref/watch.md
+emit() {
+  print -r -- "$1"
+  local evs=(${(u)${(f)"$(print -r -- "$1" | awk '$1 ~ /^(PROMPT|SWEPT|CHANNEL-ERROR|METRICS|TIMEOUT)$/ {print "§" $1}')"}})
+  [ ${#evs} -gt 0 ] && echo "see ${MASTER_SKILL_REF:-~/.claude/skills/master/ref}/watch.md ${(j: :)evs}"
+  return 0
+}
+if [ $rebase = 1 ]; then o=$(check); [ -n "$o" ] && print -r -- "$o" | sed 's/^/seen /'; exit 0; fi
 if [ $once = 1 ]; then check; [ -n "$chcmd" ] && channel; exit 0; fi
 t0=$(date +%s); lastfetch=0; lastsweep=$t0; lastchan=0
 while true; do
@@ -250,8 +267,8 @@ while true; do
   if [ $fetch -gt 0 ] && [ $(( now - lastfetch )) -ge $(( fetch * 60 )) ]; then
     for r in $repos; do timeout 60 git -C $r fetch -q origin 2>/dev/null; done; lastfetch=$now
   fi
-  check && exit 0
-  if [ -n "$chcmd" ] && [ $(( now - lastchan )) -ge $(( chmin * 60 )) ]; then lastchan=$now; channel && exit 0; fi
+  o=$(check) && { emit "$o"; exit 0; }
+  if [ -n "$chcmd" ] && [ $(( now - lastchan )) -ge $(( chmin * 60 )) ]; then lastchan=$now; o=$(channel) && { emit "$o"; exit 0; }; fi
   if [ -z "$MASTER_WATCH_NO_SWEEP" ] && [ $(( now - lastsweep )) -ge ${MASTER_SWEEP_EVERY:-600} ]; then
     rm -f $dir/sweep-closed-$m
     s=$(${=MASTER_SWEEP_CMD:-${0:A:h}/close-session.sh --sweep --master $m} 2>/dev/null); lastsweep=$now
@@ -270,12 +287,13 @@ while true; do
     sig=$(printf '%s\n' $mine | awk 'NF {print $1}' | sort | tr '\n' ' ')
     last=$(cat $st/suspects 2>/dev/null)
     echo "$sig" > $st/suspects
-    [ -n "$closed" ] && echo "SWEPT closed: ${closed% }"
-    [ -n "$sig" ] && [ "$sig" != "$last" ] && echo "SWEPT suspect: ${(j:; :)mine}"
-    [ -n "$closed" ] || { [ -n "$sig" ] && [ "$sig" != "$last" ]; } && exit 0
+    o=""
+    [ -n "$closed" ] && o="SWEPT closed: ${closed% }"
+    [ -n "$sig" ] && [ "$sig" != "$last" ] && o+="${o:+$'\n'}SWEPT suspect: ${(j:; :)mine}"
+    [ -n "$o" ] && { emit "$o"; exit 0; }
   fi
   [ $tick -gt 0 ] && [ $(( now - t0 )) -ge $(( tick * 60 )) ] && { echo TICK; exit 0; }
-  [ $(( now - t0 )) -ge $(( maxh * 3600 )) ] && { echo TIMEOUT; exit 0; }
+  [ $(( now - t0 )) -ge $(( maxh * 3600 )) ] && { emit TIMEOUT; exit 0; }
   sleep $every & slp=$!   # waited for, so a signal ends the watch at once
   wait $slp; slp=""
 done

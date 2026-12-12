@@ -367,6 +367,65 @@ out=$($w probe-f --publish-log $pl --once); check "watch: the same failure wakes
 out=$($w probe-f --channel-cmd "printf 'a: hi\nb: yo\n'" --once); check "watch: new channel messages → CHANNEL" '[ "$out" = "CHANNEL 2 new: a: hi" ]'
 out=$($w probe-f --channel-cmd "printf 'a: hi\nb: yo\n'" --once); check "watch: the same channel output wakes once" '[ -z "$out" ]'
 out=$($w probe-f --channel-cmd "true" --once); check "watch: an empty channel wakes nothing" '[ -z "$out" ]'
+# --rebaseline (review 08-12/12, ~96 self-wakes): it absorbs what master already handled, says what it absorbed, and the next
+# check is quiet; the channel is never absorbed.
+gcm "R-4 item-y: handled already"; out=$($w probe-f --repo $wr --channel-cmd "echo 'c: new'" --rebaseline)
+check "watch --rebaseline prints what it absorbed as seen lines" '[[ $out == "seen COMMIT ${wr:t} main "*" R-4 item-y: handled already" ]]'
+out=$($w probe-f --repo $wr --once); check "watch: after --rebaseline the handled commit wakes nothing" '[ -z "$out" ]'
+out=$($w probe-f --channel-cmd "echo 'c: new'" --once); check "watch --rebaseline never swallows channel messages" '[ "$out" = "CHANNEL 1 new: c: new" ]'
+# a rare event in the loop ends with a pointer to its section of ref/watch.md
+echo "published 2" >> $pl; $w probe-f --publish-log $pl --once >/dev/null; echo "Error: again" >> $pl
+MASTER_WATCH_NO_SWEEP=1 $w probe-f --publish-log $pl --every 1 > $tmp/ptr-out 2>&1 & ptp=$!
+for i in {1..10}; do kill -0 $ptp 2>/dev/null || break; sleep 1; done; kill $ptp 2>/dev/null
+check "watch loop: a METRICS wake ends with the ref/watch.md pointer" '[ "$(tail -1 $tmp/ptr-out)" = "see ~/.claude/skills/master/ref/watch.md §METRICS" ]'
+
+# board-commit.sh (review 08-12/12: 29 git errors in master's own Bash, half hidden in chains that returned success; 2 rebase
+# conflicts in append-only files; master commits titled "Andy 09/12: …" woke its own watch)
+bc=$skill/board-commit.sh
+out=$($bc 2>&1); rc=$?; check "board-commit no args → usage, exit 2" '[ $rc = 2 ] && [[ $out == usage:* ]]'
+bare=$tmp/bc-remote.git; git init -q --bare -b main $bare
+bcA=$tmp/bc-a; bcB=$tmp/bc-b
+gA() { git -C $bcA -c user.email=t@t -c user.name=t "$@"; }; gB() { git -C $bcB -c user.email=t@t -c user.name=t "$@"; }
+git init -q -b main $bcA; gA remote add origin $bare
+printf 'board\n' > $bcA/board.md; printf '{"n":0}\n' > $bcA/cost.jsonl; printf 'x\n' > $bcA/other.txt; printf 'gone\n' > $bcA/old.md
+printf 'cost.jsonl merge=union\n' > $bcA/.gitattributes
+gA add -A; gA commit -q -m base; gA push -q -u origin main 2>/dev/null
+git clone -q $bare $bcB 2>/dev/null
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+printf 'board 2\n' > $bcA/board.md; printf 'y\n' > $bcA/other.txt; gA add other.txt
+out=$($bc $bcA -m "Andy 09/12: stop now" board.md); rc=$?
+check "board-commit: one ok line, exit 0" '[ $rc = 0 ] && [[ $out == "board-commit ok "*" pushed (1 files)" ]]'
+check "board-commit: the subject gets the Master prefix" '[ "$(git -C $bare log -1 --format=%s main)" = "Master: Andy 09/12: stop now" ]'
+# (the pull's --autostash puts other changes back unstaged: they stay in the working tree, never in master's commit)
+check "board-commit: a path it was not given stays out of the commit (change kept)" '[ "$(cat $bcA/other.txt)" = y ] && ! git -C $bare show --stat main | grep -q other.txt'
+gA checkout -q -- other.txt; gA reset -q
+printf 'board 3\n' > $bcA/board.md; out=$($bc $bcA -m "Master: board" board.md)
+check "board-commit: a Master subject is not prefixed twice" '[ "$(git -C $bare log -1 --format=%s main)" = "Master: board" ]'
+# the watch never wakes for a board-commit
+$w probe-bc --repo $bare --once >/dev/null; printf 'board 4\n' > $bcA/board.md; $bc $bcA -m "Andy 10/12: resume" board.md >/dev/null
+out=$($w probe-bc --repo $bare --once); check "watch: a board-commit titled 'Andy …' wakes nothing" '[ -z "$out" ]'
+# origin moved (the other machine pushed): append-only file with merge=union → both lines kept, push ok
+gB pull -q; printf '{"n":1}\n' >> $bcB/cost.jsonl; gB commit -q -am "R-5 x: review cost"; gB push -q 2>/dev/null
+printf '{"n":2}\n' >> $bcA/cost.jsonl; out=$($bc $bcA -m "review cost log" cost.jsonl); rc=$?
+check "board-commit: origin moved, union file → rebased and pushed, both lines kept" '[ $rc = 0 ] && [[ $out == "board-commit ok "* ]] && git -C $bare show main:cost.jsonl | grep -q "\"n\":1" && git -C $bare show main:cost.jsonl | grep -q "\"n\":2"'
+# a real conflict: aborted, reported, exit 1, the checkout is not left mid-rebase
+gB pull -q; printf 'board B\n' > $bcB/board.md; gB commit -q -am "R-6 y: board"; gB push -q 2>/dev/null
+printf 'board A\n' > $bcA/board.md; out=$($bc $bcA -m "board" board.md); rc=$?
+check "board-commit: a rebase conflict → FAIL rebase naming the file, exit 1" '[ $rc = 1 ] && [[ $out == "board-commit FAIL rebase: conflict in board.md"* ]]'
+check "board-commit: after a conflict the checkout is not mid-rebase" '[ ! -d $bcA/.git/rebase-merge ] && [ ! -d $bcA/.git/rebase-apply ]'
+gA fetch -q; gA reset -q --hard origin/main
+out=$($bc $bcA -m "board" board.md); check "board-commit: nothing to commit → exit 0, says so" '[ $? = 0 ] && [ "$out" = "board-commit nothing to commit (board.md)" ]'
+# a held git lock is waited out
+printf 'board 5\n' > $bcA/board.md; touch $bcA/.git/index.lock; (sleep 2; rm -f $bcA/.git/index.lock) &
+out=$(MASTER_GIT_WAIT=1 $bc $bcA -m "board" board.md); rc=$?
+check "board-commit: waits out an index.lock and succeeds" '[ $rc = 0 ] && [[ $out == "board-commit ok "* ]]'
+rm $bcA/old.md; out=$($bc $bcA -m "drop old" old.md)
+check "board-commit: a deleted path is committed as deleted" '[[ $out == "board-commit ok "* ]] && ! git -C $bare cat-file -e main:old.md 2>/dev/null'
+printf 'board 6\n' > $bcA/board.md; out=$($bc $bcA -m "local" --no-push board.md)
+check "board-commit --no-push commits only" '[[ $out == "board-commit ok "*" committed, not pushed (1 files)" ]]'
+gA checkout -q -b no-up; printf 'board 7\n' > $bcA/board.md; out=$($bc $bcA -m "x" board.md); rc=$?
+check "board-commit: no upstream → FAIL push, exit 1" '[ $rc = 1 ] && [[ $out == "board-commit FAIL push: branch no-up has no upstream"* ]]'
+unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
 
 # pmlog.sh: the time comes from the clock; every bad row is listed; unknown lists and caller times are refused.
 pf=$tmp/pm-log.json; printf '{"_about":"x","bounces":[{"at":"2026-12-04 21:2x","what":"a"},{"at":"2026-12-05 00:4x","what":"b"}],"escapeReviews":[{"key":"k","verdict":"escape"}]}' > $pf

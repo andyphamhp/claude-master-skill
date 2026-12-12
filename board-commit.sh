@@ -1,0 +1,83 @@
+#!/bin/zsh
+# Created by Andy
+# Commit master's own files and push them, as ONE command that either fully succeeds or exits non-zero.
+# Why (review of 08-12/12): master's own git use failed 29 times; half of the failures sat inside `a && b; c` chains that still
+# returned success, so a commit that never reached origin looked done. Two were real rebase conflicts in append-only files.
+# And master's commits titled "Andy 09/12: …" passed watch.sh's default --skip '^Master', so about 96 watch wakes were master
+# waking itself for its own bookkeeping.
+#
+# usage: board-commit.sh <repo> -m "<subject>" [--no-push] [--prefix P] <path>...
+#   <path>...   only these paths are added and committed (`git commit --only`): other staged or unstaged changes in the
+#               checkout (a session's, or Andy's) are never swept in. A listed path that was deleted is committed as deleted.
+#   -m          the subject. It always starts with "Master" (the watch's default skip): one that does not gets "Master: " in front.
+#   --prefix P  another fixed prefix instead of "Master: " (a profile whose watch skips another word)
+#   --no-push   commit only (a repo without a remote)
+# Steps: add the paths → commit only them → `git pull --rebase --autostash` → push (the autostash puts other changes in the
+# checkout back unstaged: they stay in the working tree and are never part of master's commit). A push refused because origin moved
+# (another machine pushed in between) pulls and pushes again; a git lock (index.lock, "cannot lock ref") is waited out and
+# retried. A rebase conflict is aborted (the checkout is left as it was before the pull, the commit stays local) and reported.
+# Prints ONE line:
+#   board-commit ok <hash> pushed (<n> files)  |  board-commit ok <hash> committed, not pushed (--no-push)
+#   board-commit nothing to commit (<paths>)                                           exit 0
+#   board-commit FAIL <step>: <first error line>                                       exit 1
+#   usage: …                                                                           exit 2
+# MASTER_GIT_TRIES (default 5) and MASTER_GIT_WAIT (seconds between tries, default 2) tune the retries (tests).
+usage="usage: board-commit.sh <repo> -m \"<subject>\" [--no-push] [--prefix P] <path>..."
+repo=$1; [ -z "$repo" ] && { echo $usage; exit 2; }
+shift
+msg=""; push=1; prefix="Master: "; paths=()
+while [ $# -gt 0 ]; do
+  case $1 in
+    -m) msg=$2; shift 2 ;;
+    --no-push) push=0; shift ;;
+    --prefix) prefix=$2; shift 2 ;;
+    --) shift; paths+=("$@"); break ;;
+    -*) echo $usage; exit 2 ;;
+    *) paths+=("$1"); shift ;;
+  esac
+done
+[ -z "$msg" ] || [ ${#paths} -eq 0 ] && { echo $usage; exit 2; }
+[ -d "$repo" ] || { echo "board-commit FAIL repo: no folder $repo"; exit 1; }
+cd "$repo" || { echo "board-commit FAIL repo: cannot enter $repo"; exit 1; }
+git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo "board-commit FAIL repo: $repo is not a git checkout"; exit 1; }
+# the watch skips master's commits by their subject; the fixed word goes first
+p0=${prefix%%[: ]*}
+[[ $msg == ${p0}* ]] || msg="$prefix$msg"
+tries=${MASTER_GIT_TRIES:-5}; wait_s=${MASTER_GIT_WAIT:-2}
+err=$(mktemp); trap 'rm -f $err' EXIT
+fail() { echo "board-commit FAIL $1: $(grep -v '^[[:space:]]*$' $err | grep -vE '^(hint|  \(use)' | head -1 | cut -c1-200)"; exit 1; }
+# one git command; a lock held by another git process is waited out (it is not an error of ours)
+g() {
+  local i
+  for i in {1..$tries}; do
+    git "$@" 2>$err >/dev/null && return 0
+    grep -qE 'index\.lock|cannot lock ref|Unable to create .*\.lock|could not lock|failed to lock' $err || return 1
+    sleep $wait_s
+  done
+  return 1
+}
+branch=$(git symbolic-ref -q --short HEAD) || { echo "board-commit FAIL branch: HEAD is detached (master commits on a branch)"; exit 1; }
+g add -A -- "${paths[@]}" || fail add
+if git diff --cached --quiet -- "${paths[@]}" 2>/dev/null; then
+  echo "board-commit nothing to commit (${(j:, :)paths})"; exit 0
+fi
+n=$(git diff --cached --name-only -- "${paths[@]}" | wc -l | tr -d ' ')
+g commit -q --only -m "$msg" -- "${paths[@]}" || fail commit
+h=$(git rev-parse --short HEAD)
+[ $push = 0 ] && { echo "board-commit ok $h committed, not pushed ($n files)"; exit 0; }
+git rev-parse -q --verify '@{upstream}' >/dev/null 2>&1 || { echo "board-commit FAIL push: branch $branch has no upstream (commit $h is local; use --no-push or set one)"; exit 1; }
+for i in {1..$tries}; do
+  if ! g pull -q --rebase --autostash; then
+    if [ -d "$(git rev-parse --git-path rebase-merge)" ] || [ -d "$(git rev-parse --git-path rebase-apply)" ]; then
+      files=$(git diff --name-only --diff-filter=U | tr '\n' ' ')
+      git rebase --abort >/dev/null 2>&1
+      echo "board-commit FAIL rebase: conflict in ${files% } (rebase aborted; commit $(git rev-parse --short HEAD) is local, not pushed)"; exit 1
+    fi
+    fail pull
+  fi
+  g push -q && { echo "board-commit ok $(git rev-parse --short HEAD) pushed ($n files)"; exit 0; }
+  # refused because origin moved between our pull and push: pull again
+  grep -qE 'rejected|fetch first|non-fast-forward|stale info' $err || fail push
+  sleep $wait_s
+done
+fail push
