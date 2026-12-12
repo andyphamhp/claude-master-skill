@@ -573,6 +573,14 @@ out=$(MASTER_CLAUDE_MATCH=no-such-program-xyz MASTER_HOOK_PID=$$ $skill/on-compa
 head -c 30000 /dev/zero | tr '\0' 'a' > $tmp/checkpoint-probe-m.md
 out=$(MASTER_HOOK_PID=$$ $skill/on-compact.sh); check "hook caps a huge checkpoint and says (cut)" '[ ${#out} -lt 21000 ] && [[ $out == *"(cut)"* ]]'
 rm -f $tmp/master-pid-probe-m $tmp/checkpoint-probe-m.md
+# start-master.sh / open-session.sh: master and its sessions compact near ~150k (review 08-12/12), the global settings untouched
+out=$(MASTER_DRY=1 $skill/start-master.sh probe-lead --remote-control); check "start-master: autocompact window + master settings, extra args kept" '[ "$out" = "claude -n probe-lead --autocompact 200k --settings $skill/master-settings.json --remote-control" ]'
+out=$($skill/start-master.sh 2>&1); rc=$?; check "start-master no args → usage, exit 2" '[ $rc = 2 ] && [[ $out == usage:* ]]'
+for js in master-settings.json session-settings.json; do
+  v=$(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["env"]["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"])' $skill/$js 2>/dev/null)
+  check "$js sets CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=75" '[ "$v" = 75 ]'
+done
+grep -q -- '--autocompact ${MASTER_AUTOCOMPACT:-200k} --settings' $skill/open-session.sh; check "launched sessions get the 200k autocompact window" '[ $? = 0 ]'
 
 # checkpoint.sh: a corrupt count file does not break the tick
 echo garbage > $tmp/checkpoint-probe-zz.count; out=$($skill/checkpoint.sh tick probe-zz 2>&1); check "checkpoint tick survives a corrupt count file" '[[ $out == "checkpoint due (no checkpoint yet)" ]] && [ "$(cat $tmp/checkpoint-probe-zz.count)" = 1 ]'

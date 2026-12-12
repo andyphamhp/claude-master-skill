@@ -11,7 +11,8 @@
 #   4. registers "<window-id> <tty> <name>" in state/windows.log so close-session.sh / --sweep can find it (and "<name> <master-name>"
 #      in state/session-masters.log, which watch.sh reads so a watch reports only its own master's sessions),
 #      and "<name> <repo>" in state/repos.log for the one-session-per-repo check.
-# Prints one line: "opened <name> (window <id>, <tty>)" or "FAILED <name>: …" (exit 1).
+# Prints one line: "opened <name> (window <id>, <tty>)" or "FAILED <name>: …" (exit 1); a session that did not start adds a
+# second line pointing to ref/sessions.md §open, where the rare launch cases are described.
 name=$1; model=$2; brief=$3; repo=${4:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}; master=${5:-${MASTER_NAME:-master}}
 [ -z "$name" -o -z "$model" -o -z "$brief" ] && { echo "usage: open-session.sh <name> <model> <brief-path> [repo-dir] [master-name]"; exit 2; }
 [[ $name =~ '^[A-Za-z0-9_-]+$' ]] || { echo "FAILED $name: a session name uses only letters, digits, - and _ (it is matched in log files and screen names)"; exit 2; }
@@ -106,8 +107,9 @@ cd ${(q)repo} || exit 1
 # The heavy.sh rule is in the launch prompt itself, not only in briefs: 04/12 18:38 sessions ran xctest / node / Python suites
 # outside heavy.sh (slots 0/2) → load 139 on 10 cores and a 153 s stall (perf-log).
 unset -m 'CLAUDE*'
-# session-settings.json: the session-guard.sh hook (no pkill / killall, no git worktree remove; 03-06/12 incidents).
-exec claude -n $name --model $model --permission-mode bypassPermissions --settings ${(q)${0:A:h}}/session-settings.json 'Đọc và làm theo $brief . Cần hỏi gì thì hỏi master (SendMessage tới "$master"), không hỏi Andy. Câu hỏi thuộc phần việc của session khác (file nó giữ, xem board Sessions) → dùng ListAgents tìm session theo tên trên board rồi SendMessage hỏi thẳng nó, báo master một dòng. Không sửa file session khác đang giữ. Máy dùng chung: mọi full test suite, xcodebuild / simulator, build bundle, headless Chrome và script Python / node chạy nhiều tiến trình PHẢI chạy qua ~/.claude/skills/master/heavy.sh <lệnh> (tối đa 2 job nặng cả máy), mỗi lần một job, không tự chạy song song; test lẻ một file thì chạy thẳng. Không bao giờ pkill / killall theo tên hay pattern: chỉ kill đúng pid của tiến trình chính mình đã mở. Xong thì báo master.'
+# session-settings.json: the session-guard.sh hook (no pkill / killall, no git worktree remove; 03-06/12 incidents) and the
+# compaction env; with --autocompact 200k the session compacts near ~150k tokens like master (start-master.sh says why).
+exec claude -n $name --model $model --permission-mode bypassPermissions --autocompact ${MASTER_AUTOCOMPACT:-200k} --settings ${(q)${0:A:h}}/session-settings.json 'Đọc và làm theo $brief . Cần hỏi gì thì hỏi master (SendMessage tới "$master"), không hỏi Andy. Câu hỏi thuộc phần việc của session khác (file nó giữ, xem board Sessions) → dùng ListAgents tìm session theo tên trên board rồi SendMessage hỏi thẳng nó, báo master một dòng. Không sửa file session khác đang giữ. Máy dùng chung: mọi full test suite, xcodebuild / simulator, build bundle, headless Chrome và script Python / node chạy nhiều tiến trình PHẢI chạy qua ~/.claude/skills/master/heavy.sh <lệnh> (tối đa 2 job nặng cả máy), mỗi lần một job, không tự chạy song song; test lẻ một file thì chạy thẳng. Không bao giờ pkill / killall theo tên hay pattern: chỉ kill đúng pid của tiến trình chính mình đã mở. Xong thì báo master.'
 EOF
 chmod +x $launcher
 wait_claude() {
@@ -141,7 +143,8 @@ if [ "${MASTER_UI:-screen}" = screen ]; then
   sf=$(${MASTER_SCREEN:-screen} -ls 2>/dev/null | awk -v n="$name" '{i=index($1,"."); if (i && substr($1,i+1)==n) {print $1; exit}}')
   [ -n "$sf" ] && ${MASTER_SCREEN:-screen} -S $sf -X quit >/dev/null 2>&1
   perf_event failed $name "claude did not start in screen"
-  echo "FAILED $name: claude did not start in screen (launcher $launcher)"; exit 1
+  echo "FAILED $name: claude did not start in screen (launcher $launcher)"
+  echo "see ~/.claude/skills/master/ref/sessions.md §open"; exit 1
 fi
 # iTerm2 can stop answering AppleScript (04/12: a modal "close window?" dialog left after sessions were stopped by pid hung every
 # osascript call for hours). So every osascript call has a time limit, the window runs the launcher as its command (the window
@@ -159,4 +162,5 @@ fi
 cmd=$dir/launch-$name.command; cp $launcher $cmd; chmod +x $cmd
 ${MASTER_OPEN:-open} -a Terminal $cmd && wait_claude && register terminal "Terminal.app"
 perf_event failed $name "claude did not start (iTerm/Terminal)"
-echo "FAILED $name: claude did not start (iTerm${wid:+ window $wid}${wid:- not answering}, then Terminal.app; launcher $launcher)"; exit 1
+echo "FAILED $name: claude did not start (iTerm${wid:+ window $wid}${wid:- not answering}, then Terminal.app; launcher $launcher)"
+echo "see ~/.claude/skills/master/ref/sessions.md §open"; exit 1

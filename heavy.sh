@@ -86,7 +86,7 @@ if [[ " $* " =~ 'xcodebuild[[:space:]].*(test|test-without-building|archive)[[:s
 fi
 until take "$@"; do
   [ $said = 0 ] && { echo "heavy: waiting for a slot ($($0 --status))" >&2; said=1; }
-  [ $waited -ge $max ] && { echo "heavy: no slot after ${max}s ($($0 --status))" >&2; exit 75; }
+  [ $waited -ge $max ] && { echo "heavy: no slot after ${max}s ($($0 --status)); see ~/.claude/skills/master/ref/sessions.md §heavy" >&2; exit 75; }
   sleep 5; waited=$((waited+5))
 done
 # nice 10: the job yields CPU to the UI (WindowServer, iTerm, Claude TUIs) and to interactive work; it is not throttled when the Mac is idle.
