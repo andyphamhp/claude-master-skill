@@ -1,0 +1,108 @@
+<!-- Created by Andy -->
+# Implementer sessions — full reference
+
+SKILL.md "Coordinating implementer sessions" holds the rules; this file holds the mechanics. `open-session.sh` prints a pointer
+here when a launch fails; `heavy.sh` when no slot frees.
+
+## §open — how a session starts
+Andy 03/12: "dùng iterm để đỡ phải xin cấp quyền, các session vẫn phải giao tiếp được với nhau" (nested `start_session` sessions
+kept stopping on permission prompts Andy had to approve). Andy 04/12 15:03: "sau khi dùng hay có dấu hiệu quá tải máy, iterminal
+session hay bị đơ" (macOS reports showed iTerm's one main thread at 99 % CPU redrawing every Claude window, hangs on AppleScript and
+on quit). Default now: `open-session.sh` runs the session in a **detached GNU `screen`**: no window, nothing drawn, no AppleScript,
+no "close window?" dialog; still `bypassPermissions`, still in `ListAgents`, still answers `SendMessage`. Andy watches one with
+`screen -r <item>` (leave it again: Ctrl-A then D; `screen -ls` lists them). `MASTER_UI=iterm` brings back the iTerm window.
+
+    ~/.claude/skills/master/open-session.sh <item> <model> <brief> <repo> <master id>
+
+- `<item>` is the session name ([a-z0-9-], ≤ 24), `<model>` by the model rule, `<repo>` the folder it works in.
+- `<master id>` is master's own **`claude -n` name** (fixed: `<project>-lead`, `<project>-site`, or for a single-machine project
+  `<project>-master`; never a `local_…` id or a title: those change when master restarts and the session's `done:` goes to a dead
+  address).
+- The session runs `claude -n <item> --permission-mode bypassPermissions --autocompact 200k --settings session-settings.json` in
+  its own screen; its prompt tells it to ask master by that id and to ask sibling sessions by name (`ListAgents`).
+- The script prints one line: `opened <item> (screen screen, /dev/ttys…)` / `QUEUED <item> (n/max running in <project>)` /
+  `QUEUED <item> (machine busy: …)` / `QUEUED <item> (repo held by <other>)` / `FAILED …`.
+  - `QUEUED` → a row in the board's Queued table.
+  - `FAILED` → `close-session.sh --sweep --master <master>` and tell Andy.
+  - iTerm not answering AppleScript (a modal dialog, `MASTER_UI=iterm` only) is handled by the script: every osascript call times
+    out and the session opens in Terminal.app instead (`opened … (Terminal.app …)`).
+- Never stop a session by pid while its iTerm window is open and then close the window: that raises the "close window?" dialog
+  that froze iTerm on 04/12; never a hand-written osascript (Andy 02/12: "có mấy terminal tôi thấy mở lên mà không làm gì").
+- Nested `start_session` only when Andy asks for it. An iTerm session has no `local_…` link; name it in the digest. Its end of turn
+  does NOT reach master by itself: it reports by `SendMessage` ("done: …"), so the heartbeat is what notices a silent one.
+
+## §limits — sessions per project, machine check, queue
+Andy 02/12: "nếu quá nhiều việc thì cần có max task, vượt quá max thì cho vào queue"; Andy 03/12: "Mỗi dự án phải có tối thiểu 1
+session chứ. Tối đa 4. Check hiệu năng của máy trước khi cho phép mở session". The limit is **per project** (project = the repo,
+all its worktrees together), never global: one project's sessions never take another project's slot.
+- **Min 1:** a project with no running session may always open one, unless the machine is critical.
+- **Max 4:** at most `Max sessions: N` per project (from the profile; default 4) → `QUEUED <item> (n/max running in <project>)`.
+- **Machine check** before the 2nd..4th session of a project: CPU idle ≥ 25 %, memory free ≥ 20 %, swap free ≥ 512 MB, macOS
+  memory pressure normal, and fewer than `MASTER_MACHINE_MAX` (default 6) BUSY `claude` processes on the whole Mac (CPU ≥
+  `MASTER_BUSY_CPU`, default 5 %: an idle claude tab sits at 1–4 %; idle sessions do not count — Andy 05/12: "thế này mà lại không
+  cho mở thêm session", a project was queued on a light Mac, 81 % RAM free, because idle sessions of other projects filled the
+  count), else `QUEUED <item> (machine busy: …)`. Critical (blocks even the 1st session and `--force`): memory free < 10 %, swap
+  free < 256 MB or memory pressure critical. `open-session.sh` does all checks itself. (macOS load average is not used: Spotlight
+  and I/O inflate it.)
+- Count = this project's screen / iTerm sessions still running `claude -n` + any old nested session of this project still live
+  and not done.
+- Blocked → start nothing; write the brief anyway and put a row in the board's **Queued** table (priority · item · brief · why it
+  waits · queued at). Order: P0 first, then P1, then by age. When a session closes, or on a heartbeat for `machine busy`, start the
+  top Queued row in the same turn. Before writing `QUEUED … (machine busy)`, first close this project's finished or idle sessions
+  and retry `open-session.sh` once.
+- Answering a live session's question, or sending a live session an add-on that fits its files, is not a new session and needs no
+  slot. Only Andy's explicit P0 may go over the project max or a busy machine (`--force`, 6th argument; it never overrides the
+  critical check or the one-session-per-repo lock). Say in the digest how many are running and queued.
+
+## §heavy — heavy jobs share the machine's slots
+24/11: parallel suites pushed the load past 200. Every brief says: run full test suites, `xcodebuild` / simulator runs, bundle
+builds and headless-Chrome walks as `~/.claude/skills/master/heavy.sh <command>` (at most `MASTER_HEAVY_SLOTS`, default 2, at once
+on the Mac across all projects, `nice 10`; exit code = the command's; waits up to 1 h, then exit 75 "no slot"). Each job's worker
+fan-out is capped at cores / slots − 1 and never above half the cores (VITEST_MAX_WORKERS, *_NUM_THREADS, xcodebuild -jobs and
+-parallel-testing-worker-count); a caller may lower it, never raise it (10/12: 9 workers on a 10-core Mac froze it for 194 s).
+Quick single test files run directly. `heavy.sh --status` prints one line (`heavy <busy>/<slots>: …`).
+Exit 75 (no slot after an hour): the slots are held by something long; `heavy.sh --status` names it. Tell the session to wait, or
+ask the holder's session what it runs; never kill another session's job.
+
+## §locks — no collisions, the details
+Andy 03/12: "đảm bảo các session không bị xung đột với nhau". Three locks, all checked before a launch:
+1. **One session per repo folder.** `open-session.sh` refuses a repo whose holder still runs (`QUEUED <item> (repo held by
+   <other>)`, state in `state/repos.log`), because two sessions in one checkout switch branches and commit under each other. Only a
+   project whose sessions each make their own `git worktree add` (the profile says so) sets `MASTER_SHARED_REPO=1`.
+2. **One owner per file.** Before briefing, check the board's Sessions "files held": if another session holds the same files
+   (generated bundles, shared data files, lockfiles, a shared rules file, a mirror folder), queue the brief. The brief lists the
+   files the session may touch and says "do not edit files another session holds; ask it instead".
+3. **One owner per shared target.** Two sessions never deploy to, migrate or seed the same environment (same cloud project, same
+   server folder, same simulator) at once: the brief names the session's simulator / dev account / test data prefix, and the
+   second waits in Queued.
+A collision that happens anyway: stop the later session, tell Andy, record it on the board.
+
+## §close — closing sessions, sweeping, worktrees
+- A screen or iTerm session: `~/.claude/skills/master/close-session.sh <name>` (sends `/exit`, waits; a screen that will not exit is
+  quit, an iTerm one is left and Andy told).
+- Then `close-session.sh --sweep --master <master>`: prints `swept <n>, orphans <m>`: ended screens / windows, plus orphaned
+  headless Chrome and vitest workers of this user whose parent is gone, plus a scratchpad python job older than every live `claude`
+  process, whose session is therefore gone for sure; a python job that a live session may still own is never killed: the line ends
+  with `, suspects <k> (<pid> <age>s <cwd>; …)` and master names them to Andy in one line. Also at the end of every master turn
+  that opened or closed a window (the sweep also frees the repo locks of sessions that ended).
+- The item's worktree: `~/.claude/skills/master/worktree-done.sh <worktree>` once the item is accepted (lone master / lead) or has
+  landed (site). It removes the worktree only when its HEAD is in main, nothing is uncommitted or untracked, every git-ignored file
+  is disposable (node_modules, build output, caches) and no process works in it; otherwise it prints `kept <wt>: <why>` and master
+  copies out what matters (evidence, test inputs) or names it in the digest. `worktree-done.sh --sweep <repo>` at every checkpoint
+  removes the rest (review 08-12/12: 19 worktrees of landed items left, disk down to 8 GB).
+- An old nested session: archive it right away with `mcp__ccd_session_mgmt__archive_session` (Andy 03/12: "nested session nào xong
+  rồi thì đóng nhé" — standing say-so), one line in the digest. Not while it still holds a follow-up master sent (merge, deploy, a
+  fix) or its uncommitted work.
+- Sessions of other projects or Andy's own terminal tabs: never close them; name the idle ones to Andy (project, age) in one line.
+
+## §done-check — checking a done report, the full rule
+On a done report master runs
+  `~/.claude/skills/master/done-check.sh <worktree> <item> <hash> --briefs <briefs dir>` (plus `--map <gate map>` when the profile has
+  one) and reads its last line. It checks: every changed file is in the brief's `Files:` line; the newest review says verdict ok and
+  nothing but docs changed after it (after the `head <hash>` the review names, or else after the review file's time); the gates receipt
+  is for this exact tree and covers every suite the map asks for; the done file has `evidence: <path>` lines (or `evidence: none
+  (<why>)`) whose files exist; the worktree is clean. `done-check ok` → accept; any `FAIL` → send the lines back and log a bounce.
+  (01-06/12 schuco: 7 of 8 bounces were items accepted without a re-review or re-run after their last fix; about 11 broken mains came
+  from suites not run, or not run on the code that landed.) The landing session runs `gates.sh verify` on the commit it pushes.
+  Master does NOT re-run suites or review code itself. Implementer sessions run with `session-guard.sh` (open-session.sh loads it):
+  `pkill` / `killall` and `git worktree remove` are refused (03-06/12: three sessions killed other sessions' processes by name).

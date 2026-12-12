@@ -1,0 +1,69 @@
+<!-- Created by Andy -->
+# The silent watch — full reference
+
+SKILL.md "Heartbeat" holds the rule; this file holds the detail. `watch.sh` ends a wake that has a rare event with
+`see ~/.claude/skills/master/ref/watch.md §<EVENT>`: read that section in the same turn.
+
+## What it is
+08/12, idea from master-agent: the old 20-minute CronCreate heartbeat cost a full model turn every time, even when nothing had
+happened. While anything is in flight or queued, master keeps ONE watch running as a background job (Bash `run_in_background`):
+
+    ~/.claude/skills/master/watch.sh <master> --repo <repo>… --briefs <briefs dir>
+
+A lead with a site adds `--fetch-min 5`; a profile with a new-message command adds `--channel-cmd "<it>"` (checked every 30 min);
+one with metrics adds `--publish-log <its publish log>`. It checks by itself, with no model turn, every minute: commits on the
+**main branch only** (master's own `Master…` commits never wake it: commit through `board-commit.sh`, which puts `Master: ` in
+front of every subject), new `.done.md` files, ended sessions, new site-status lines, new channel messages, a failed metrics
+publish, and runs `close-session.sh --sweep --master <master>` every 10 min. It **exits only when something changed**, printing one
+line per event (`COMMIT` / `SITE` / `DONE` / `ENDED` / `PROMPT` / `CHANNEL` / `METRICS` / `SWEPT` / `TICK` / `TIMEOUT`); that exit
+wakes master. Master acts on the lines, then does the heartbeat work, then starts the watch again in the same turn.
+
+## §rebaseline
+Before starting the watch again at the end of a turn whose events were already handled (a done report that also came by
+SendMessage, a commit master already read), run the same command with `--rebaseline` first. It records the current state, prints
+what it absorbed as `seen <EVENT> …` lines and exits; the channel is never absorbed. A `seen` line that master had not handled is
+still news: handle it in that turn. (Review 08-12/12: ~96 master replies were "already handled in the previous turn".)
+
+## §ALREADY
+A second watch is refused (`ALREADY <pid>`): on `ALREADY`, master does NOT start another and does not treat it as an event; the
+running watch will wake it, so master just ends the turn. A stale pid file (older than the boot, a pid that is not a watch of this
+master) never causes `ALREADY`, and a watch whose master died (no claude process among its ancestors) is killed and replaced.
+
+## §PROMPT
+`PROMPT <session> <question>` (10/12: a session's subagent sat 1 h on "Do you want to proceed?" while master said "đang làm"): a
+screen session this master opened sits on a Claude Code permission prompt (the watch takes a `screen -X hardcopy` of each live
+screen session every check and looks in its bottom 12 lines; once per prompt, again only for a new one or the same one after it
+cleared). On `PROMPT` master captures the screen the same turn, handles the prompt (when the command is not fully visible: decline
+it and re-brief the session) and tells Andy in that same turn, never "đang làm". The watch never answers a prompt itself.
+
+## §CHANNEL-ERROR
+`CHANNEL-ERROR rc=<n> …`: the channel command fails (once per distinct failure). Fix it or tell Andy once.
+
+## §METRICS
+`METRICS <line>`: the metrics publish failed. `METRICS stale …`: the publish log has not been written for `--publish-stale-h`
+hours (default 6): the publisher is probably dead. Tell Andy once; re-run the profile's publish command and read its error.
+
+## §SWEPT
+`SWEPT` comes only for this master's own things: the sweep closed one of its sessions, or a new suspect process sits under one of
+its `--repo` / `--briefs` dirs. Name suspects to Andy in one line (pid, age, folder); never kill a suspect by name.
+A watch never reports another master's sessions (the `<master>` given to `watch.sh` must be the same id as open-session's 5th
+argument, or its sessions are nobody's): `open-session.sh` records `<session> <master-name>` in `state/session-masters.log` and
+`ENDED` uses only the watch's own master (sessions opened before that record existed are ignored); a watch idle for over 2 hours
+starts from a fresh baseline. The watch's own sweep is `close-session.sh --sweep --master <master>`: it closes only that master's
+dead sessions (and ones with no record); a plain `--sweep` still sweeps all. What stays machine-wide on purpose: the machine check
+and critical block in `open-session.sh`, the `heavy.sh` slots, the orphan-process cleanup.
+
+## §TIMEOUT
+`TIMEOUT`: the watch ran `--max-hours` (default 12) without an event. Do the heartbeat work and start it again if anything is
+still in flight or queued.
+
+## §timer
+Timer only when needed: `--tick-min 30` while a session is PAUSED, a Queued row waits for a busy machine, or a lead line is
+unanswered; **an open question to Andy → `--tick-min 5`** (the 5-minute "decide yourself" rule has no other timer; back to the
+slower timer once it is answered or decided); `--tick-min 60` while a session is in flight (the long-silence check); the
+profile's channel-check interval if it has one; none otherwise.
+
+## Heartbeat work (every wake)
+Read notifications; check board sessions (alive? committed? done file?); nudge paused sessions; start Queued rows if slots are
+free; channel check if due; `checkpoint.sh tick`. Nothing in flight and nothing queued → do not start the watch again. Where no
+background job is available, fall back to ONE CronCreate check-in every 20 min (CronList first, never two; CronDelete when idle).

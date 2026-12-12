@@ -2,7 +2,7 @@
 # Created by Andy
 # Master checkpoint (Andy 04/12: "cần có một cơ chế update memory bank, context rồi clean để tránh bị tràn context, dẫn tới việc
 # nhầm lẫn cần tôi cấp quyền như 5 tiếng trước, ngoài ra giúp tiết kiệm token").
-# usage: checkpoint.sh tick <master>   count one heartbeat; prints "checkpoint due (<why>)" or "ok <n>"
+# usage: checkpoint.sh tick <master>   count one heartbeat; prints "checkpoint due (<why>) → read …/ref/checkpoint.md" or "ok <n>"
 #        checkpoint.sh path <master>   prints the checkpoint file path
 #        checkpoint.sh done <master>   checks the checkpoint file just written; prints "checkpoint ok" (resets the count) or the problems
 #        checkpoint.sh done <master> site   the same for a SITE master, plus: a "## Lead's tasks" section (one "- <item> P<n> brief <path> …"
@@ -32,9 +32,11 @@ case $cmd in
     c=$(cat $count 2>/dev/null); [[ $c == <-> ]] || c=0   # a corrupt count file must not break every tick
     n=$(( c + 1 )); echo $n > $count
     a=$(age_min $file)
-    if [ ! -f $file ]; then echo "checkpoint due (no checkpoint yet)"
-    elif [ $n -ge $every ]; then echo "checkpoint due ($n heartbeats)"
-    elif [ $a -ge $((hours*60)) ]; then echo "checkpoint due (last one ${a} min ago)"
+    # a due checkpoint names the file that holds the procedure (it left SKILL.md's core)
+    ref="→ read ~/.claude/skills/master/ref/checkpoint.md"
+    if [ ! -f $file ]; then echo "checkpoint due (no checkpoint yet) $ref"
+    elif [ $n -ge $every ]; then echo "checkpoint due ($n heartbeats) $ref"
+    elif [ $a -ge $((hours*60)) ]; then echo "checkpoint due (last one ${a} min ago) $ref"
     else echo "ok $n"; fi ;;
   done)
     p=()

@@ -131,12 +131,27 @@ text=$(<$skill/SKILL.md)
 check "front matter name: master" '[ "$(sed -n 1,2p $skill/SKILL.md)" = "---"$'"'"'\n'"'"'"name: master" ] && sed -n 3p $skill/SKILL.md | grep -q "^description: " && [ "$(sed -n 4p $skill/SKILL.md)" = "---" ]'
 desc=$(sed -n '3p' $skill/SKILL.md | sed 's/^description: //')
 check "description has no second ': ' (YAML)" '[[ $desc != *": "* ]]'
-for p in ${(u)${(f)"$(grep -oE '~/\.claude/skills/master/[A-Za-z0-9_./-]+' $skill/SKILL.md)"}}; do
+# the skill is SKILL.md (core) + ref/ (rare detail) + role/ (lead / site protocol): every path quoted in any of them exists
+docs=($skill/SKILL.md $skill/ref/*.md(N) $skill/role/*.md(N))
+for p in ${(u)${(f)"$(grep -ohE '~/\.claude/skills/master/[A-Za-z0-9_./-]+' $docs)"}}; do
   f=${p/#\~/$HOME}; f=${f%.}
-  check "SKILL.md path exists: $p" '[ -e $f ]'
+  check "skill doc path exists: $p" '[ -e $f ]'
 done
+alltext=$(cat $docs)
 for c in "open-session.sh <item>" "repo held by" "machine busy" "running in <project>" "close-session.sh <name>" "close-session.sh --sweep" "tests/run.sh" "heavy.sh" "screen -r"; do
-  check "SKILL.md mentions $c" '[[ $text == *"$c"* ]]'
+  check "skill docs mention $c" '[[ $alltext == *"$c"* ]]'
+done
+# every ref/ or role/ file SKILL.md names exists, and every such file is named in SKILL.md (none orphaned, none missing)
+for r in ${(u)${(f)"$(grep -oE '(ref|role)/[a-z-]+\.md' $skill/SKILL.md)"}}; do check "SKILL.md names an existing $r" '[ -f $skill/$r ]'; done
+for f in $skill/ref/*.md(N) $skill/role/*.md(N); do r=${f#$skill/}; check "SKILL.md names $r" '[[ $text == *"$r"* ]]'; done
+# the pointers scripts print land on a real section
+for e in PROMPT SWEPT CHANNEL-ERROR METRICS TIMEOUT ALREADY rebaseline timer; do check "ref/watch.md has §$e" 'grep -q "^## §$e" $skill/ref/watch.md'; done
+for e in open limits heavy locks close done-check; do check "ref/sessions.md has §$e" 'grep -q "^## §$e" $skill/ref/sessions.md'; done
+# the part the harness re-attaches after a compaction (first ~5,000 tokens) holds the core rules and stays small
+head_txt=$(awk '/compaction-mark/{exit} {print}' $skill/SKILL.md)
+check "SKILL.md above the compaction mark is under 17,000 characters (${#head_txt})" '[ ${#head_txt} -lt 17000 ]'
+for c in "board-commit.sh" "chưa kiểm chứng" "never call the Skill tool" "Andy's stop words: three levels" "since.sh" "An approval quotes Andy" "Every message stands alone" "profile.sh --load"; do
+  check "SKILL.md core (above the mark) keeps: $c" '[[ $head_txt == *"$c"* ]]'
 done
 
 # iTerm not answering AppleScript (04/12): a hung osascript must time out, then Terminal.app is tried; with both stubbed to do
@@ -224,14 +239,14 @@ unset MASTER_PERF_FAKE_PS MASTER_PERF_DIAG_DIRS
 # checkpoint.sh: tick says due with no file, then counts; done checks sections + verbatim-quote format; done resets the count.
 c=$skill/checkpoint.sh
 out=$($c 2>&1); rc=$?; check "checkpoint no args → usage, exit 2" '[ $rc = 2 ] && [[ $out == usage:* ]]'
-out=$($c tick probe-m); check "tick with no checkpoint → due" '[[ $out == "checkpoint due (no checkpoint yet)" ]]'
+out=$($c tick probe-m); check "tick with no checkpoint → due" '[[ $out == "checkpoint due (no checkpoint yet) → read ~/.claude/skills/master/ref/checkpoint.md" ]]'
 cf=$($c path probe-m); check "path is in the state dir" '[ "$cf" = $tmp/checkpoint-probe-m.md ]'
 printf '## In flight\n## Queued\n## Waiting for Andy\n## Andy'"'"'s standing words\n- prices wait for Andy\n## Promises to Andy\n## Resume\n' > $cf
 out=$($c done probe-m); rc=$?; check "done refuses a standing word without date + quote" '[ $rc = 1 ] && [[ $out == *"standing words must read"* ]]'
 printf '## In flight\n## Queued\n## Waiting for Andy\n## Andy'"'"'s standing words\n- 04/12 07:58 "Wtf, làm đi, t nói lúc nào ?"\n## Promises to Andy\n## Resume\n' > $cf
 out=$($c done probe-m); check "done accepts a good checkpoint" '[ "$out" = "checkpoint ok" ]'
 out=$($c tick probe-m); check "tick after done → ok 1" '[ "$out" = "ok 1" ]'
-out=$(MASTER_CHECKPOINT_EVERY=2 $c tick probe-m); check "tick reaches the limit → due" '[[ $out == "checkpoint due (2 heartbeats)" ]]'
+out=$(MASTER_CHECKPOINT_EVERY=2 $c tick probe-m); check "tick reaches the limit → due" '[[ $out == "checkpoint due (2 heartbeats) → read ~/.claude/skills/master/ref/checkpoint.md" ]]'
 printf '## In flight\n' > $cf
 out=$($c done probe-m); rc=$?; check "done lists missing sections" '[ $rc = 1 ] && [[ $out == *"missing section: ## Queued"* ]]'
 
@@ -571,8 +586,27 @@ echo $$ > $tmp/master-pid-probe-m; echo hi > $tmp/checkpoint-probe-m.md
 out=$(MASTER_BOOT_EPOCH=$(( $(date +%s) + 100 )) MASTER_HOOK_PID=$$ $skill/on-compact.sh); check "hook ignores a master-pid file older than boot" '[ -z "$out" ]'
 out=$(MASTER_CLAUDE_MATCH=no-such-program-xyz MASTER_HOOK_PID=$$ $skill/on-compact.sh); check "hook ignores a pid that is not claude" '[ -z "$out" ]'
 head -c 30000 /dev/zero | tr '\0' 'a' > $tmp/checkpoint-probe-m.md
-out=$(MASTER_HOOK_PID=$$ $skill/on-compact.sh); check "hook caps a huge checkpoint and says (cut)" '[ ${#out} -lt 21000 ] && [[ $out == *"(cut)"* ]]'
-rm -f $tmp/master-pid-probe-m $tmp/checkpoint-probe-m.md
+out=$(MASTER_HOOK_PID=$$ $skill/on-compact.sh </dev/null); check "hook stays under the 10,000-char hook cap, says (cut) and lists the whole checkpoint to Read" '[ ${#out} -lt 10000 ] && [[ $out == *"(cut)"* ]] && [[ $out == *"READ NOW"*"checkpoint-probe-m.md (the whole checkpoint"* ]]'
+# after a compaction: no second Skill load; the rest of SKILL.md from its mark and the role files of the session's folder
+mark=$(grep -n compaction-mark $skill/SKILL.md | head -1 | cut -d: -f1)
+check "SKILL.md has the compaction mark" '[ -n "$mark" ]'
+lp2=$(mktemp -d); mkdir -p $lp2/.claude; printf '# p\n## Machines\n| Hostname | Role | Master |\n|---|---|---|\n| probe-host | lead | x-lead |\n## Metrics\nx\n' > $lp2/.claude/master-profile.md
+echo short > $tmp/checkpoint-probe-m.md
+out=$(echo "{\"cwd\": \"$lp2\", \"source\": \"compact\"}" | MASTER_HOST=probe-host MASTER_HOOK_PID=$$ $skill/on-compact.sh)
+check "hook: says not to call the Skill tool again" '[[ $out == *"do NOT call the Skill tool for master again"* ]]'
+check "hook: lists the rest of SKILL.md from the mark" '[[ $out == *"- $skill/SKILL.md from line $mark to the end"* ]]'
+check "hook: lists the role and metrics files of the session's folder (cwd from stdin)" '[[ $out == *"- $skill/role/lead-site.md"$'"'"'\n'"'"'"- $skill/role/lead.md"$'"'"'\n'"'"'"- $skill/ref/metrics.md"* ]] && [[ $out == *"This machine: role lead"* ]]'
+check "hook: a short checkpoint is printed whole, not listed" '[[ $out != *"(the whole checkpoint"* ]] && [[ $out == *short* ]]'
+# profile.sh --load: the role decides which files master reads (SKILL.md Step 0)
+out=$(MASTER_HOST=probe-host $skill/profile.sh --load $lp2)
+check "profile --load: lead role + its files + metrics" '[ "$out" = "profile ${lp2:A}/.claude/master-profile.md"$'"'"'\n'"'"'"role lead (host probe-host)"$'"'"'\n'"'"'"read $skill/role/lead-site.md"$'"'"'\n'"'"'"read $skill/role/lead.md"$'"'"'\n'"'"'"read $skill/ref/metrics.md" ]'
+sed -i "" "/^## Metrics/,\$d" $lp2/.claude/master-profile.md; printf '| probe-site | site of the lead | x-site |\n' >> $lp2/.claude/master-profile.md
+out=$(MASTER_HOST=probe-site $skill/profile.sh --load $lp2); check "profile --load: 'site of the lead' is a site" '[[ $out == *"role site (host probe-site)"*"read $skill/role/site.md"* ]] && [[ $out != *metrics* ]]'
+out=$(MASTER_HOST=nowhere $skill/profile.sh --load $lp2); check "profile --load: a host not in the table → role unknown, no role files" '[[ $out == *"role unknown (host nowhere"* ]] && [[ $out != *"read "* ]]'
+printf '# p\n' > $lp2/.claude/master-profile.md
+out=$($skill/profile.sh --load $lp2); check "profile --load: no Machines table → lone, no role files" '[[ $out == *"role lone"* ]] && [[ $out != *"read "* ]]'
+for f in ${(f)"$(MASTER_HOST=probe-host $skill/profile.sh --load $lp2 | sed -n 's/^read //p')"} $skill/role/lead-site.md $skill/role/lead.md $skill/role/site.md $skill/ref/metrics.md; do check "profile --load file exists: ${f:t}" '[ -f $f ]'; done
+rm -rf $lp2
 # start-master.sh / open-session.sh: master and its sessions compact near ~150k (review 08-12/12), the global settings untouched
 out=$(MASTER_DRY=1 $skill/start-master.sh probe-lead --remote-control); check "start-master: autocompact window + master settings, extra args kept" '[ "$out" = "claude -n probe-lead --autocompact 200k --settings $skill/master-settings.json --remote-control" ]'
 out=$($skill/start-master.sh 2>&1); rc=$?; check "start-master no args → usage, exit 2" '[ $rc = 2 ] && [[ $out == usage:* ]]'
@@ -581,9 +615,10 @@ for js in master-settings.json session-settings.json; do
   check "$js sets CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=75" '[ "$v" = 75 ]'
 done
 grep -q -- '--autocompact ${MASTER_AUTOCOMPACT:-200k} --settings' $skill/open-session.sh; check "launched sessions get the 200k autocompact window" '[ $? = 0 ]'
+rm -f $tmp/master-pid-probe-m $tmp/checkpoint-probe-m.md
 
 # checkpoint.sh: a corrupt count file does not break the tick
-echo garbage > $tmp/checkpoint-probe-zz.count; out=$($skill/checkpoint.sh tick probe-zz 2>&1); check "checkpoint tick survives a corrupt count file" '[[ $out == "checkpoint due (no checkpoint yet)" ]] && [ "$(cat $tmp/checkpoint-probe-zz.count)" = 1 ]'
+echo garbage > $tmp/checkpoint-probe-zz.count; out=$($skill/checkpoint.sh tick probe-zz 2>&1); check "checkpoint tick survives a corrupt count file" '[[ $out == "checkpoint due (no checkpoint yet) → read ~/.claude/skills/master/ref/checkpoint.md" ]] && [ "$(cat $tmp/checkpoint-probe-zz.count)" = 1 ]'
 rm -f $tmp/checkpoint-probe-zz.count
 
 # lib.sh locks: a stale lock is taken over; a fresh one is waited for only briefly, never forever
