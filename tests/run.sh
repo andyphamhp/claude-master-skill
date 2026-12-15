@@ -664,10 +664,12 @@ out=$($skill/start-master.sh 2>&1); rc=$?; check "start-master no args → usage
 mws=$tmp/mws; mkdir -p $mws/Proj/.claude $mws/Solo/.claude
 printf '# P\n## Machines\n| Hostname (`scutil`) | Role | Master name |\n|---|---|---|\n| hostA | lead | proj-lead (fixed) |\n| hostB (Mac 2) | site | proj-site (`x`) |\n## Other\n' > $mws/Proj/.claude/master-profile.md
 printf '# S\n' > $mws/Solo/.claude/master-profile.md
-out=$(cd $mws/Proj && MASTER_DRY=1 MASTER_HOST=hostA MASTER_WORKSPACE=$mws $skill/master); check "master: lead name from this Mac's Machines row" '[ "$out" = "cd ${mws:A}/Proj && screen -S m-proj $skill/start-master.sh proj-lead --remote-control /master" ]'
-out=$(MASTER_DRY=1 MASTER_HOST=hostB MASTER_WORKSPACE=$mws $skill/master proj); check "master <project>: case-insensitive, host cell's first word matches" '[[ $out == *" proj-site --remote-control /master" ]]'
+out=$(cd $mws/Proj && MASTER_DRY=1 MASTER_HOST=hostA MASTER_WORKSPACE=$mws $skill/master); check "master: lead name from this Mac's Machines row" '[ "$out" = "cd ${mws:A}/Proj && screen -S m-proj -t proj-lead $skill/start-master.sh proj-lead --remote-control=proj-lead /master" ]'
+out=$(MASTER_DRY=1 MASTER_HOST=hostB MASTER_WORKSPACE=$mws $skill/master proj); check "master <project>: case-insensitive, host cell's first word matches" '[[ $out == *" proj-site --remote-control=proj-site /master" ]]'
 out=$(MASTER_DRY=1 MASTER_HOST=hostZ MASTER_WORKSPACE=$mws $skill/master proj 2>&1); rc=$?; check "master: a Machines table without this Mac → refuse, no guessed name" '[ $rc = 1 ] && [[ $out == *"not in the Machines table"* ]]'
-out=$(MASTER_DRY=1 MASTER_HOST=hostZ MASTER_WORKSPACE=$mws $skill/master solo); check "master: no Machines table → <project>-lead" '[[ $out == *" solo-lead --remote-control /master" ]]'
+out=$(MASTER_DRY=1 MASTER_HOST=hostZ MASTER_WORKSPACE=$mws $skill/master solo); check "master: no Machines table → <project>-lead" '[[ $out == *" solo-lead --remote-control=solo-lead /master" ]]'
+out=$(MASTER_DRY=1 MASTER_HOST=hostA MASTER_WORKSPACE=$mws $skill/master proj); check "master-names: -n, Remote Control name and screen title all hold the project" '[[ $out == *" -t proj-lead "* && $out == *"start-master.sh proj-lead --remote-control=proj-lead /master" ]]'
+out=$(MASTER_DRY=1 $skill/start-master.sh probe-lead --remote-control=probe-lead /master); check "master-names: start-master keeps --remote-control=<name> glued, prompt separate" '[[ $out == "claude -n probe-lead "*" --remote-control=probe-lead /master" ]]'
 out=$(MASTER_DRY=1 MASTER_WORKSPACE=$mws $skill/master nope 2>&1); rc=$?; check "master: unknown project → exit 2" '[ $rc = 2 ]'
 for js in master-settings.json session-settings.json; do
   v=$(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["env"]["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"])' $skill/$js 2>/dev/null)

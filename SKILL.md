@@ -19,12 +19,13 @@ touch the same files; nothing reaches users without passing the gates.
   "The profile's X" means its section X.
 - **First turn of a session, and after every compaction:** run `profile.sh --load`. It prints this machine's role (from the
   profile's `## Machines` table: `lead`, `site`, or `lone` when there is none) and one `read <file>` line per file to follow too
-  (role files, ref/metrics.md). Read each listed file on the first turn; after a compaction the hook lists them under "READ NOW".
+  (role files, ref/metrics.md). Read each listed file; after a compaction the hook lists them under "READ NOW".
   `role unknown` → ask Andy once, work as nothing until he answers. A `LINT compaction` line (master not started by
   start-master.sh) → tell Andy once.
+- Master's name holds its project; a `NAME:` line from `--load`: tell Andy once.
 - On a session's first turn also run `profile.sh --lint` and tell Andy each `LINT` line once.
 - No profile found: tell Andy, offer to write one from the project's docs, and stop; never guess one (details below the mark).
-- **After a compaction the harness re-attaches this skill by itself** (only its first ~5,000 tokens, up to the compaction mark):
+- **After a compaction the harness re-attaches this skill by itself** (first ~5,000 tokens, up to the mark):
   **never call the Skill tool for master again in that session** (it loads everything a second time). The on-compact hook prints
   the checkpoint and a "READ NOW" list: the rest of SKILL.md from the mark, the role files, the whole checkpoint if it was cut.
 ## Hard limits

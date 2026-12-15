@@ -15,5 +15,8 @@ def pct(k):
     return None if p is None else round(float(p))
 w,f=pct("seven_day"),pct("five_hour")
 m=(d.get("model") or {}).get("display_name","")
-print(" · ".join(x for x in [m, f"5h {f}%" if f is not None else "", f"week {w}%" if w is not None else ""] if x))
+import os
+w0=(d.get("workspace") or {}).get("project_dir") or d.get("cwd") or ""
+pn=(d.get("session_name") or "").strip() or os.path.basename(w0.rstrip("/"))
+print(" · ".join(x for x in [pn, m, f"5h {f}%" if f is not None else "", f"week {w}%" if w is not None else ""] if x))
 '

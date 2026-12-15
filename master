@@ -37,6 +37,7 @@ if screen -ls 2>/dev/null | grep -q -E "[0-9]+\.${scr}[[:space:]]"; then
   [ -n "$MASTER_DRY" ] && { echo "attach $scr"; exit 0; }
   exec screen -d -r $scr
 fi
-cmd=(screen -S $scr $sk/start-master.sh $name --remote-control /master)
+# --remote-control=<name> glued: a bare "--remote-control /master" takes /master as the Remote Control name (master-names 15/12)
+cmd=(screen -S $scr -t $name $sk/start-master.sh $name --remote-control=$name /master)
 [ -n "$MASTER_DRY" ] && { echo "cd $root && ${cmd[*]}"; exit 0; }
 cd $root && exec "${cmd[@]}"

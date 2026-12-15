@@ -58,6 +58,11 @@ if [ $load = 1 ]; then
     fi
     [[ $cp == <-> ]] && ccmd=$(ps -o command= -p $cp 2>/dev/null)
   fi
+  if [ -n "$ccmd" ] && [[ $ccmd != *" -n "* && $ccmd != *" --name "* && $ccmd != *" --name="* ]] && [[ $r != "" || -z "$rows" ]]; then
+    nm=$(print -r -- "$rows" | awk -F'|' -v h="$host" '{split($2, a, " "); if (a[1] == h) print $4}' | grep -o -E '[A-Za-z0-9][A-Za-z0-9_-]*' | head -1)
+    pj=${(L)${${main:-${top:-$d}}:t}}
+    echo "NAME: this session has no project name (started by hand). Tell Andy once: Đổi tên session: gõ /rename ${nm:-$pj-lead}"
+  fi
   [ -n "$ccmd" ] && [[ $ccmd != *--autocompact* ]] && echo "LINT compaction: this claude was not started with --autocompact (not by start-master.sh): it compacts on the global settings (~588k). Restart master with ~/.claude/skills/master/start-master.sh <name> at a quiet moment (ref/checkpoint.md §3)"
   exit 0
 fi
