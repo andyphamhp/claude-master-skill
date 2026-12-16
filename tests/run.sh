@@ -12,6 +12,10 @@ skill=${0:A:h:h}; tmp=$(mktemp -d)
 #  2. every child carries MASTER_TEST_RUN in its environment, and every fake process name ends in -$$;
 #  3. cleanup_run (on exit, and before the summary) kills what is left of both, by pid; a survivor fails the run.
 unset MASTER_UI MASTER_NAME
+# Run through heavy.sh (as the machine rule says), the caller hands down its machine.env limits and worker counts
+# (MASTER_HEAVY_WORKERS, MASTER_MACHINE_MAX, VITEST_MAX_WORKERS…): they beat each test's own settings, and 3 tests failed on a
+# Mac whose machine.env sets them (16/12, master-names "6 failing on baseline"). Every test starts from none of them.
+unset -m 'MASTER_*'; unset -m 'VITEST_*'; unset OMP_NUM_THREADS OPENBLAS_NUM_THREADS MKL_NUM_THREADS VECLIB_MAXIMUM_THREADS NUMEXPR_MAX_THREADS
 printf '#!/bin/zsh\nexit 1\n' > $tmp/no-ui; chmod +x $tmp/no-ui
 export MASTER_OPEN=$tmp/no-ui MASTER_OSASCRIPT=$tmp/no-ui MASTER_SCREEN=$tmp/no-ui
 export MASTER_TEST_RUN=$$-$RANDOM
@@ -164,6 +168,15 @@ out=$(MASTER_UI=iterm MASTER_SHARED_REPO=1 MASTER_OSA_TIMEOUT=1 MASTER_OSASCRIPT
 check "iTerm hang → FAILED fast, says not answering" '[ $rc = 1 ] && [[ $out == *"not answering"* ]] && [ $((SECONDS-t0)) -lt 10 ]'
 check "launcher clears inherited CLAUDE_* (child-session marker)" 'grep -q "^unset -m .CLAUDE\\*." $tmp/launch-probe-hang-$$.command'
 check "iTerm hang → Terminal launcher written" '[ -x $tmp/launch-probe-hang-$$.command ]'
+# 16/12 log review: a relative brief path broke the first Read in 22 sessions (the launcher cds into the repo); the prompt said
+# "2 heavy jobs" on a 1-slot machine; the default node may be broken (dyld icu4c) and 26+ sessions exported an nvm PATH by hand.
+mkdir -p $tmp/proj/briefs; : > $tmp/proj/briefs/rel-x.md
+out=$(cd $tmp/proj && MASTER_HEAVY_SLOTS=1 MASTER_UI=iterm MASTER_SHARED_REPO=1 MASTER_OSA_TIMEOUT=1 MASTER_OSASCRIPT=$stub/osa-hang \
+  MASTER_OPEN=$stub/open-noop MASTER_START_WAIT=1 $skill/open-session.sh probe-rel-$$ sonnet briefs/rel-x.md $tmp probe-master 2>&1)
+lf=$tmp/launch-probe-rel-$$.command
+check "launch prompt names the brief by its absolute path" 'grep -q "Đọc và làm theo ${tmp:A}/proj/briefs/rel-x.md " $lf'
+check "launch prompt gives this machine's heavy slots" 'grep -q "tối đa 1 job nặng" $lf'
+check "launcher falls back to an nvm node when the default node is broken" 'grep -q "node -v" $lf && grep -q ".nvm/versions/node" $lf'
 echo "terminal /dev/ttys998 probe-term" > $tmp/windows.log
 out=$(MASTER_OSASCRIPT=$stub/osa-hang MASTER_OSA_TIMEOUT=1 $skill/close-session.sh --sweep)
 check "sweep skips Terminal entries, no osascript" '[ "$out" = "swept 0, orphans 0" ]'
@@ -437,6 +450,15 @@ out=$(MASTER_GIT_WAIT=1 $bc $bcA -m "board" board.md); rc=$?
 check "board-commit: waits out an index.lock and succeeds" '[ $rc = 0 ] && [[ $out == "board-commit ok "* ]]'
 rm $bcA/old.md; out=$($bc $bcA -m "drop old" old.md)
 check "board-commit: a deleted path is committed as deleted" '[[ $out == "board-commit ok "* ]] && ! git -C $bare cat-file -e main:old.md 2>/dev/null'
+# 15/12 itek ×3: "add: pathspec … did not match" for a brief already removed with git rm, or a path that is nowhere
+printf 'b\n' > $bcA/brief-x.md; gA add brief-x.md; gA commit -q -m "Master: brief" brief-x.md; gA push -q 2>/dev/null; gA rm -q brief-x.md
+printf 'board 5b\n' > $bcA/board.md; out=$($bc $bcA -m "drop brief" board.md brief-x.md no-such.md); rc=$?
+check "board-commit: a path removed with git rm is committed, one that is nowhere is named and skipped" '[ $rc = 0 ] && [[ $out == "board-commit ok "*" pushed (2 files; not found: no-such.md)" ]] && ! git -C $bare cat-file -e main:brief-x.md 2>/dev/null'
+out=$($bc $bcA -m "x" no-such.md); rc=$?; check "board-commit: only paths that are nowhere → nothing to commit, says not found" '[ $rc = 0 ] && [ "$out" = "board-commit nothing to commit (not found: no-such.md)" ]'
+# 15/12 ibl: a husky pre-commit hook failed master's board commit ×3; then every call carried HUSKY=0 by hand
+mkdir -p $bcA/.hk; printf '#!/bin/sh\n[ "$HUSKY" = 0 ] && exit 0\necho "husky - DEPRECATED" >&2; exit 1\n' > $bcA/.hk/pre-commit; chmod +x $bcA/.hk/pre-commit; gA config core.hooksPath .hk
+printf 'board 5c\n' > $bcA/board.md; out=$($bc $bcA -m "board" board.md); rc=$?; gA config --unset core.hooksPath; rm -rf "${bcA:?}/.hk"
+check "board-commit: a husky hook does not block master's own commit (HUSKY=0)" '[ $rc = 0 ] && [[ $out == "board-commit ok "* ]]'
 printf 'board 6\n' > $bcA/board.md; out=$($bc $bcA -m "local" --no-push board.md)
 check "board-commit --no-push commits only" '[[ $out == "board-commit ok "*" committed, not pushed (1 files)" ]]'
 # review: a rerun after a failed push used to say "nothing to commit" while the commit sat unpushed
@@ -502,6 +524,10 @@ gw $wrp worktree add -q $tmp/wd-landed -b landed; gw $tmp/wd-landed commit -q --
 mkdir -p $tmp/wd-landed/node_modules/m; touch $tmp/wd-landed/node_modules/m/i.js
 out=$($wd $tmp/wd-landed); rc=$?
 check "worktree-done: a landed, clean worktree (only node_modules ignored) is removed" '[ $rc = 0 ] && [ "$out" = "removed ${tmp:A}/wd-landed" ] && [ ! -d $tmp/wd-landed ]'
+gw $wrp worktree add -q $tmp/wd-rel -b rel; gw $tmp/wd-rel commit -q --allow-empty -m "R-9 rel: x"; gw $wrp merge -q --ff-only rel
+printf '.work/\nxcuserdata/\n' >> $wrp/.git/info/exclude; mkdir -p $tmp/wd-rel/tools/release/.work/a $tmp/wd-rel/A.xcodeproj/xcuserdata
+touch $tmp/wd-rel/tools/release/.work/a/x.ipa $tmp/wd-rel/A.xcodeproj/xcuserdata/u.plist
+out=$($wd $tmp/wd-rel); check "worktree-done: a release .work folder and xcuserdata are disposable (16/12: 11 refusals, 7 hand rm -rf)" '[ "$out" = "removed ${tmp:A}/wd-rel" ]'
 gw $wrp worktree add -q $tmp/wd-open -b open; gw $tmp/wd-open commit -q --allow-empty -m "R-2 open: wip"
 out=$($wd $tmp/wd-open); rc=$?; check "worktree-done: work not in main → kept, exit 3" '[ $rc = 3 ] && [[ $out == "kept ${tmp:A}/wd-open: not in main"* ]] && [ -d $tmp/wd-open ]'
 gw $wrp worktree add -q $tmp/wd-ign -b ign; mkdir -p $tmp/wd-ign/work/dw70; touch $tmp/wd-ign/work/dw70/input.dxf
@@ -566,6 +592,7 @@ sg() { python3 -I -c 'import json,sys;print(json.dumps({"tool_name":"Bash","tool
 check "guard denies pkill -f" '[[ "$(sg "pkill -f vitest")" == *"\"deny\""* ]]'
 check "guard denies killall after ;" '[[ "$(sg "ls; killall node")" == *"\"deny\""* ]]'
 check "guard denies git worktree remove" '[[ "$(sg "git -C r worktree remove ../wt")" == *"\"deny\""* ]]'
+check "guard: a deny says nothing in the command ran (16/12: a chained commit was lost)" '[[ "$(sg "git commit -qm x && git worktree remove ../wt")" == *"Nothing in this command ran"* ]] && [[ "$(sg "rm -rf \$D/x")" == *"\${VAR:?}"* ]]'
 check "guard allows kill <pid>, echo pkill, grep killall" '[ -z "$(sg "kill 1234")$(sg "echo pkill")$(sg "grep -r killall .")" ]'
 check "guard is silent on garbage" '[ -z "$(echo nope | $skill/session-guard.sh)" ]'
 grep -q -- '--settings ${(q)${0:A:h}}/session-settings.json' $skill/open-session.sh; check "launched sessions load session-settings.json" '[ $? = 0 ]'
@@ -610,6 +637,30 @@ out=$($skill/done-check.sh $rr it $rmb --briefs $rb 2>&1); rc=$?; check "done-ch
 printf '<!-- job 20200101-000000 · verdict ok -->\n' > $rb/it.review.md
 out=$($skill/done-check.sh $rr it $rh --briefs $rb 2>&1); rc=$?; check "done-check: the review's own job stamp beats the file time" '[ $rc = 1 ] && [[ $out == *"changed after the review"* ]]'
 rm -rf $rr $rb "${rr:h}/ev dir"
+# done-check after the 16/12 log review: only the item's own commits count; "Master: …" never; a landed item finds its own base;
+# no review file is not "ls of the cwd"; a docs-only change needs no review; "evidence: a, b" is two paths.
+dr=$(mktemp -d); git -C $dr init -q -b main; dc_() { git -C $dr -c user.email=t@t -c user.name=t commit -q -m "$1"; }
+echo a > $dr/README.md; git -C $dr add -A; dc_ base; drb=$(git -C $dr rev-parse HEAD); git -C $dr checkout -q -b x
+mkdir -p $dr/src $dr/other; echo 1 > $dr/other/o.ts; git -C $dr add -A; dc_ "R-2 other-a: stuff"
+echo b > $dr/BOARD.txt; git -C $dr add -A; dc_ "Master: board"
+echo 1 > $dr/src/a.ts; git -C $dr add -A; dc_ "R-3 it2: work"; drh=$(git -C $dr rev-parse HEAD)
+db=$(mktemp -d); printf '# B\nFiles: src/*\n' > $db/2026-12-16-it2.md; printf '<!-- job 20991231-000000 · verdict ok -->\n' > $db/it2.review.md
+printf 'evidence: README.md, src/a.ts (both)\n' > $db/it2.done.md
+out=$($skill/done-check.sh $dr it2 $drh --briefs $db --base $drb 2>&1); check "done-check: other sessions' and Master: commits in the range do not count; evidence a, b" '[[ $out == "done-check ok it2 @"* ]]'
+git -C $dr checkout -q main; git -C $dr merge -q --ff-only x
+out=$($skill/done-check.sh $dr it2 $drh --briefs $db 2>&1); check "done-check: after a ff landing the base is found from the item's commits" '[[ $out == "done-check ok it2 @"* ]]'
+printf 'evidence: README.md, nope.png\n' > $db/it2.done.md
+out=$($skill/done-check.sh $dr it2 $drh --briefs $db 2>&1); rc=$?; check "done-check: each comma-joined evidence path must exist" '[ $rc = 1 ] && [[ $out == *"evidence missing: nope.png"* ]]'
+printf 'evidence: README.md\n' > $db/it2.done.md; rm $db/it2.review.md
+out=$(cd $dr && $skill/done-check.sh $dr it2 $drh --briefs $db 2>&1); check "done-check: no review file says so (not a file of the cwd)" '[[ $out == *"no review file it2.review"* ]] && [[ $out != *"README.md is not verdict"* ]]'
+mkdir -p $dr/docs; echo n > $dr/docs/n.md; git -C $dr add -A; dc_ "R-4 docit: notes"; drd=$(git -C $dr rev-parse HEAD)
+printf '# B\nFiles: docs/*\n' > $db/2026-12-16-docit.md; printf 'evidence: docs/n.md\n' > $db/docit.done.md
+out=$($skill/done-check.sh $dr docit $drd --briefs $db --base $drh 2>&1); check "done-check: a docs-only change needs no review" '[[ $out == "done-check ok docit @"* ]]'
+# review 16/12: a later commit that names no item ("fix review findings") is still the session's: it counts for scope
+git -C $dr checkout -q -b y $drh; echo 2 > $dr/src/a.ts; echo s > $dr/secret.ts; git -C $dr add -A; dc_ "fix review findings"; dry=$(git -C $dr rev-parse HEAD)
+printf '<!-- job 20991231-000000 · verdict ok -->\n' > $db/it2.review.md
+out=$($skill/done-check.sh $dr it2 $dry --briefs $db --base $drb 2>&1); rc=$?; check "done-check: an untagged later commit still counts (outside Files)" '[ $rc = 1 ] && [[ $out == *"outside the brief"*"secret.ts"* ]] && [[ $out != *"other/o.ts"* ]]'
+rm -rf "${dr:?}" "${db:?}"
 pf=$tmp/pm2.json; printf '{"bounces":[],"events":[{"at":"2026-12-05T05:05"}]}' > $pf; chmod 644 $pf
 out=$($skill/pmlog.sh add $pf events what=x); rc=$?; check "pmlog: a list the metrics do not read is refused" '[ $rc = 1 ] && [[ $out == "BAD events: no such list"* ]]'
 $skill/pmlog.sh add $pf bounces what=x >/dev/null; check "pmlog: the file keeps its mode" '[ "$(stat -f %Lp $pf)" = 644 ]'
@@ -711,6 +762,14 @@ else echo "skip: sweep-during-appends check (no pty)"; fi
 touch -t 202001010000 $tmp/launch-probe-old-$$.sh $tmp/launch-probe-old-$$.command; touch $tmp/launch-probe-new-$$.sh
 $skill/close-session.sh --sweep >/dev/null
 check "sweep deletes old launchers of dead sessions, keeps new ones" '[ ! -e $tmp/launch-probe-old-$$.sh ] && [ ! -e $tmp/launch-probe-old-$$.command ] && [ -e $tmp/launch-probe-new-$$.sh ]'
+
+# 16/12: prune_launchers used ${0:A:h} inside a function ($0 = the function name), so without MASTER_STATE_DIR it pruned
+# "<cwd>/state" and the real state/ kept 197 old launchers.
+ps_=$(mktemp -d); cp $skill/close-session.sh $skill/lib.sh $skill/perf-event.sh $ps_/ 2>/dev/null; mkdir -p $ps_/state
+touch -t 202001010000 $ps_/state/launch-probe-gone-$$.sh
+(cd $tmp && env -u MASTER_STATE_DIR $ps_/close-session.sh --sweep >/dev/null 2>&1)
+check "sweep prunes old launchers in the skill's own state/ (no MASTER_STATE_DIR)" '[ ! -e $ps_/state/launch-probe-gone-$$.sh ]'
+rm -rf $ps_
 
 # perf-log.sh: events.log lines older than the keep time are trimmed
 mt=$(mktemp -d); mkdir $mt/perf; printf '2020-01-01T00:00:00\tmark\t-\told\n%s\tmark\t-\tnew\n' "$(date +%FT%T)" > $mt/perf/events.log

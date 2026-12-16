@@ -5,7 +5,10 @@
 # `pkill heavy.sh`: each killed other sessions' processes on the shared Mac), and 03/12 master's `git worktree remove` lost
 # git-ignored test inputs. It denies:
 #   - pkill / killall (by name or pattern): kill only the exact pid of a process you started
-#   - git worktree remove: close-session / master removes worktrees after checking ignored files
+#   - git worktree remove: close-session / master removes worktrees after checking ignored files (a scratch worktree with a
+#     literal path under /private/tmp, /var/folders or a scratchpad is allowed: 15-16/12, 4 false denials)
+#   - rm with a bare $VAR (not "${VAR:?}"): 15-16/12 it raised permission prompts even in bypass mode, 4 declined by master
+# Heredoc bodies and quoted text are not commands. Every reason says nothing in the command ran (16/12: a chained commit was lost).
 # Anything else, a payload it cannot read, or any error: exit 0 with no output (never block a session by accident).
 input=$(cat)
 reason=$(print -r -- "$input" | python3 -I ${0:A:h}/session-guard.py 2>/dev/null)

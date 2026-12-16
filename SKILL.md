@@ -332,4 +332,5 @@ No board file → create it with these tables. Keep it under ~150 lines: move fi
 ref/sessions.md (open, limits, heavy jobs, locks, close / sweep / worktrees) · ref/watch.md (every watch event) ·
 ref/checkpoint.md (checkpoint format, compaction settings) · ref/metrics.md · ref/machine.md (machine health, iTerm freezes,
 running master in screen) · ref/scripts.md (every script; after changing one run `~/.claude/skills/master/tests/run.sh`) ·
-ref/history.md (the dated incidents behind the rules) · role/lead-site.md, role/lead.md, role/site.md (two machines).
+ref/history.md (the dated incidents behind the rules) · ref/log-review-2026-12-16.md (15–16/12 log review: problems, counts,
+fixed or left) · role/lead-site.md, role/lead.md, role/site.md (two machines).

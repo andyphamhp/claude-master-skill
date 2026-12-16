@@ -13,6 +13,7 @@ scr=${MASTER_SCREEN:-screen}
 # `screen -S <name>` also matches a longer name that starts with it (10/12 review: it quit another project's `fix-ui` for a dead `fix`):
 # always address a screen as <pid>.<name>, found by an exact name match in `screen -ls`; nothing found → nothing to quit
 scr_full() { $scr -ls 2>/dev/null | awk -v n="$1" '{i=index($1,"."); if (i && substr($1,i+1)==n) {print $1; exit}}'; }
+state_dir=${MASTER_STATE_DIR:-${0:A:h}/state}
 source ${0:A:h}/perf-event.sh 2>/dev/null || perf_event() { return 0; }
 source ${0:A:h}/lib.sh   # events.log for perf-report.sh; never affects output or exit code
 # Orphans (Andy 04/12 15:03 "quá tải máy"): processes left by ended sessions whose parent is gone (ppid 1), of this user only:
@@ -60,8 +61,8 @@ orphans() {
 # --orphan-check (tests): print what the python rule would do ("kill <pid>" / "suspect <pid> <age>s <cwd>"), kill nothing.
 [ "$name" = "--orphan-check" ] && { MASTER_ORPHAN_DRY=1 orphans; exit 0; }
 # launcher files of sessions that are not running any more pile up in state/: drop those older than a day
-prune_launchers() {
-  local f nm sd=${MASTER_STATE_DIR:-${0:A:h}/state}
+prune_launchers() {   # $state_dir: set at the top level ($0 in a function is its name, 16/12)
+  local f nm sd=$state_dir
   for f in $sd/launch-*.sh(N.mh+24) $sd/launch-*.command(N.mh+24); do
     nm=${f:t}; nm=${nm#launch-}; nm=${nm%.*}
     pgrep -f "claude -n $nm( |\$)" >/dev/null 2>&1 || rm -f $f

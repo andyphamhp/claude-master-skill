@@ -16,7 +16,7 @@ All in `~/.claude/skills/master/`. They keep their state in `state/` (`windows.l
 | `gates.sh` | run / verify the gates receipt for an exact tree |
 | `done-check.sh` | the paperwork check of a done report |
 | `pmlog.sh` | add / check rows of the metrics log (ref/metrics.md) |
-| `session-guard.sh` / `.py` + `session-settings.json` | the implementer sessions' hook (no pkill / killall, no `git worktree remove`) and their compaction env |
+| `session-guard.sh` / `.py` + `session-settings.json` | the implementer sessions' hook (no pkill / killall, no `git worktree remove` except a scratch one, no `rm` on a bare `$VAR`) and their compaction env |
 | `master-settings.json` | master's own settings file (compaction env), loaded by start-master.sh |
 | `open-session.sh` / `close-session.sh` | start / close implementer sessions; `close-session.sh --sweep --master <master>` (ref/sessions.md) |
 | `heavy.sh` | heavy jobs through the machine's slots, worker fan-out capped (ref/sessions.md §heavy) |

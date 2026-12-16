@@ -36,6 +36,9 @@ pgrep -f "claude -n $name( |\$)" >/dev/null && { perf_event failed $name "name a
 # --force skips the project max and the busy check (Andy's explicit P0 only), never the critical check or the repo lock.
 force=0; [ "$6" = "--force" ] && force=1
 repo=${repo:A}
+# The brief by its absolute path: the launcher cds into the repo first, so a path relative to master's folder (briefs/x.md, with a
+# sub-repo as the repo) failed the session's first Read (16/12: 22 sessions).
+[[ $brief == /* ]] || { if [ -e "$brief" ]; then brief=${brief:A}; elif [ -e "$repo/$brief" ]; then brief=$repo/$brief; fi; }
 project_of() { local c; c=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && { c=${c:A}; [[ ${c:t} = .git ]] && echo ${c:h} || echo $c; } || echo ${1:A}; }
 proj=$(project_of $repo)
 max=${MASTER_MAX_SESSIONS:-$(grep -Eo 'Max sessions: *[0-9]+' $(${0:A:h}/profile.sh $repo) 2>/dev/null | grep -Eo '[0-9]+' | head -1)}; max=${max:-4}
@@ -107,9 +110,12 @@ cd ${(q)repo} || exit 1
 # The heavy.sh rule is in the launch prompt itself, not only in briefs: 04/12 18:38 sessions ran xctest / node / Python suites
 # outside heavy.sh (slots 0/2) → load 139 on 10 cores and a 153 s stall (perf-log).
 unset -m 'CLAUDE*'
+# A broken default node (16/12: node@16 "dyld: Library not loaded … libicui18n", 26 failures, 744 calls with a hand-made nvm PATH):
+# then the newest nvm node goes first in PATH.
+node -v >/dev/null 2>&1 || { nv=(\$HOME/.nvm/versions/node/*/bin(N/nOn[1])); [ -n "\$nv" ] && export PATH=\$nv:\$PATH; }
 # session-settings.json: the session-guard.sh hook (no pkill / killall, no git worktree remove; 03-06/12 incidents) and the
 # compaction env; with --autocompact 200k the session compacts near ~150k tokens like master (start-master.sh says why).
-exec claude -n $name --model $model --permission-mode bypassPermissions --autocompact ${MASTER_AUTOCOMPACT:-200k} --settings ${(q)${0:A:h}}/session-settings.json 'Đọc và làm theo $brief . Cần hỏi gì thì hỏi master (SendMessage tới "$master"), không hỏi Andy. Câu hỏi thuộc phần việc của session khác (file nó giữ, xem board Sessions) → dùng ListAgents tìm session theo tên trên board rồi SendMessage hỏi thẳng nó, báo master một dòng. Không sửa file session khác đang giữ. Máy dùng chung: mọi full test suite, xcodebuild / simulator, build bundle, headless Chrome và script Python / node chạy nhiều tiến trình PHẢI chạy qua ~/.claude/skills/master/heavy.sh <lệnh> (tối đa 2 job nặng cả máy), mỗi lần một job, không tự chạy song song; test lẻ một file thì chạy thẳng. Không bao giờ pkill / killall theo tên hay pattern: chỉ kill đúng pid của tiến trình chính mình đã mở. Xong thì báo master.'
+exec claude -n $name --model $model --permission-mode bypassPermissions --autocompact ${MASTER_AUTOCOMPACT:-200k} --settings ${(q)${0:A:h}}/session-settings.json 'Đọc và làm theo $brief . Cần hỏi gì thì hỏi master (SendMessage tới "$master"), không hỏi Andy. Câu hỏi thuộc phần việc của session khác (file nó giữ, xem board Sessions) → dùng ListAgents tìm session theo tên trên board rồi SendMessage hỏi thẳng nó, báo master một dòng. Không sửa file session khác đang giữ. Máy dùng chung: mọi full test suite, xcodebuild / simulator, build bundle, headless Chrome và script Python / node chạy nhiều tiến trình PHẢI chạy qua ~/.claude/skills/master/heavy.sh <lệnh> (tối đa ${MASTER_HEAVY_SLOTS:-2} job nặng cả máy), mỗi lần một job, không tự chạy song song; test lẻ một file thì chạy thẳng. Không bao giờ pkill / killall theo tên hay pattern: chỉ kill đúng pid của tiến trình chính mình đã mở. Xong thì báo master.'
 EOF
 chmod +x $launcher
 wait_claude() {

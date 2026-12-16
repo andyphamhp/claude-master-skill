@@ -13,3 +13,37 @@ allow	git commit -m "a | pkill b"
 allow	rg killall SKILL.md
 allow	kill 1234
 allow	git worktree list
+DENY	rm -f $E/*
+DENY	rm -rf "$OUT"/x
+DENY	cd /x && rm -rf ${D}/a
+DENY	git add -A && git commit -qm x && git -C .. worktree remove ../wt
+allow	rm -rf "${D:?}"/a
+allow	rm -f /private/tmp/claude-501/s/1/scratchpad/a.txt
+allow	git worktree remove /private/tmp/claude-501/s/1/scratchpad/wt-main
+allow	git worktree remove --force /var/folders/q6/x/T/wt
+allow	cat > done.md <<'EOF2'\nnever: git worktree remove ../wt; pkill x; rm -rf $X/*\nEOF2
+allow	cat > d.md <<EOF\nok\n  pkill y\nEOF\necho done
+allow	git commit -m "rm -rf $X/old"
+allow	kill $!
+DENY	bash <<'EOF'\npkill -f node\nEOF
+DENY	zsh <<EOF\ngit worktree remove ../wt\nEOF
+DENY	cat <<EOF | sh\npkill -f node\nEOF
+DENY	grep -c a <<< "abc"\ngit worktree remove ../wt
+DENY	cat <<EOF\nEOF\npkill -f node
+DENY	echo $((1<<2))\npkill -f node
+DENY	cat <<EOF-X\nhi\nEOF-X\npkill -f node
+DENY	echo "a<<EOF"\npkill -f node\nEOF
+DENY	cat <<EOF\nno end\npkill -f node
+DENY	git worktree remove /private/tmp/../../Users/x/wt
+DENY	rm -rf ${D:-}/x
+allow	git commit -m "cleanup; rm -rf $X"
+allow	rm -f out.txt 2>$LOG
+allow	cat > a.md <<"END"\nkillall x\nEND\necho ok
+DENY	cat > f.md <<EOF\n$(pkill -f node)\nEOF
+DENY	cat > f.md <<EOF\n$(rm -rf $D/*)\nEOF
+DENY	cat > f.md <<EOF\n`git worktree remove ../wt`\nEOF
+DENY	git worktree remove /private/tmp/$X
+allow	cat > f.md <<'EOF'\n$(pkill -f node)\nEOF
+DENY	cat > f.md <<EOF\nit's `date`\nEOF\npkill -f node\necho 'x'
+DENY	cat > f.md <<EOF\nsee "`date`\nEOF\nrm -rf $X/*\necho "y"
+allow	cat > f.md <<EOF\nit's `date` and "$(whoami)\nEOF\necho 'x'

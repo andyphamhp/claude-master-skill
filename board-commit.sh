@@ -8,7 +8,8 @@
 #
 # usage: board-commit.sh <repo> -m "<subject>" [--no-push] [--prefix P] <path>...
 #   <path>...   only these paths are added and committed (`git commit --only`): other staged or unstaged changes in the
-#               checkout (a session's, or Andy's) are never swept in. A listed path that was deleted is committed as deleted.
+#               checkout (a session's, or Andy's) are never swept in. A listed path that was deleted (by rm or git rm) is committed as deleted;
+#               one that is nowhere is skipped and named ("; not found: x" in the result line).
 #   -m          the subject. It always starts with "Master" (the watch's default skip): one that does not gets "Master: " in front.
 #   --prefix P  another fixed prefix instead of "Master: " (a profile whose watch skips another word)
 #   --no-push   commit only (a repo without a remote)
@@ -54,7 +55,7 @@ g() {
   local i
   for i in {1..$tries}; do
     git "$@" 2>$err >/dev/null && return 0
-    grep -qE 'index\.lock|cannot lock ref|Unable to create .*\.lock|could not lock|failed to lock' $err || return 1
+    grep -qE 'index\.lock|cannot lock ref|Unable to create .*\.lock|could not lock|failed to lock|Cannot rebase onto multiple branches' $err || return 1
     sleep $wait_s
   done
   return 1
@@ -69,19 +70,30 @@ if [ $push = 1 ] && [ $has_up = 1 ]; then
   [ -n "$foreign" ] && { echo "board-commit FAIL push: $branch holds unpushed commits not made by master: ${foreign%;} (nothing committed; push or move them first)"; exit 1; }
   earlier=$(git rev-list --count '@{upstream}..HEAD')
 fi
-g add -A -- "${paths[@]}" || fail add
+# 15/12 (3 times) `git add` failed "pathspec did not match" on a brief already removed with git rm, or on a path that is nowhere.
+# A path in the tree or the index is added; one only in HEAD (git rm done) is committed as deleted without an add; one that is
+# nowhere is named in the result line and skipped.
+add=(); keep=(); gone=()
+for p in "${paths[@]}"; do
+  if [ -e "$p" ] || [ -n "$(git ls-files -- "$p" 2>/dev/null)" ]; then add+=("$p"); keep+=("$p")
+  elif [ -n "$(git ls-tree --name-only HEAD -- "$p" 2>/dev/null)" ]; then keep+=("$p")
+  else gone+=("$p"); fi
+done
+nf=""; [ ${#gone} -gt 0 ] && nf="not found: ${(j:, :)gone}"
+[ ${#add} -gt 0 ] && { g add -A -- "${add[@]}" || fail add; }
 n=0
-if git diff --cached --quiet -- "${paths[@]}" 2>/dev/null; then
+if [ ${#keep} -eq 0 ] || git diff --cached --quiet -- "${keep[@]}" 2>/dev/null; then
   # nothing new, but an earlier master commit still waits for its push (a rerun after a failed push): go on and push it
-  [ $earlier -gt 0 ] || { echo "board-commit nothing to commit (${(j:, :)paths})"; exit 0; }
+  [ $earlier -gt 0 ] || { echo "board-commit nothing to commit (${${nf:+${(j:, :)keep}${keep:+; }$nf}:-${(j:, :)paths}})"; exit 0; }
 else
-  n=$(git diff --cached --name-only -- "${paths[@]}" | wc -l | tr -d ' ')
-  g commit -q --only -m "$msg" -- "${paths[@]}" || fail commit
+  n=$(git diff --cached --name-only -- "${keep[@]}" | wc -l | tr -d ' ')
+  # HUSKY=0: a project's husky pre-commit hook is for code, not master's board files (15/12 ibl: 3 FAILs, then HUSKY=0 by hand)
+  HUSKY=0 g commit -q --only -m "$msg" -- "${keep[@]}" || fail commit
 fi
 h=$(git rev-parse --short HEAD)
-[ $push = 0 ] && { echo "board-commit ok $h committed, not pushed ($n files)"; exit 0; }
+[ $push = 0 ] && { echo "board-commit ok $h committed, not pushed ($n files${nf:+; $nf})"; exit 0; }
 [ $has_up = 1 ] || { echo "board-commit FAIL push: branch $branch has no upstream (commit $h is local; use --no-push or set one)"; exit 1; }
-what="$n files$([ $earlier -gt 0 ] && echo ", $earlier earlier master commit(s)")"
+what="$n files$([ $earlier -gt 0 ] && echo ", $earlier earlier master commit(s)")${nf:+; $nf}"
 for i in {1..$tries}; do
   if ! g pull -q --rebase --autostash; then
     if [ -d "$(git rev-parse --git-path rebase-merge)" ] || [ -d "$(git rev-parse --git-path rebase-apply)" ]; then

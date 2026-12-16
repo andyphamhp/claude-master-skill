@@ -63,3 +63,14 @@ reader can still see why a rule is there. Dates are DD/MM; "review 08-12/12" is 
 - Review 08-12/12: 19 worktrees of landed items were never removed; disk down to 8 GB free → worktree-done.sh on accept and at
   every checkpoint.
 - 24/11, 04/12: parallel suites pushed the load past 200 / 440 → heavy.sh slots and the xcode lock.
+- Log review 15-16/12 (ref/log-review-2026-12-16.md): done-check failed 57 times against 5 passes, mostly over other sessions'
+  and master's commits in the range, a landed item's base, a .tsbuildinfo read as the review, comma-joined evidence →
+  done-check counts only the item's own commits and finds a landed item's base. 22 sessions got a relative brief path; 34
+  dyld failures of the default node → open-session gives an absolute brief path and falls back to the newest nvm node. The
+  prompt said 2 heavy jobs on a 1-slot Mac → it says the machine's number. 197 old launchers were never pruned (the sweep's
+  state dir was empty) → fixed. 11 worktree-done refusals over release .work and xcuserdata → disposable. board-commit: husky
+  hook ×3, a git-rm'd brief ×3 → HUSKY=0, deleted/missing paths handled. session-guard: 4 scratch worktrees and 1 heredoc
+  denied by mistake, a chained commit lost, rm $VAR/* prompts declined 4 times → scratch paths allowed, heredocs skipped, bare
+  $VAR in rm denied, every deny says nothing ran. Review: a heredoc fed to a shell (bash <<EOF, | sh), an unterminated one,
+  `<<` in quotes or $(( )) and `..` in a scratch path got past the guard → only real heredocs are skipped, `..` is refused,
+  `${D:-}` counts as bare, redirects and quoted `; rm` text are not rm arguments.

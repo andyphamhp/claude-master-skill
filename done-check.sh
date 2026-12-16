@@ -9,23 +9,28 @@
 #   --brief  default: the newest <briefs>/*-<item>.md
 #   --map    the profile's gate map: then a gates receipt (<briefs>/<item>.gates.json, gates.sh) is required and verified
 # Checks, one "FAIL …" line each:
+#   0. the range is the item's own commits (16/12: after a ff landing, a base before the session's first commit also took in
+#      other sessions' and master's commits, 82 "outside Files" lines): in <base>..<hash> a "Master: …" commit never counts, and
+#      when some commits name <item> as a word, only those count. Without --base and with nothing new against main (the item
+#      landed), the base is the parent of the oldest commit naming <item> in the last 300 of <hash>.
 #   1. scope: every file changed in <base>...<hash> matches the brief's "Files:" line(s) (comma- or space-separated globs);
 #      a brief without a "Files:" line fails (master writes one in every brief that changes code)
-#   2. review: the newest <item>.review*.md / <item>.run*.review.md says verdict ok; nothing but docs (*.md, docs/) changed after
+#   2. review: the newest <item>.review*.md / <item>.run*.review.md says verdict ok (a docs-only change, *.md and docs/, needs
+#      none); nothing but docs (*.md, docs/) changed after
 #      it: after the "head <hash>" it names, or else after the review file's own time
 #   3. gates: with --map, the receipt verifies for <hash> (gates.sh verify)
-#   4. done file <item>.done.md exists; every "evidence: <path>" line names a file that exists ("evidence: none (<why>)" is allowed);
+#   4. done file <item>.done.md exists; every "evidence: <path>[, <path>…]" line names files that exist ("evidence: none (<why>)" is allowed);
 #      at least one evidence line
 #   5. the checkout is clean (git status --porcelain)
 # Prints "done-check ok <item> @<hash>" or the FAIL lines, then "done-check FAIL <item> (<n> problems)" (exit 1).
 skill=${0:A:h}
 usage="usage: done-check.sh <repo> <item> <hash> --briefs DIR [--brief FILE] [--base B] [--map FILE]"
-pos=(); briefs=""; brief=""; base=""; map=""
+pos=(); briefs=""; brief=""; base=""; map=""; note=""
 while [ $# -gt 0 ]; do
   case $1 in
     --briefs) briefs=${2:A}; shift 2 ;;
     --brief) brief=${2:A}; shift 2 ;;
-    --base) base=$2; shift 2 ;;
+    --base) base=$2; given_base=$2; shift 2 ;;
     --map) map=${2:A}; shift 2 ;;
     -*) echo $usage; exit 2 ;;
     *) pos+=($1); shift ;;
@@ -45,9 +50,31 @@ files_of() { local par=$(git -C $repo rev-list --parents -n 1 $1 | wc -w)
 # a brief glob as a zsh pattern; words that are not paths ("(and", "its") are skipped instead of aborting the script
 pat_ok() { [[ $1 != *[\(\)\<\>\|\#\~\^]* ]] && [[ ${#${1//[^\[]/}} == ${#${1//[^\]]/}} ]]; }
 
-# 1. scope
-[ -z "$brief" ] && brief=$(ls -t $briefs/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-$item.md(N) 2>/dev/null | head -1)
-changed=$(git -C $repo diff --name-only $base...$hash 2>/dev/null)
+# 0. the item's own commits. A landed item (no --base, nothing against main) gets the base before its oldest named commit.
+re="(^|[^[:alnum:]_-])${item//./\\.}([^[:alnum:]_-]|\$)"
+if [ -z "$given_base" ] && [ -z "$(git -C $repo rev-list -n 1 $base..$hash 2>/dev/null)" ]; then
+  first=$(git -C $repo log --format='%H %s' -n 300 $hash | while read -r c s; do [[ $s != Master[:\ ]* && $s =~ $re ]] && print $c; done | tail -1)
+  if [ -n "$first" ] && git -C $repo rev-parse -q --verify "$first^" >/dev/null; then
+    base=$(git -C $repo rev-parse "$first^"); note+=" (base ${base:0:8}: the item landed)"; fi
+fi
+# Not the item's: "Master: …" and commits tagged for another item ("I-243 other-name: …"). An untagged commit ("fix review
+# findings", "wip") is the session's own and counts (review 16/12: dropping it let an unreviewed fix through).
+tagre='^[A-Za-z]+-[0-9]+[[:space:]]+[^[:space:]:]+:'
+own=(); other=(); nmaster=0
+for l in ${(f)"$(git -C $repo log --format='%H %s' $base..$hash 2>/dev/null)"}; do
+  c=${l%% *}; s=${l#* }
+  if [[ $s == Master[:\ ]* ]]; then ((nmaster++))
+  elif [[ $s =~ $re ]] || ! [[ $s =~ $tagre ]]; then own+=($c); else other+=($c); fi
+done
+picked=0; mine=()
+[ $(( ${#other} + nmaster )) -gt 0 ] && { picked=1; mine=($own); }
+[ $picked = 1 ] && [ $(( ${#own} + ${#other} + nmaster )) -gt ${#mine} ] && \
+  note+=" (${#mine} of $(( ${#own} + ${#other} + nmaster )) commits are the item's)"
+
+# 1. scope (zsh arrays, not ls: an empty glob made "ls -t" list the cwd, 16/12 "review tsconfig.tsbuildinfo is not verdict ok")
+[ -z "$brief" ] && { b=($briefs/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-$item.md(N.om[1])); brief=${b[1]}; }
+if [ $picked = 1 ]; then changed=$(for c in $mine; do files_of $c; done | sort -u)
+else changed=$(git -C $repo diff --name-only $base...$hash 2>/dev/null); fi
 [ -z "$changed" ] && fails+=("FAIL no change against $base (the wrong base, or the item already landed: pass --base <main before the merge>)")
 if [ -z "$brief" ] || [ ! -f "$brief" ]; then fails+=("FAIL no brief for $item in $briefs")
 else
@@ -63,8 +90,9 @@ else
 fi
 
 # 2. review
-rv=$(ls -t $briefs/$item.review*.md(N) $briefs/$item.run*.review.md(N) 2>/dev/null | head -1)
-if [ -z "$rv" ]; then fails+=("FAIL no review file $item.review*.md")
+r=($briefs/($item.review*.md|$item.run*.review.md)(N.om[1])); rv=${r[1]}
+code=0; for f in ${(f)changed}; do [[ $f == *.md || $f == docs/* ]] || { code=1; break; }; done
+if [ -z "$rv" ]; then [ $code = 1 ] && fails+=("FAIL no review file $item.review*.md")
 else
   head -5 $rv | grep -q -E 'verdict[ =:]+ok' || fails+=("FAIL review ${rv:t} is not verdict ok")
   rhead=$(head -5 $rv | grep -o -E 'head[ =:]+[0-9a-f]{7,40}' | head -1 | grep -o -E '[0-9a-f]{7,40}$')
@@ -81,7 +109,7 @@ else
     [ -z "$since" ] && since=$(stat -f %m $rv)
     commits=$(git -C $repo log --format='%at %H' $base..$hash 2>/dev/null | awk -v t=$since '$1 > t {print $2}')
   fi
-  after=$(for c in ${(f)commits}; do files_of $c; done | sort -u)
+  after=$(for c in ${(f)commits}; do [ $picked = 1 ] && (( ! ${mine[(Ie)$c]} )) && continue; files_of $c; done | sort -u)
   for f in ${(f)after}; do
     [[ $f == *.md || $f == docs/* ]] && continue
     fails+=("FAIL changed after the review (${rv:t}): $f — review again")
@@ -101,14 +129,17 @@ else
   [ ${#ev} -eq 0 ] && fails+=("FAIL the done file has no \"evidence: <path>\" line (or \"evidence: none (<why>)\")")
   for e in $ev; do
     [[ $e == none* ]] && continue
-    p=${e%% \(*}; p=${p//\`/}; p=${p%%[[:space:]]#}
-    [[ $p == /* ]] || p=$repo/$p
-    [ -e $p ] || fails+=("FAIL evidence missing: $e")
+    p=${e%% \(*}; p=${p//\`/}; p=${p%"${p##*[![:space:]]}"}
+    # one path (it may hold a comma), else a comma-joined list (16/12: "evidence: a.png, b.png")
+    ps=("$p"); [[ $p == /* ]] || ps=("$repo/$p")
+    [ -e "${ps[1]}" ] || [[ $p != *,* ]] || { ps=(); for q in ${(s:,:)p}; do q=${q#"${q%%[![:space:]]*}"}; q=${q%"${q##*[![:space:]]}"}
+      [ -n "$q" ] && { [[ $q == /* ]] && ps+=("$q") || ps+=("$repo/$q"); }; done; }
+    for q in $ps; do [ -e "$q" ] || fails+=("FAIL evidence missing: ${q#$repo/}"); done
   done
 fi
 
 # 5. clean checkout
 [ -n "$(git -C $repo status --porcelain 2>/dev/null)" ] && fails+=("FAIL uncommitted changes in $repo")
 
-if [ ${#fails} -eq 0 ]; then echo "done-check ok $item @${hash:0:8}"; exit 0; fi
+if [ ${#fails} -eq 0 ]; then echo "done-check ok $item @${hash:0:8}$note"; exit 0; fi
 printf '%s\n' "${fails[@]}"; echo "done-check FAIL $item (${#fails} problems)"; exit 1
