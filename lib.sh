@@ -3,6 +3,7 @@
 # Sourced by on-compact.sh, watch.sh, heavy.sh, close-session.sh, open-session.sh:  source ${0:A:h}/lib.sh
 # boot_epoch                  seconds since 1970 at the last boot (MASTER_BOOT_EPOCH overrides it, tests)
 # older_than_boot <path>      true when the path was last changed before the last boot (its pid / owner cannot be alive any more)
+# profile_key <profile> <Key> one profile value (see below)
 # state_lock / state_unlock   one small mkdir lock for the read-modify-write of windows.log and repos.log; a lock older than 60 s is
 #                             taken over, and nobody waits more than 10 s (then it goes on without the lock, never forever)
 boot_epoch() {
@@ -27,3 +28,12 @@ state_lock() {
   _state_lock_held=""; return 1
 }
 state_unlock() { [ -n "$_state_lock_held" ] && rm -rf $_state_lock_dir; _state_lock_held=""; return 0; }
+# profile_key <profile> <Key>  the value of a "- Key: value" / "- **Key:** value" line of the profile (first match): the first
+#                              `backticked` part when there is one (exactly, spaces kept), else the rest of the line, trimmed. Empty when missing.
+profile_key() {
+  local l=$(grep -m1 -E "^[-*[:space:]]*(\*\*)?$2(\*\*)?:" $1 2>/dev/null)
+  [ -n "$l" ] || return 1
+  l=${l#*$2}; l=${l#\*\*}; l=${l#:}; l=${l#\*\*}
+  if [[ $l == *'`'*'`'* ]]; then l=${l#*\`}; print -r -- "${l%%\`*}"; return; fi
+  l="${l#"${l%%[![:space:]]*}"}"; l="${l%"${l##*[![:space:]]}"}"; print -r -- "$l"
+}

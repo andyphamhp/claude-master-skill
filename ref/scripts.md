@@ -23,9 +23,33 @@ All in `~/.claude/skills/master/`. They keep their state in `state/` (`windows.l
 | `checkpoint.sh` | tick / path / board / done (`done … site` for a site master) (ref/checkpoint.md) |
 | `on-compact.sh` | SessionStart hook (matcher compact): checkpoint, the rest of SKILL.md, the role files |
 | `perf-log.sh` / `perf-report.sh` / `perf-event.sh` | machine health (ref/machine.md); perf-event.sh is the sourced event helper |
-| `lib.sh` | sourced helpers (boot time, the state lock) |
+| `lib.sh` | sourced helpers (boot time, the state lock, `profile_key`: one value from the profile) |
+| `ledger-add.sh` | one ledger line: Andy's words (`--andy "<date time>"`, or `-` = the time of the newest transcript message holding the text) or a client message (`--client "<date time sender>"`), gate run, `h` read back; one line (§ledger-add) |
+| `channel-like.sh` | master's 👍 on channel messages: `channel-like.sh <repo> <ids,comma>` runs the profile's `Like command` |
 
 After changing a script, a script command in SKILL.md or a file in `ref/` / `role/`, run `~/.claude/skills/master/tests/run.sh`
 (syntax, usage, sweep on a fake registry, every script command and skill path quoted in SKILL.md, ref/ and role/ exists). It prints
 `ok <n>` or the failures and exits non-zero on any failure. The run cleans up every process it starts (open / osascript / screen are
 stubs; leftovers are killed by pid at the end and a survivor fails the run), so it never leaves sessions or windows behind.
+
+## ledger-add
+
+`ledger-add.sh <repo> --andy "<YYYY-MM-DD HH:MM:SS>"|- [--transcript F] --text "<verbatim>" --info "<class → action>"`, or
+`--client "<YYYY-MM-DD HH:MM:SS sender>"` in place of `--andy`. The time is never invented: `--andy -` takes it from the newest
+user message in `--transcript <session.jsonl>` whose text holds `--text`, and fails when there is none. The script adds the
+Andy line under its `## YYYY-MM-DD` header in time order, writes the ledger entry (a new day file gets `[]` lists, never `{}`), runs
+the gate, reads `h` back and prints `added <key> h=<h> gate=0` (exit 0), `added … gate=N: <first problem>` (exit 1) or `FAILED …`
+(exit 2). A key already in the day file, or the same Andy line twice, is refused.
+
+Profile keys (`- Key: \`value\`` lines in the project's master profile, read by `profile_key` in lib.sh):
+
+| Key | Used by | Value |
+|---|---|---|
+| `Ledger Andy file` | ledger-add.sh | the markdown file of Andy's words (`## YYYY-MM-DD` headers, `- HH:MM:SS **Andy**: text` lines) |
+| `Ledger Andy day file` | ledger-add.sh | the JSON day file for Andy's lines, `{date}` = YYYY-MM-DD |
+| `Ledger client day file` | ledger-add.sh | the JSON day file for client messages, `{date}` = YYYY-MM-DD |
+| `Ledger Andy key` | ledger-add.sh | optional, the key pattern of an Andy entry (default `andy {date} {time} Andy`) |
+| `Ledger gate` | ledger-add.sh | the command that checks the ledger and fills `h` (prints `gate=0` when green) |
+| `Channel self` | watch.sh `--channel-self` | a regex for the channel lines that are our own sends and reactions (never wake master) |
+| `Like command` | channel-like.sh | the command that likes messages; `{ids}` = the comma-separated ids |
+| `QA key file` | briefs (ref/sessions.md §open) | path only to the live QA account's key file; never print the key |

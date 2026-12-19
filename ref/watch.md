@@ -11,11 +11,12 @@ happened. While anything is in flight or queued, master keeps ONE watch running 
     ~/.claude/skills/master/watch.sh <master> --repo <repo>… --briefs <briefs dir>
 
 A lead with a site adds `--fetch-min 5`; a profile with a new-message command adds `--channel-cmd "<it>"` (checked every 30 min);
-one with metrics adds `--publish-log <its publish log>`. It checks by itself, with no model turn, every minute: commits on the
+one with metrics adds `--publish-log <its publish log>`; a profile with a `Channel self` regex adds `--channel-self "<it>"`
+(19/12: our own Zalo sends and 👍 reactions woke master as CHANNEL; matching lines are dropped before they count). It checks by itself, with no model turn, every minute: commits on the
 **main branch only** (master's own `Master…` commits never wake it: commit through `board-commit.sh`, which puts `Master: ` in
 front of every subject), new `.done.md` files, ended sessions, new site-status lines, new channel messages, a failed metrics
 publish, and runs `close-session.sh --sweep --master <master>` every 10 min. It **exits only when something changed**, printing one
-line per event (`COMMIT` / `SITE` / `DONE` / `ENDED` / `PROMPT` / `CHANNEL` / `METRICS` / `SWEPT` / `TICK` / `TIMEOUT`); that exit
+line per event (`COMMIT` / `SITE` / `DONE` / `ENDED` / `PROMPT` / `CHANNEL` / `METRICS` / `DISK` / `SWEPT` / `TICK` / `TIMEOUT`); that exit
 wakes master. Master acts on the lines, then does the heartbeat work, then starts the watch again in the same turn.
 
 ## §rebaseline
@@ -42,6 +43,14 @@ it and re-brief the session) and tells Andy in that same turn, never "đang làm
 ## §METRICS
 `METRICS <line>`: the metrics publish failed. `METRICS stale …`: the publish log has not been written for `--publish-stale-h`
 hours (default 6): the publisher is probably dead. Tell Andy once; re-run the profile's publish command and read its error.
+
+## §DISK
+`DISK <n> GB free on <path>` (19/12: the disk filled with worktree build output and scratchpad DerivedData; builds and git
+failed): free space on `$TMPDIR` or a `--repo` dropped below `MASTER_DISK_MIN_GB` (default 10). Once per crossing; it comes again
+only after the space went back above the floor. Master, the same turn: run `worktree-done.sh --sweep <repo>` for each repo (removes only worktrees
+with nothing to lose; disposable build output such as dist-demo, .wrangler, DerivedData does not block it), then
+tell Andy one line: GB free before/after and the biggest folders left (`du -sh` of the repo's worktrees and the scratchpads of
+sessions that have ENDED, where their DerivedData sits). Never delete a live session's folder; never `rm` user data to make room.
 
 ## §SWEPT
 `SWEPT` comes only for this master's own things: the sweep closed one of its sessions, or a new suspect process sits under one of

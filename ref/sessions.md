@@ -28,6 +28,14 @@ no "close window?" dialog; still `bypassPermissions`, still in `ListAgents`, sti
     out and the session opens in Terminal.app instead (`opened … (Terminal.app …)`).
 - Never stop a session by pid while its iTerm window is open and then close the window: that raises the "close window?" dialog
   that froze iTerm on 04/12; never a hand-written osascript (Andy 02/12: "có mấy terminal tôi thấy mở lên mà không làm gì").
+- **Push, and land before any deploy** (15-19/12: a session deployed from a branch that was never on main; others left commits
+  unpushed, so master accepted work that existed only on one disk). The launch prompt says it and briefs repeat it: push right
+  after each commit; before any deploy, land on main first (rebase on origin/main, fast-forward, push; never `--force`); never
+  deploy a branch that is not on main. `done-check.sh` FAILs a done commit that is not an ancestor of origin/<main>.
+- **Live QA login** (19/12). A profile may name a QA key file (`QA key file:`, a path, never its content). When it does, a brief
+  for a live check quotes that path, and the session may sign in on the live site with that QA account only (never Andy's or a
+  client's account, never a key it finds elsewhere; it never prints the key). A session keeps the right to refuse a step it judges
+  unsafe; master never hands a refused step to another session: it records the refusal and asks Andy.
 - Nested `start_session` only when Andy asks for it. An iTerm session has no `local_…` link; name it in the digest. Its end of turn
   does NOT reach master by itself: it reports by `SendMessage` ("done: …"), so the heartbeat is what notices a silent one.
 
@@ -90,6 +98,10 @@ A collision that happens anyway: stop the later session, tell Andy, record it on
   is disposable (node_modules, build output, caches) and no process works in it; otherwise it prints `kept <wt>: <why>` and master
   copies out what matters (evidence, test inputs) or names it in the digest. `worktree-done.sh --sweep <repo>` at every checkpoint
   removes the rest (review 08-12/12: 19 worktrees of landed items left, disk down to 8 GB).
+- **DerivedData** (19/12: xcodebuild runs in session scratchpads left GBs of DerivedData each, the disk went under 10 GB). Chosen
+  fix: the session deletes the DerivedData it made under its own scratchpad (`-derivedDataPath <scratchpad>/…`) before it reports
+  done, and says so in the done file; master's §DISK step (ref/watch.md) clears what ended sessions left. Not done in heavy.sh:
+  rewriting xcodebuild's arguments there would change other projects' builds and caches (a cold DerivedData costs a full rebuild).
 - An old nested session: archive it right away with `mcp__ccd_session_mgmt__archive_session` (Andy 03/12: "nested session nào xong
   rồi thì đóng nhé" — standing say-so), one line in the digest. Not while it still holds a follow-up master sent (merge, deploy, a
   fix) or its uncommitted work.
@@ -101,7 +113,7 @@ On a done report master runs
   one) and reads its last line. It checks: every changed file is in the brief's `Files:` line; the newest review says verdict ok and
   nothing but docs changed after it (after the `head <hash>` the review names, or else after the review file's time); the gates receipt
   is for this exact tree and covers every suite the map asks for; the done file has `evidence: <path>` lines (or `evidence: none
-  (<why>)`) whose files exist; the worktree is clean. `done-check ok` → accept; any `FAIL` → send the lines back and log a bounce.
+  (<why>)`) whose files exist; the worktree is clean; the done commit is on origin/<main> (it fetches origin first; FAIL when not landed or not pushed). Not scope: commits whose subject names another item (`TICKET-1 other-item:`, or `other-item:` / `other-item review N:` when that item has a brief) and the review cost log (`MASTER_SCOPE_IGNORE`, default `cost-log.jsonl`); the newest review is the highest run number; a bare evidence name after a comma is in the previous path's folder; a file outside `Files:` is named with its closest glob. `done-check ok` → accept; any `FAIL` → send the lines back and log a bounce.
   (01-06/12 schuco: 7 of 8 bounces were items accepted without a re-review or re-run after their last fix; about 11 broken mains came
   from suites not run, or not run on the code that landed.) The landing session runs `gates.sh verify` on the commit it pushes.
   Master does NOT re-run suites or review code itself. Implementer sessions run with `session-guard.sh` (open-session.sh loads it):

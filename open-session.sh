@@ -109,13 +109,15 @@ cd ${(q)repo} || exit 1
 # run as a child: no transcript, not reachable by SendMessage (04/12). Start it clean.
 # The heavy.sh rule is in the launch prompt itself, not only in briefs: 04/12 18:38 sessions ran xctest / node / Python suites
 # outside heavy.sh (slots 0/2) → load 139 on 10 cores and a 153 s stall (perf-log).
+# Push and land-before-deploy are in it too: 15-19/12 a session deployed from a branch never landed on main, others left commits
+# unpushed (done-check now FAILs both).
 unset -m 'CLAUDE*'
 # A broken default node (16/12: node@16 "dyld: Library not loaded … libicui18n", 26 failures, 744 calls with a hand-made nvm PATH):
 # then the newest nvm node goes first in PATH.
 node -v >/dev/null 2>&1 || { nv=(\$HOME/.nvm/versions/node/*/bin(N/nOn[1])); [ -n "\$nv" ] && export PATH=\$nv:\$PATH; }
 # session-settings.json: the session-guard.sh hook (no pkill / killall, no git worktree remove; 03-06/12 incidents) and the
 # compaction env; with --autocompact 200k the session compacts near ~150k tokens like master (start-master.sh says why).
-exec claude -n $name --model $model --permission-mode bypassPermissions --autocompact ${MASTER_AUTOCOMPACT:-200k} --settings ${(q)${0:A:h}}/session-settings.json 'Đọc và làm theo $brief . Cần hỏi gì thì hỏi master (SendMessage tới "$master"), không hỏi Andy. Câu hỏi thuộc phần việc của session khác (file nó giữ, xem board Sessions) → dùng ListAgents tìm session theo tên trên board rồi SendMessage hỏi thẳng nó, báo master một dòng. Không sửa file session khác đang giữ. Máy dùng chung: mọi full test suite, xcodebuild / simulator, build bundle, headless Chrome và script Python / node chạy nhiều tiến trình PHẢI chạy qua ~/.claude/skills/master/heavy.sh <lệnh> (tối đa ${MASTER_HEAVY_SLOTS:-2} job nặng cả máy), mỗi lần một job, không tự chạy song song; test lẻ một file thì chạy thẳng. Không bao giờ pkill / killall theo tên hay pattern: chỉ kill đúng pid của tiến trình chính mình đã mở. Xong thì báo master.'
+exec claude -n $name --model $model --permission-mode bypassPermissions --autocompact ${MASTER_AUTOCOMPACT:-200k} --settings ${(q)${0:A:h}}/session-settings.json 'Đọc và làm theo $brief . Cần hỏi gì thì hỏi master (SendMessage tới "$master"), không hỏi Andy. Câu hỏi thuộc phần việc của session khác (file nó giữ, xem board Sessions) → dùng ListAgents tìm session theo tên trên board rồi SendMessage hỏi thẳng nó, báo master một dòng. Không sửa file session khác đang giữ. Máy dùng chung: mọi full test suite, xcodebuild / simulator, build bundle, headless Chrome và script Python / node chạy nhiều tiến trình PHẢI chạy qua ~/.claude/skills/master/heavy.sh <lệnh> (tối đa ${MASTER_HEAVY_SLOTS:-2} job nặng cả máy), mỗi lần một job, không tự chạy song song; test lẻ một file thì chạy thẳng. Không bao giờ pkill / killall theo tên hay pattern: chỉ kill đúng pid của tiến trình chính mình đã mở. Commit xong thì push ngay (nhánh của mình lên origin). Trước mọi deploy: land lên main trước (rebase lên origin/main, fast-forward, push; không bao giờ --force), không deploy từ nhánh chưa có trên main. Xong thì báo master.'
 EOF
 chmod +x $launcher
 wait_claude() {

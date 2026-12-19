@@ -22,6 +22,11 @@
 #   4. done file <item>.done.md exists; every "evidence: <path>[, <path>…]" line names files that exist ("evidence: none (<why>)" is allowed);
 #      at least one evidence line
 #   5. the checkout is clean (git status --porcelain)
+#   6. <hash> is on origin/<main> (18-19/12: ota-404 and ring-split-reason were deployed from a branch not on main, and a later
+#      deploy from main would have removed the fix; 19/12: commits left unpushed on the main checkout). The session lands
+#      (rebase, fast-forward, push, never --force) before done and before any deploy. A repo with no origin remote: not checked.
+# Not scope (19/12, 5 items accepted by hand): commits of another item ("other-item: …", "other-item review 2: …", "I-1 x: …")
+# and files matching $MASTER_SCOPE_IGNORE (default: the review runner's cost-log.jsonl, which every review appends to).
 # Prints "done-check ok <item> @<hash>" or the FAIL lines, then "done-check FAIL <item> (<n> problems)" (exit 1).
 skill=${0:A:h}
 usage="usage: done-check.sh <repo> <item> <hash> --briefs DIR [--brief FILE] [--base B] [--map FILE]"
@@ -48,6 +53,13 @@ else echo "FAIL no main or master branch: pass --base"; echo "done-check FAIL $i
 files_of() { local par=$(git -C $repo rev-list --parents -n 1 $1 | wc -w)
   if [ $par -gt 2 ]; then git -C $repo diff-tree --cc --name-only -r --no-commit-id $1; else git -C $repo diff-tree --name-only -r --no-commit-id $1; fi; }
 # a brief glob as a zsh pattern; words that are not paths ("(and", "its") are skipped instead of aborting the script
+# the brief glob nearest to a file outside them: the longest shared start with the glob's literal part (19/12: a file in
+# engine-ts/test/editor/ against engine-ts/test/editor-*.test.ts, a brief mistake the FAIL line now points at)
+closest() { local f=$1 g lit n bn=0 best=""
+  for g in $orig; do lit=${g%%[\*\?\[]*}; n=0
+    while (( n < ${#lit} && n < ${#f} )) && [[ ${lit[n+1]} == ${f[n+1]} ]]; do ((n++)); done
+    (( n > bn )) && { bn=$n; best=$g; }; done
+  print -r -- $best; }
 pat_ok() { [[ $1 != *[\(\)\<\>\|\#\~\^]* ]] && [[ ${#${1//[^\[]/}} == ${#${1//[^\]]/}} ]]; }
 
 # 0. the item's own commits. A landed item (no --base, nothing against main) gets the base before its oldest named commit.
@@ -59,12 +71,18 @@ if [ -z "$given_base" ] && [ -z "$(git -C $repo rev-list -n 1 $base..$hash 2>/de
 fi
 # Not the item's: "Master: …" and commits tagged for another item ("I-243 other-name: …"). An untagged commit ("fix review
 # findings", "wip") is the session's own and counts (review 16/12: dropping it let an unreviewed fix through).
-tagre='^[A-Za-z]+-[0-9]+[[:space:]]+[^[:space:]:]+:'
+# A tag is "<ticket> <item>:" or a hyphenated item name then ":" or " review" (19/12: "tuan-10-readiness: …" between
+# ring-split-reason's commits counted as untagged, so as its own). One-word prefixes ("fix:", "wip:") stay the session's, and a
+# hyphenated prefix counts as another item only when that item has a brief in --briefs ("follow-up: …" stays the session's).
+tagre='^[A-Za-z]+-[0-9]+[[:space:]]+[^[:space:]:]+:'; hypre='^([a-z0-9]+(-[a-z0-9.]+)+)(:|[[:space:]]+review)'
 own=(); other=(); nmaster=0
 for l in ${(f)"$(git -C $repo log --format='%H %s' $base..$hash 2>/dev/null)"}; do
   c=${l%% *}; s=${l#* }
   if [[ $s == Master[:\ ]* ]]; then ((nmaster++))
-  elif [[ $s =~ $re ]] || ! [[ $s =~ $tagre ]]; then own+=($c); else other+=($c); fi
+  elif [[ $s =~ $re ]]; then own+=($c)
+  elif [[ $s =~ $tagre ]]; then other+=($c)
+  elif [[ $s =~ $hypre ]] && ob=($briefs/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-${match[1]}.md(N)) && (( ${#ob} )); then other+=($c)
+  else own+=($c); fi
 done
 picked=0; mine=()
 [ $(( ${#other} + nmaster )) -gt 0 ] && { picked=1; mine=($own); }
@@ -75,22 +93,31 @@ picked=0; mine=()
 [ -z "$brief" ] && { b=($briefs/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-$item.md(N.om[1])); brief=${b[1]}; }
 if [ $picked = 1 ]; then changed=$(for c in $mine; do files_of $c; done | sort -u)
 else changed=$(git -C $repo diff --name-only $base...$hash 2>/dev/null); fi
+skipre=${MASTER_SCOPE_IGNORE:-'(^|/)cost-log\.jsonl$'}
+changed=$(print -r -- "$changed" | grep -v -E "$skipre")
 [ -z "$changed" ] && fails+=("FAIL no change against $base (the wrong base, or the item already landed: pass --base <main before the merge>)")
 if [ -z "$brief" ] || [ ! -f "$brief" ]; then fails+=("FAIL no brief for $item in $briefs")
 else
-  globs=(); for g in ${=${(j: :)${(f)"$(grep -E '^Files:' $brief | sed -E 's/^Files:[[:space:]]*//; s/[`,]/ /g')"}}}; do
-    pat_ok "$g" && globs+=(${g//\*\*\//(*\/|)}); done
+  globs=(); orig=(); for g in ${=${(j: :)${(f)"$(grep -E '^Files:' $brief | sed -E 's/^Files:[[:space:]]*//; s/[`,]/ /g')"}}}; do
+    pat_ok "$g" && { globs+=(${g//\*\*\//(*\/|)}); orig+=($g); }; done
   if [ ${#globs} -eq 0 ]; then fails+=("FAIL the brief ${brief:t} has no \"Files:\" line (the globs the session may change)")
   else
     for f in ${(f)changed}; do
       ok=0; for g in $globs; do [[ $f == ${~g} ]] && { ok=1; break; }; done
-      [ $ok = 0 ] && fails+=("FAIL outside the brief's Files: $f")
+      [ $ok = 0 ] && { cg=$(closest $f); fails+=("FAIL outside the brief's Files: $f${cg:+ (closest glob: $cg)}"); }
     done
   fi
 fi
 
-# 2. review
-r=($briefs/($item.review*.md|$item.run*.review.md)(N.om[1])); rv=${r[1]}
+# 2. review: the highest run number (<item>.runN.review.md; <item>.review.md is run 1), then the job stamp, then the file
+# time (19/12: by file time alone it took run5 although run6 was the last; a checkout gives every file the same time)
+rv=""; best=""
+for f in $briefs/($item.review*.md|$item.run*.review.md)(N.); do
+  t=${f:t}; n=1; [[ $t =~ '\.run([0-9]+)\.review\.md$' || $t =~ '\.review[-.]?([0-9]+)\.md$' ]] && n=$match[1]
+  st=$(head -5 $f | grep -o -E '[0-9]{8}-[0-9]{6}' | head -1); st=${st//-/}
+  [ -z "$st" ] && st=$(date -r $(stat -f %m $f) +%Y%m%d%H%M%S)
+  k=$(printf '%06d%s' $n $st); [[ -z $best || $k > $best ]] && { best=$k; rv=$f; }
+done
 code=0; for f in ${(f)changed}; do [[ $f == *.md || $f == docs/* ]] || { code=1; break; }; done
 if [ -z "$rv" ]; then [ $code = 1 ] && fails+=("FAIL no review file $item.review*.md")
 else
@@ -109,7 +136,7 @@ else
     [ -z "$since" ] && since=$(stat -f %m $rv)
     commits=$(git -C $repo log --format='%at %H' $base..$hash 2>/dev/null | awk -v t=$since '$1 > t {print $2}')
   fi
-  after=$(for c in ${(f)commits}; do [ $picked = 1 ] && (( ! ${mine[(Ie)$c]} )) && continue; files_of $c; done | sort -u)
+  after=$(for c in ${(f)commits}; do [ $picked = 1 ] && (( ! ${mine[(Ie)$c]} )) && continue; files_of $c; done | sort -u | grep -v -E "$skipre")
   for f in ${(f)after}; do
     [[ $f == *.md || $f == docs/* ]] && continue
     fails+=("FAIL changed after the review (${rv:t}): $f — review again")
@@ -131,15 +158,29 @@ else
     [[ $e == none* ]] && continue
     p=${e%% \(*}; p=${p//\`/}; p=${p%"${p##*[![:space:]]}"}
     # one path (it may hold a comma), else a comma-joined list (16/12: "evidence: a.png, b.png")
-    ps=("$p"); [[ $p == /* ]] || ps=("$repo/$p")
+    ps=("$p"); [[ $p == /* ]] || ps=("$repo/$p"); edir=
     [ -e "${ps[1]}" ] || [[ $p != *,* ]] || { ps=(); for q in ${(s:,:)p}; do q=${q#"${q%%[![:space:]]*}"}; q=${q%"${q##*[![:space:]]}"}
-      [ -n "$q" ] && { [[ $q == /* ]] && ps+=("$q") || ps+=("$repo/$q"); }; done; }
+      [ -z "$q" ] && continue
+      # a bare name after a path is in that path's folder (19/12: "<dir>/fp-compare.md, numbers.json"), never a same-named top file
+      if [[ $q == /* ]]; then ps+=("$q"); elif [[ $q != */* && -n $edir ]]; then ps+=("$edir/$q"); else ps+=("$repo/$q"); fi
+      [[ $q == */* ]] && edir=${ps[-1]%/*}; done; }
     for q in $ps; do [ -e "$q" ] || fails+=("FAIL evidence missing: ${q#$repo/}"); done
   done
 fi
 
 # 5. clean checkout
 [ -n "$(git -C $repo status --porcelain 2>/dev/null)" ] && fails+=("FAIL uncommitted changes in $repo")
+
+# 6. on origin/<main>
+if git -C $repo remote get-url origin >/dev/null 2>&1; then
+  tmo=(); command -v timeout >/dev/null && tmo=(timeout 60)
+  GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh} -o BatchMode=yes" $tmo git -C $repo fetch -q origin 2>/dev/null </dev/null
+  om=""; for b in main master; do git -C $repo rev-parse -q --verify refs/remotes/origin/$b >/dev/null && { om=origin/$b; break; }; done
+  if [ -z "$om" ]; then fails+=("FAIL no origin/main or origin/master to check that ${hash:0:8} landed")
+  elif ! git -C $repo merge-base --is-ancestor $hash $om; then
+    fails+=("FAIL ${hash:0:8} is not on $om: land it (rebase on $om, fast-forward, push; never --force) before done and before any deploy")
+  fi
+else note+=" (no origin remote: landing not checked)"; fi
 
 if [ ${#fails} -eq 0 ]; then echo "done-check ok $item @${hash:0:8}$note"; exit 0; fi
 printf '%s\n' "${fails[@]}"; echo "done-check FAIL $item (${#fails} problems)"; exit 1

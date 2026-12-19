@@ -18,6 +18,9 @@
 #   --fetch-min N      git fetch every N minutes (a lead with a site: the site's fallback lines arrive only by fetch)
 #   --channel-cmd CMD  the profile's new-message command (prints one line per message); run every --channel-min minutes
 #                      (default 30); wakes with CHANNEL only when its output is new (08/12: Zalo went unread for 35 hours)
+#   --channel-self RE  channel lines matching RE are ours (the profile's "Channel self": our sender's name) and never wake
+#                      master (19/12: "CHANNEL 2 new: reaction … Phạm Hoài Anh 👍" — master's own 👍 woke master); a "0 new"
+#                      header line alone is no news either
 #   --publish-log FILE the metrics publish log; wakes with METRICS when its last line changes and does not say "published"
 #                      (04-08/12: publishing failed 487 times in a background hook and nobody saw it for 3.5 days)
 #   --publish-stale-h H  also wake once (METRICS stale …) when the publish log was not written for H hours (default 6): the
@@ -38,23 +41,25 @@
 #   DONE <path>                                       a new done file
 #   ENDED <session>                                   a session THIS master opened (state/session-masters.log) has ended; other masters' never
 #   PROMPT <session> <question>                       a session THIS master opened sits on a permission prompt ("Do you want to
-#                      proceed?" …): once per prompt (a new one, or the same one after it cleared and came back, wakes again)
+#                      proceed?" …, the folder-trust or held-message dialog): once per prompt (a new one, or the same one after it cleared and came back, wakes again)
 #   CHANNEL <n> new: <first line>                     new messages on the project's channel
 #   METRICS <last log line>                           the metrics publish failed (or: METRICS stale …, the log is not written any more)
 #   CHANNEL-ERROR rc=<n> <first stderr line>          the channel command itself fails (once per distinct failure)
+#   DISK <free> GB free on <path>                     free space on the volume of $TMPDIR or of a --repo fell under
+#                      $MASTER_DISK_MIN_GB (default 10): once per crossing, again only after it was 2 GB over (19/12: ENOSPC)
 #   SWEPT closed: <sessions> | SWEPT suspect: <pid age cwd>[; …]   close-session.sh --sweep (run here every 10 min) closed a session
 #                      of this master's, or lists a suspect process under one of this watch's --repo / --briefs dirs (new list only)
 #   TICK / TIMEOUT
-# In the loop (not --once / --rebaseline), a wake with a rare event (PROMPT, SWEPT, CHANNEL-ERROR, METRICS, TIMEOUT) ends with one
+# In the loop (not --once / --rebaseline), a wake with a rare event (PROMPT, SWEPT, CHANNEL-ERROR, METRICS, DISK, TIMEOUT) ends with one
 # more line, "see ~/.claude/skills/master/ref/watch.md §<EVENT> …": what to do for it lives there, not in SKILL.md.
 # Refuses a second watch for the same master: "ALREADY <pid>", exit 1. A pid file left by a dead watch (older than the last boot,
 # pid now another program, or a watch whose parent died: ppid 1, which is killed) never blocks a new one.
-usage="usage: watch.sh <master> [--repo DIR]... [--branch B] [--skip RE] [--briefs DIR]... [--fetch-min N] [--channel-cmd CMD] [--channel-min N] [--publish-log FILE] [--tick-min N] [--every S] [--max-hours H] [--once | --rebaseline]"
+usage="usage: watch.sh <master> [--repo DIR]... [--branch B] [--skip RE] [--briefs DIR]... [--fetch-min N] [--channel-cmd CMD] [--channel-self RE] [--channel-min N] [--publish-log FILE] [--tick-min N] [--every S] [--max-hours H] [--once | --rebaseline]"
 m=$1
 [ -z "$m" ] && { echo $usage; exit 2; }
 shift
 repos=(); briefs=(); fetch=0; tick=0; every=60; maxh=12; once=0; rebase=0; branch=""; skip='^Master'
-chcmd=""; chmin=30; publog=""; pubstale=6
+chcmd=""; chself=""; chmin=30; publog=""; pubstale=6
 while [ $# -gt 0 ]; do
   case $1 in
     --repo) [ $# -ge 2 ] || { echo $usage; exit 2; }; repos+=(${2:A}); shift 2 ;;
@@ -63,6 +68,7 @@ while [ $# -gt 0 ]; do
     --briefs) [ $# -ge 2 ] || { echo $usage; exit 2; }; briefs+=(${2:A}); shift 2 ;;
     --fetch-min) [ $# -ge 2 ] || { echo $usage; exit 2; }; fetch=$2; shift 2 ;;
     --channel-cmd) [ $# -ge 2 ] || { echo $usage; exit 2; }; chcmd=$2; shift 2 ;;
+    --channel-self) [ $# -ge 2 ] || { echo $usage; exit 2; }; chself=$2; shift 2 ;;
     --channel-min) [ $# -ge 2 ] || { echo $usage; exit 2; }; chmin=$2; shift 2 ;;
     --publish-log) [ $# -ge 2 ] || { echo $usage; exit 2; }; publog=${2:A}; shift 2 ;;
     --publish-stale-h) [ $# -ge 2 ] || { echo $usage; exit 2; }; pubstale=$2; shift 2 ;;
@@ -135,6 +141,19 @@ screen_prompt() {
   # only a real, active prompt: a busy session ("esc to interrupt") is never one, and the question must sit in the bottom block
   # with its "1. Yes" menu right below it (the phrase alone can be tool output)
   print -r -- "$txt" | LC_ALL=C grep -qiE 'esc to interrupt' && return 1
+  # two unnumbered dialogs (adapted from master-agent #27, MIT © 2026 Quang Tran Minh): the folder-trust question ("No, exit" /
+  # "Yes, I trust this folder"; Enter picks "No, exit" and the session dies) and a held cross-session message ("Deny" / "Deliver"):
+  # (screen 4.00 draws the "❯ " pointer as "o" + a no-break space) only as two option lines right after each other, with no idle input box or footer below them (else it is quoted old output)
+  dialog2() {
+    local a b n
+    n=$(print -r -- "$txt" | LC_ALL=C grep -nE "^(o[^[:alnum:]])?[^[:alnum:]]*([0-9]+\\. )?($1|$2)([^[:alnum:]]|\$)" | tail -2 | LC_ALL=C cut -d: -f1 | tr '\n' ' ')
+    read a b <<< "$n"; [ -n "$b" ] && [ $(( b - a )) -eq 1 ] || return 1
+    print -r -- "$txt" | LC_ALL=C sed -n "$a,${b}p" | LC_ALL=C grep -qE "$1" && print -r -- "$txt" | LC_ALL=C sed -n "$a,${b}p" | LC_ALL=C grep -qE "$2" || return 1
+    print -r -- "$txt" | LC_ALL=C sed -n "$(( b + 1 )),\$p" | LC_ALL=C grep -qE "$(printf 'for shortcuts|^(o([^[:alnum:]]|$)|> |\342\235\257)')" && return 1
+    return 0
+  }
+  if dialog2 'No, exit' 'Yes, I trust this folder'; then printf '%s\t%s\n' "folder-trust dialog (Yes, I trust this folder / No, exit)" trust; return 0; fi
+  if dialog2 'Deny' 'Deliver'; then printf '%s\t%s\n' "held message dialog (Deny / Deliver)" held; return 0; fi
   q=$(print -r -- "$txt" | LC_ALL=C grep -nE '(^|[^[:alnum:]])1\. Yes' | tail -1)
   [ -z "$q" ] && return 1
   i=$(( ${q%%:*} - 1 ))
@@ -230,6 +249,16 @@ check() {
       [ "$(cat $k 2>/dev/null)" != "$pm" ] && { echo $pm > $k; out+=("METRICS stale: publish log not written for $(( ($(date +%s) - pm) / 3600 )) h"); }
     fi
   fi
+  # free disk: the lowest of $TMPDIR's volume and each repo's; one DISK line when it falls under the floor, none while it stays there;
+  # back to "ok" only 2 GB over the floor (a build wobbling around 10 GB must not wake master each time)
+  local mn="" kb min=$(( ${MASTER_DISK_MIN_GB:-10} * 1048576 )) dk=$st/disk
+  for p in ${TMPDIR:-/tmp} $repos; do
+    kb=$(df -k $p 2>/dev/null | awk 'NR==2 {print $4}'); [[ $kb == <-> ]] || continue
+    { [ -z "$mn" ] || [ $kb -lt ${mn%% *} ]; } && mn="$kb $p"
+  done
+  if [ -n "$mn" ] && [ ${mn%% *} -lt $min ]; then
+    [ "$(cat $dk 2>/dev/null)" = low ] || out+=("DISK $(( ${mn%% *} / 1048576 )) GB free on ${mn#* }"); echo low > $dk
+  elif [ -n "$mn" ] && [ ${mn%% *} -ge $(( min + 2097152 )) ]; then echo ok > $dk; fi
   [ ${#out} -gt 0 ] && printf '%s\n' "${out[@]}"
   return $(( ${#out} == 0 ))
 }
@@ -244,7 +273,8 @@ channel() {
     echo $e > $st/channel-error; echo $e; return 0
   fi
   rm -f $st/channel-error
-  o=$(echo "$raw" | grep -v '^[[:space:]]*$')
+  o=$(echo "$raw" | grep -v -E '^[[:space:]]*(0 new([[:space:]].*)?)?$')
+  [ -n "$chself" ] && o=$(print -r -- "$o" | grep -v -E -- "$chself")
   [ -z "$o" ] && return 1
   h=$(echo "$o" | shasum | cut -c1-16)
   [ "$h" = "$(cat $k 2>/dev/null)" ] && return 1
@@ -255,7 +285,7 @@ channel() {
 # print a wake's lines; a rare event adds the pointer to its section of ref/watch.md
 emit() {
   print -r -- "$1"
-  local evs=(${(u)${(f)"$(print -r -- "$1" | awk '$1 ~ /^(PROMPT|SWEPT|CHANNEL-ERROR|METRICS|TIMEOUT)$/ {print "§" $1}')"}})
+  local evs=(${(u)${(f)"$(print -r -- "$1" | awk '$1 ~ /^(PROMPT|SWEPT|CHANNEL-ERROR|METRICS|DISK|TIMEOUT)$/ {print "§" $1}')"}})
   [ ${#evs} -gt 0 ] && echo "see ${MASTER_SKILL_REF:-~/.claude/skills/master/ref}/watch.md ${(j: :)evs}"
   return 0
 }

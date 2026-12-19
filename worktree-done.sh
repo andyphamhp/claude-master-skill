@@ -13,7 +13,8 @@
 #   - no tracked change and no untracked file;
 #   - every git-ignored path is disposable: one of its path parts matches MASTER_WT_DISPOSABLE (default: node_modules, dist,
 #     build, .build, DerivedData, __pycache__, .pytest_cache, .venv, venv, coverage, .turbo, .next, .vite, .cache, .work,
-#     xcuserdata, *.pyc, .DS_Store, *.tsbuildinfo; 16/12: release .work and xcuserdata refused 11 times); the ignored paths are the
+#     xcuserdata, dist-demo, .wrangler, fitting-pictures, fp-pictures, viewer3d, *.pyc, .DS_Store, *.tsbuildinfo; 16/12: release
+#     .work and xcuserdata refused 11 times; 19/12 disk full: 17 landed worktrees kept only for the web build outputs); the ignored paths are the
 #     ones that match a rule (--ignored=matching), not a folder git folds them into; anything else (test inputs, evidence, DXF work files) keeps the worktree;
 #   - no live process has its working directory inside it (a session or server still using it).
 # --sweep also keeps (review: a sweep removed a freshly made clean worktree, HEAD = main, e.g. one made for a queued item or another
@@ -39,7 +40,7 @@ done
 [ -z "$target" ] && { echo $usage; exit 2; }
 [ -d "$target" ] || { echo "worktree-done: no folder $target"; exit 1; }
 target=${target:A}
-disp=${MASTER_WT_DISPOSABLE:-'^(node_modules|dist|build|\.build|DerivedData|__pycache__|\.pytest_cache|\.venv|venv|coverage|\.turbo|\.next|\.vite|\.cache|\.work|xcuserdata|.*\.pyc|\.DS_Store|.*\.tsbuildinfo)$'}
+disp=${MASTER_WT_DISPOSABLE:-'^(node_modules|dist|build|\.build|DerivedData|__pycache__|\.pytest_cache|\.venv|venv|coverage|\.turbo|\.next|\.vite|\.cache|\.work|xcuserdata|dist-demo|\.wrangler|fitting-pictures|fp-pictures|viewer3d|.*\.pyc|\.DS_Store|.*\.tsbuildinfo)$'}
 # cwd of every live process of this user, once (lsof prints "n<path>" lines)
 cwds=$(lsof -a -u $USER -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | sort -u)
 

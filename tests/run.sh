@@ -176,6 +176,7 @@ out=$(cd $tmp/proj && MASTER_HEAVY_SLOTS=1 MASTER_UI=iterm MASTER_SHARED_REPO=1 
 lf=$tmp/launch-probe-rel-$$.command
 check "launch prompt names the brief by its absolute path" 'grep -q "Đọc và làm theo ${tmp:A}/proj/briefs/rel-x.md " $lf'
 check "launch prompt gives this machine's heavy slots" 'grep -q "tối đa 1 job nặng" $lf'
+check "launch prompt: push after commit, land on main before deploy, never --force" 'grep -q "Commit xong thì push ngay" $lf && grep -q "land lên main trước" $lf && grep -q "không bao giờ --force" $lf'
 check "launcher falls back to an nvm node when the default node is broken" 'grep -q "node -v" $lf && grep -q ".nvm/versions/node" $lf'
 echo "terminal /dev/ttys998 probe-term" > $tmp/windows.log
 out=$(MASTER_OSASCRIPT=$stub/osa-hang MASTER_OSA_TIMEOUT=1 $skill/close-session.sh --sweep)
@@ -396,6 +397,14 @@ out=$($w probe-f --publish-log $pl --once); check "watch: the same failure wakes
 out=$($w probe-f --channel-cmd "printf 'a: hi\nb: yo\n'" --once); check "watch: new channel messages → CHANNEL" '[ "$out" = "CHANNEL 2 new: a: hi" ]'
 out=$($w probe-f --channel-cmd "printf 'a: hi\nb: yo\n'" --once); check "watch: the same channel output wakes once" '[ -z "$out" ]'
 out=$($w probe-f --channel-cmd "true" --once); check "watch: an empty channel wakes nothing" '[ -z "$out" ]'
+out=$($w probe-f --channel-cmd "printf '0 new\nreaction 2026-12-19 15:21:05 Phạm Hoài Anh 👍 on 2026-12-19 15:20:00 Minh: ok\n12-19 15:22 Phạm Hoài Anh [self] ok\n'" --channel-self '^(reaction )?[0-9-]+ [0-9:]+ Phạm Hoài Anh ' --once)
+check "watch: our own reactions and sends never wake (19/12 master's 👍)" '[ -z "$out" ]'
+out=$($w probe-f --channel-cmd "printf '1 new\n12-19 15:23 Minh hi\nreaction 2026-12-19 15:24:00 Phạm Hoài Anh 👍 on 2026-12-19 15:23:00 Minh: hi\n'" --channel-self '^(reaction )?[0-9-]+ [0-9:]+ Phạm Hoài Anh ' --once)
+check "watch: a client message still wakes, without our line" '[ "$out" = "CHANNEL 2 new: 1 new" ]'
+out=$(MASTER_DISK_MIN_GB=100000000 $w probe-dk --once); check "watch: free disk under the floor → one DISK line (19/12 ENOSPC)" '[[ $out == "DISK "<->" GB free on "* ]]'
+out=$(MASTER_DISK_MIN_GB=100000000 $w probe-dk --once); check "watch: DISK once per crossing, not every check" '[ -z "$out" ]'
+MASTER_DISK_MIN_GB=0 $w probe-dk --once >/dev/null; out=$(MASTER_DISK_MIN_GB=100000000 $w probe-dk --once)
+check "watch: back over the floor, then under again → DISK again" '[[ $out == "DISK "* ]]'
 # --rebaseline (review 08-12/12, ~96 self-wakes): it absorbs what master already handled, says what it absorbed, and the next
 # check is quiet; the channel is never absorbed.
 gcm "R-4 item-y: handled already"; out=$($w probe-f --repo $wr --channel-cmd "echo 'c: new'" --rebaseline)
@@ -528,6 +537,11 @@ gw $wrp worktree add -q $tmp/wd-rel -b rel; gw $tmp/wd-rel commit -q --allow-emp
 printf '.work/\nxcuserdata/\n' >> $wrp/.git/info/exclude; mkdir -p $tmp/wd-rel/tools/release/.work/a $tmp/wd-rel/A.xcodeproj/xcuserdata
 touch $tmp/wd-rel/tools/release/.work/a/x.ipa $tmp/wd-rel/A.xcodeproj/xcuserdata/u.plist
 out=$($wd $tmp/wd-rel); check "worktree-done: a release .work folder and xcuserdata are disposable (16/12: 11 refusals, 7 hand rm -rf)" '[ "$out" = "removed ${tmp:A}/wd-rel" ]'
+gw $wrp worktree add -q $tmp/wd-dd -b dd; gw $tmp/wd-dd commit -q --allow-empty -m "R-9 dd: x"; gw $wrp merge -q --ff-only dd
+printf 'dist-demo/\n.wrangler/\nfitting-pictures/\nfp-pictures/\nviewer3d/\n' >> $wrp/.git/info/exclude
+mkdir -p $tmp/wd-dd/web/app/dist-demo $tmp/wd-dd/.wrangler/state $tmp/wd-dd/web/public/fitting-pictures $tmp/wd-dd/fp-pictures $tmp/wd-dd/web/public/viewer3d
+touch $tmp/wd-dd/web/app/dist-demo/i.js $tmp/wd-dd/.wrangler/state/d $tmp/wd-dd/web/public/fitting-pictures/a.png $tmp/wd-dd/fp-pictures/b.png $tmp/wd-dd/web/public/viewer3d/v.js
+out=$($wd $tmp/wd-dd); check "worktree-done: dist-demo, .wrangler, fitting-pictures, fp-pictures, viewer3d are disposable (19/12 disk full: 17 kept)" '[ "$out" = "removed ${tmp:A}/wd-dd" ]'
 gw $wrp worktree add -q $tmp/wd-open -b open; gw $tmp/wd-open commit -q --allow-empty -m "R-2 open: wip"
 out=$($wd $tmp/wd-open); rc=$?; check "worktree-done: work not in main → kept, exit 3" '[ $rc = 3 ] && [[ $out == "kept ${tmp:A}/wd-open: not in main"* ]] && [ -d $tmp/wd-open ]'
 gw $wrp worktree add -q $tmp/wd-ign -b ign; mkdir -p $tmp/wd-ign/work/dw70; touch $tmp/wd-ign/work/dw70/input.dxf
@@ -661,6 +675,48 @@ git -C $dr checkout -q -b y $drh; echo 2 > $dr/src/a.ts; echo s > $dr/secret.ts;
 printf '<!-- job 20991231-000000 · verdict ok -->\n' > $db/it2.review.md
 out=$($skill/done-check.sh $dr it2 $dry --briefs $db --base $drb 2>&1); rc=$?; check "done-check: an untagged later commit still counts (outside Files)" '[ $rc = 1 ] && [[ $out == *"outside the brief"*"secret.ts"* ]] && [[ $out != *"other/o.ts"* ]]'
 rm -rf "${dr:?}" "${db:?}"
+# done-check after the 19/12 log review: other items' "item: …" commits and the review cost log are not scope; the review is
+# picked by run number; "evidence: dir/a.png, b.png" means dir/b.png; a file outside the globs names the closest glob;
+# the done commit must be on origin/<main> (deploys from a branch not on main, 18-19/12; unpushed commits, 19/12).
+fr=$(mktemp -d); git -C $fr init -q -b main; fc_() { git -C $fr -c user.email=t@t -c user.name=t commit -q -m "$1"; }
+echo a > $fr/README.md; git -C $fr add -A; fc_ base; frb=$(git -C $fr rev-parse HEAD); git -C $fr checkout -q -b w
+mkdir -p $fr/src $fr/other $fr/docs/review-runner $fr/ev $fr/test/editor; echo 1 > $fr/src/a.ts; git -C $fr add -A; fc_ "it3: work"
+echo 1 > $fr/other/o.ts; git -C $fr add -A; fc_ "other-item: stuff"
+echo 2 > $fr/other/p.ts; git -C $fr add -A; fc_ "other-item review 2: fixes"
+echo '{}' > $fr/docs/review-runner/cost-log.jsonl; echo p > $fr/ev/01.png; echo p > $fr/ev/02.png; git -C $fr add -A; fc_ "it3: review cost log, evidence"
+frh=$(git -C $fr rev-parse HEAD)
+fb=$(mktemp -d); printf '# B\nFiles: src/*, ev/*\n' > $fb/2026-12-19-it3.md; printf '# B\nFiles: other/*\n' > $fb/2026-12-18-other-item.md
+printf '<!-- job 20200101-000000 · verdict ok -->\n' > $fb/it3.run5.review.md; printf '<!-- job 20991231-000000 · verdict ok -->\n' > $fb/it3.run6.review.md
+touch -t 202001010000 $fb/it3.run6.review.md; printf '<!-- job 20200101-000000 · verdict changes -->\n' > $fb/it3.review.md
+printf -- '- evidence: `ev/01.png`, `02.png` (the two screens)\n' > $fb/it3.done.md
+out=$($skill/done-check.sh $fr it3 $frh --briefs $fb --base $frb 2>&1)
+check "done-check: another item's \"item: …\" commits are not scope (19/12)" '[[ $out != *"other/o.ts"* ]] && [[ $out != *"other/p.ts"* ]]'
+check "done-check: the review cost log is not scope (19/12)" '[[ $out != *"cost-log.jsonl"* ]]'
+check "done-check: the highest run number is the review, not the newest file (19/12 run5 vs run6)" '[[ $out != *"changed after the review"* ]] && [[ $out != *"not verdict ok"* ]]'
+check "done-check: a bare name after a comma is in the previous path's folder (19/12)" '[[ $out != *"evidence missing"* ]]'
+check "done-check: all the 19/12 false FAILs gone → ok" '[[ $out == "done-check ok it3 @"* ]]'
+echo t > $fr/test/editor/x.test.ts; git -C $fr add -A; fc_ "it3: test"; printf '# B\nFiles: src/*, ev/*, test/editor-*.test.ts\n' > $fb/2026-12-19-it3.md
+out=$($skill/done-check.sh $fr it3 HEAD --briefs $fb --base $frb 2>&1)
+check "done-check: a file outside the globs names the closest glob (19/12 engine-ts/test/editor/)" '[[ $out == *"outside the brief"*"test/editor/x.test.ts (closest glob: test/editor-*.test.ts)"* ]]'
+# origin: the done commit must be on origin/main
+fo=$(mktemp -d); git init -q --bare -b main $fo; git -C $fr remote add origin $fo; git -C $fr push -q origin ${frb}:refs/heads/main 2>/dev/null
+printf "# B\nFiles: src/*, ev/*, test/**/*.ts\n" > $fb/2026-12-19-it3.md; git -C $fr rm -q -r test; fc_ "it3: drop test"; frh=$(git -C $fr rev-parse HEAD)
+out=$($skill/done-check.sh $fr it3 $frh --briefs $fb --base $frb 2>&1); rc=$?
+check "done-check: a done commit not on origin/main fails (18-19/12 deploy from a branch)" '[ $rc = 1 ] && [[ $out == *"not on origin/main"* ]]'
+git -C $fr checkout -q main; git -C $fr merge -q --ff-only w
+out=$($skill/done-check.sh $fr it3 $frh --briefs $fb 2>&1); rc=$?
+check "done-check: landed on local main but not pushed fails (19/12)" '[ $rc = 1 ] && [[ $out == *"not on origin/main"*"push"* ]]'
+git -C $fr push -q origin main 2>/dev/null
+out=$($skill/done-check.sh $fr it3 $frh --briefs $fb 2>&1); check "done-check: landed and pushed → ok" '[[ $out == "done-check ok it3 @"* ]]'
+# review 19/12: a hyphenated prefix with no brief ("follow-up: …") is the session's own; a bare evidence name never resolves to a top file
+mkdir -p $fr/lib; echo z > $fr/lib/z.ts; git -C $fr add -A; fc_ "follow-up: null guard"; git -C $fr push -q origin main 2>/dev/null
+out=$($skill/done-check.sh $fr it3 HEAD --briefs $fb --base $frb 2>&1); rc=$?
+check "done-check: \"follow-up: …\" (no such brief) counts as the item's → outside Files" '[ $rc = 1 ] && [[ $out == *"outside the brief"*"lib/z.ts"* ]]'
+git -C $fr rm -q -r lib; fc_ "it3: drop lib"; git -C $fr push -q origin main 2>/dev/null
+printf -- '- evidence: `ev/01.png`, README.md\n' > $fb/it3.done.md
+out=$($skill/done-check.sh $fr it3 HEAD --briefs $fb --base $frb 2>&1); rc=$?
+check "done-check: a bare name after a path is that folder's, not a same-named top file" '[ $rc = 1 ] && [[ $out == *"evidence missing: ev/README.md"* ]]'
+rm -rf "${fr:?}" "${fb:?}" "${fo:?}"
 pf=$tmp/pm2.json; printf '{"bounces":[],"events":[{"at":"2026-12-05T05:05"}]}' > $pf; chmod 644 $pf
 out=$($skill/pmlog.sh add $pf events what=x); rc=$?; check "pmlog: a list the metrics do not read is refused" '[ $rc = 1 ] && [[ $out == "BAD events: no such list"* ]]'
 $skill/pmlog.sh add $pf bounces what=x >/dev/null; check "pmlog: the file keeps its mode" '[ "$(stat -f %Lp $pf)" = 644 ]'
@@ -936,6 +992,18 @@ rm -f $tmp/watch-prompt-mA/prompt-*; out=$($w prompt-mA --once); check "watch pr
 printf 'Do you want to proceed?\no\2401. Yes\n  2. No\n\no\n' > $tmp/screen-fixture
 rm -f $tmp/watch-prompt-mA/prompt-*; out=$($w prompt-mA --once); check "watch prompt: a quoted menu above an empty input line → no PROMPT" '[ -z "$out" ]'
 out=$($w prompt-mB --once); check "watch prompt: another master's session is not reported" '[ -z "$out" ]'
+printf 'Accessing workspace:\n /x/y\n\n\xe2\x9d\xaf No, exit\n  Yes, I trust this folder\n\nEnter to confirm\n' > $tmp/screen-fixture
+rm -f $tmp/watch-prompt-mA/prompt-*; out=$($w prompt-mA --once); check "watch prompt: the folder-trust dialog → PROMPT" '[ "$out" = "PROMPT $np folder-trust dialog (Yes, I trust this folder / No, exit)" ]'
+printf 'Message from schuco-lead held for approval\n\n\xe2\x9d\xaf Deny\n  Deliver\n' > $tmp/screen-fixture
+rm -f $tmp/watch-prompt-mA/prompt-*; out=$($w prompt-mA --once); check "watch prompt: the held-message dialog (Deny / Deliver) → PROMPT" '[ "$out" = "PROMPT $np held message dialog (Deny / Deliver)" ]'
+printf 'grep said: Yes, I trust this folder and No, exit\nalso Deliver it or Deny it\n' > $tmp/screen-fixture
+rm -f $tmp/watch-prompt-mA/prompt-*; out=$($w prompt-mA --once); check "watch prompt: the dialog words inside tool output → no PROMPT" '[ -z "$out" ]'
+printf 'Accessing workspace:\n\no\240No, exit\n  Yes, I trust this folder\n' > $tmp/screen-fixture
+rm -f $tmp/watch-prompt-mA/prompt-*; out=$($w prompt-mA --once); check "watch prompt: the folder-trust dialog as screen 4.00 draws it → PROMPT" '[ "$out" = "PROMPT $np folder-trust dialog (Yes, I trust this folder / No, exit)" ]'
+printf '  Deny\n  Deliver\n\no\240\n  ? for shortcuts\n' > $tmp/screen-fixture
+rm -f $tmp/watch-prompt-mA/prompt-*; out=$($w prompt-mA --once); check "watch prompt: a quoted Deny/Deliver above an idle input box → no PROMPT" '[ -z "$out" ]'
+printf 'Do you trust the files in this folder?\n\n\xe2\x9d\xaf 1. Yes, I trust this folder\n  2. No, exit\n' > $tmp/screen-fixture
+rm -f $tmp/watch-prompt-mA/prompt-*; out=$($w prompt-mA --once); check "watch prompt: the numbered folder-trust dialog → PROMPT" '[ "$out" = "PROMPT $np folder-trust dialog (Yes, I trust this folder / No, exit)" ]'
 unset MASTER_SCREEN; kill $(ps -axo pid=,command= | awk -v n="claude -n $np" 'index($0,n) && !/awk/ {print $1}') 2>/dev/null
 : > $tmp/windows.log; rm -f $tmp/session-masters.log $tmp/screen-fixture; rm -rf $tmp/watch-prompt-m*
 
@@ -956,6 +1024,90 @@ check "sweep quits the exact <pid>.name screen" '[ "$(cat $tmp/screen-args)" = "
 rm -f $tmp/windows.log $tmp/screen-args
 out=$($skill/open-session.sh 'bad.name' sonnet /dev/null 2>&1); rc=$?
 check "open-session refuses a name with regex characters" '[ $rc = 2 ] && [[ $out == "FAILED bad.name:"* ]]'
+
+# ledger-add.sh (19/12: hand-made ledger lines: an invented time, {} for questions, the gate red)
+lr=$tmp/ledger-repo; mkdir -p $lr/.claude $lr/docs $lr/led
+cat > $lr/.claude/master-profile.md <<'PEOF'
+- Ledger Andy file: `docs/andy.md`
+- Ledger Andy day file: `led/andy-{date}.json`
+- Ledger client day file: `led/{date}.json`
+- **Ledger gate:** `./gate.sh` (prints gate=0)
+PEOF
+cat > $lr/gate.sh <<'GEOF'
+#!/bin/zsh
+python3 - <<'PY'
+import json, glob, hashlib
+bad = 0
+for f in glob.glob("led/*.json"):
+    j = json.load(open(f))
+    if not isinstance(j.get("questions"), list) or not isinstance(j.get("requirements"), list): bad = 1
+    for k, v in j["messages"].items():
+        v.setdefault("h", hashlib.md5(k.encode()).hexdigest()[:8])
+    open(f, "w").write(json.dumps(j, ensure_ascii=False, indent=2) + "\n")
+print("gate=1\n  - led problem: questions not a list" if bad else "gate=0")
+PY
+GEOF
+chmod +x $lr/gate.sh
+printf '# Andy\n\n## 2026-12-18\n\n- 09:00:00 **Andy**: hôm qua\n' > $lr/docs/andy.md
+out=$($skill/ledger-add.sh $lr --andy "2026-12-19 10:51:57" --text "Cho t xem ảnh bộ cáp" --info "request: cable picture → none" 2>&1); rc=$?
+check "ledger-add: Andy line added, day file made with [] lists, h filled, gate=0 ($out)" '[ $rc = 0 ] && [[ $out == "added andy 2026-12-19 10:51:57 Andy h="[0-9a-f]*" gate=0" ]] && grep -q "\"questions\": \[\]" $lr/led/andy-2026-12-19.json && [ "$(tail -3 $lr/docs/andy.md)" = "## 2026-12-19
+
+- 10:51:57 **Andy**: Cho t xem ảnh bộ cáp" ]'
+$skill/ledger-add.sh $lr --andy "2026-12-19 09:00:01" --text "sớm hơn" --info "info" >/dev/null 2>&1
+check "ledger-add: a later call with an earlier time lands in time order under the same header" '[ "$(grep -c "^## 2026-12-19" $lr/docs/andy.md)" = 1 ] && [ "$(tail -2 $lr/docs/andy.md | head -1)" = "- 09:00:01 **Andy**: sớm hơn" ]'
+out=$($skill/ledger-add.sh $lr --andy "2026-12-19 10:51:57" --text "Cho t xem ảnh bộ cáp" --info "again" 2>&1); rc=$?
+check "ledger-add: the same key twice is refused, nothing written ($out)" '[ $rc = 2 ] && [[ $out == "FAILED andy 2026-12-19 10:51:57 Andy is already in"* ]] && [ "$(grep -c "bộ cáp" $lr/docs/andy.md)" = 1 ]'
+out=$($skill/ledger-add.sh $lr --andy "10:51" --text "x" --info "y" 2>&1); rc=$?
+check "ledger-add: a time without the date / seconds is refused" '[ $rc = 2 ] && [[ $out == "FAILED --andy wants"* ]]'
+out=$($skill/ledger-add.sh $lr --andy - --text "x" --info "y" 2>&1); rc=$?
+check "ledger-add: no time and no transcript → refused (never invented)" '[ $rc = 2 ] && [[ $out == "FAILED --andy - needs --transcript"* ]]'
+print -r -- '{"type":"user","timestamp":"2026-12-19T09:48:46.000Z","message":{"role":"user","content":"hệ EDS này có không ?"}}' > $lr/t.jsonl
+out=$($skill/ledger-add.sh $lr --andy - --transcript $lr/t.jsonl --text "hệ EDS này có không ?" --info "question" 2>&1); rc=$?
+want=$(python3 -c 'import datetime;print(datetime.datetime.fromisoformat("2026-12-19T09:48:46+00:00").astimezone().strftime("%Y-%m-%d %H:%M:%S"))')
+check "ledger-add: the time comes from the transcript's user message, local time ($out)" '[ $rc = 0 ] && [[ $out == "added andy $want Andy h="* ]]'
+out=$($skill/ledger-add.sh $lr --andy - --transcript $lr/t.jsonl --text "không có trong transcript" --info "q" 2>&1); rc=$?
+check "ledger-add: text not in the transcript → refused" '[ $rc = 2 ] && [[ $out == "FAILED the text is not in a user message"* ]]'
+# review 19/12: an empty text, or a text in two messages (a short "ok", a relayed quote), would pick a time: refused
+out=$($skill/ledger-add.sh $lr --andy - --transcript $lr/t.jsonl --text "" --info "q" 2>&1); rc=$?
+check "ledger-add: an empty --text is refused (it matches every message)" '[ $rc = 2 ] && [[ $out == "FAILED --andy needs a non-empty --text"* ]]'
+print -r -- '{"type":"user","timestamp":"2026-12-19T10:00:00.000Z","message":{"role":"user","content":"ok"}}' >> $lr/t.jsonl
+print -r -- '{"type":"user","timestamp":"2026-12-19T10:05:00.000Z","message":{"role":"user","content":"ok làm đi"}}' >> $lr/t.jsonl
+out=$($skill/ledger-add.sh $lr --andy - --transcript $lr/t.jsonl --text "ok" --info "q" 2>&1); rc=$?
+check "ledger-add: a text in two user messages is refused, not the newest guessed" '[ $rc = 2 ] && [[ $out == "FAILED the text is in 2 user messages"* ]]'
+print -r -- '{"type":"user","timestamp":"2026-12-19T10:09:00.000Z","message":{"role":"user","content":"<cross-session-message from=\"x\">Andy said: chỉ là trích dẫn</cross-session-message>"}}' >> $lr/t.jsonl
+out=$($skill/ledger-add.sh $lr --andy - --transcript $lr/t.jsonl --text "chỉ là trích dẫn" --info "q" 2>&1); rc=$?
+check "ledger-add: a relayed session message quoting Andy is not his message" '[ $rc = 2 ] && [[ $out == "FAILED the text is not in a user message"* ]]'
+aw=$(cksum < $lr/docs/andy.md); printf '{"messages": [], "questions": [], "requirements": []}\n' > $lr/led/andy-2026-12-22.json
+out=$($skill/ledger-add.sh $lr --andy "2026-12-22 08:00:00" --text "x y" --info "q" 2>&1); rc=$?
+check "ledger-add: a bad day file is refused before Andy's line is written" '[ $rc = 2 ] && [[ $out == *"messages is not an object"* ]] && [ "$(cksum < $lr/docs/andy.md)" = "$aw" ]'
+rm -f $lr/led/andy-2026-12-22.json
+out=$($skill/ledger-add.sh $lr --client "2026-12-19 15:19:18 Minh" --info "client acceptance plan → info" 2>&1); rc=$?
+check "ledger-add: a client message goes to the client day file, andy.md untouched ($out)" '[ $rc = 0 ] && [[ $out == "added 2026-12-19 15:19:18 Minh h="* ]] && [ -f $lr/led/2026-12-19.json ] && ! grep -q Minh $lr/docs/andy.md'
+printf '{"messages": {}, "questions": {}, "requirements": {}}\n' > $lr/led/2026-12-20.json
+out=$($skill/ledger-add.sh $lr --client "2026-12-20 08:00:00 Tuấn Vinken" --info "x" 2>&1); rc=$?
+check "ledger-add: an empty {} for questions / requirements is turned into [] ($out)" '[ $rc = 0 ] && grep -q "\"requirements\": \[\]" $lr/led/2026-12-20.json'
+printf '{"messages": {}, "questions": {"a":1}, "requirements": []}\n' > $lr/led/2026-12-21.json
+out=$($skill/ledger-add.sh $lr --client "2026-12-21 08:00:00 Minh" --info "x" 2>&1); rc=$?
+check "ledger-add: a non-empty non-list is refused, not rewritten" '[ $rc = 2 ] && [[ $out == *"questions is not a list"* ]]'
+printf '{"messages": {}, "questions": "bad", "requirements": []}\n' > $lr/led/zz-bad.json
+out=$($skill/ledger-add.sh $lr --client "2026-12-22 08:00:00 Minh" --info "x" 2>&1); rc=$?
+check "ledger-add: a red gate → exit 1 with the first problem on the same line ($out)" '[ $rc = 1 ] && [[ $out == "added 2026-12-22 08:00:00 Minh h="*" gate=1: - led problem: questions not a list" ]]'
+out=$($skill/ledger-add.sh $lr --andy "2026-12-19 11:00:00" --text $'two\nlines' --info "x" 2>&1); rc=$?
+check "ledger-add: a text with a line break is refused" '[ $rc = 2 ] && [[ $out == "FAILED --text has a line break"* ]]'
+
+# channel-like.sh (19/12: the react call was built by hand each time)
+cr=$tmp/like-repo; mkdir -p $cr/.claude
+print -r -- '- Like command: `print -r -- "react {ids}" >> like.out`' > $cr/.claude/master-profile.md
+out=$($skill/channel-like.sh $cr 111,222 2>&1); rc=$?
+check "channel-like: runs the profile's Like command with the ids ($out)" '[ $rc = 0 ] && [ "$out" = "liked 2 (111,222)" ] && [ "$(cat $cr/like.out)" = "react 111,222" ]'
+out=$($skill/channel-like.sh $cr '1;touch x' 2>&1); rc=$?
+check "channel-like: ids that are not digits are refused (no shell injection)" '[ $rc = 2 ] && [[ $out == "FAILED message ids must be digits"* ]] && [ ! -e $cr/x ]'
+print -r -- '- Like command: `echo boom; exit 3`' > $cr/.claude/master-profile.md
+out=$($skill/channel-like.sh $cr 5 2>&1); rc=$?
+check "channel-like: a profile command without {ids} is refused" '[ $rc = 2 ] && [[ $out == *"with {ids}"* ]]'
+print -r -- '- Like command: `echo boom {ids}; exit 3`' > $cr/.claude/master-profile.md
+out=$($skill/channel-like.sh $cr 5 2>&1); rc=$?
+check "channel-like: a failing command → exit 1, its last line" '[ $rc = 1 ] && [ "$out" = "FAILED like rc=3: boom 5" ]'
 
 # The iTerm agent hooks that froze iTerm (05/12) must stay out of settings.json (iTerm re-adds them).
 st=${MASTER_SETTINGS:-$HOME/.claude/settings.json}

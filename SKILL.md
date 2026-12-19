@@ -178,6 +178,8 @@ Keep it inside the length rule: drop empty lines; a quiet check is one line.
 - **Optional parts.** No ledger → record every request verbatim in the profile's state file (date + time + exact text) and call
   that the ledger. No metrics → skip metrics. No plan file → keep the queue in the board's intake table. No new-message command →
   read the channel by hand when Andy asks. No intake tracker → skip it.
+- **Ledger keys.** When the profile has the `Ledger …` keys, add each line with `ledger-add.sh` (one command: Andy line, entry, gate,
+  `h`; never invent a time); with a `Like command`, 👍 is `channel-like.sh <repo> <ids>` (ref/scripts.md §ledger-add).
 
 ## Coordinating implementer sessions
 
@@ -208,7 +210,7 @@ Details and mechanics: ref/sessions.md (open-session.sh and heavy.sh print a poi
   for Andy, the client or a paused session), or Andy's stop words say so; then send the digest and stay idle.
 - **Heartbeat = the silent watch** (full reference: ref/watch.md). While anything is in flight or queued, keep ONE background job:
   `~/.claude/skills/master/watch.sh <master> --repo <repo>… --briefs <briefs dir>` (+ `--fetch-min 5` for a lead with a site,
-  `--channel-cmd "<the profile's new-message command>"`, `--publish-log <log>` with metrics, `--tick-min N` only when a timer is
+  `--channel-cmd "<the profile's new-message command>"` + `--channel-self "<its Channel self>"`, `--publish-log <log>` with metrics, `--tick-min N` only when a timer is
   needed: 5 while a question to Andy is open, 30 while a session is PAUSED / a Queued row waits for a busy machine / a lead line is
   unanswered, 60 while a session is in flight). It exits only when something changed and prints one line per event; that exit wakes
   master. Act on the lines, do the heartbeat work (notifications, board sessions, paused sessions, Queued rows, channel,
@@ -226,7 +228,9 @@ Details and mechanics: ref/sessions.md (open-session.sh and heavy.sh print a poi
   map**, "run `~/.claude/skills/master/gates.sh run <worktree> <item> --map <gate map> --out <briefs dir>` on your final commit and
   report its line"; the gates from the profile (TDD red-first, type check, touched suites, review before merge, full suites by exit
   code through `heavy.sh` — never a worker count of its own —, evidence images, pre-deploy checks); "shut down every simulator you
-  booted and stop your own servers / watchers / headless Chrome / test processes before reporting"; model choice (Opus for hard /
+  booted and stop your own servers / watchers / headless Chrome / test processes before reporting"; "push after each commit; land
+  on main (rebase, fast-forward, push, never --force) before any deploy"; the profile's `QA key file` path when the item has a
+  live check (ref/sessions.md §open: that QA account only; a refused step is never rerouted to another session); model choice (Opus for hard /
   ambiguous work and reviews, Sonnet to implement; Fable ONLY when Andy asks); "report back to master when done". When a message
   lifts an earlier condition or widens a permission, say exactly which and how far, and repeat the limits it does not mention
   (secrets, money, real accounts, production).
@@ -258,8 +262,8 @@ Details and mechanics: ref/sessions.md (open-session.sh and heavy.sh print a poi
 - **Check the report, don't redo the work — by script.** On a done report run
   `~/.claude/skills/master/done-check.sh <worktree> <item> <hash> --briefs <briefs dir>` (plus `--map <gate map>`) and read its
   last line: every changed file is in the brief's `Files:` line; the newest review says ok with nothing but docs after it; the gates
-  receipt is for this exact tree and covers every suite the map asks for; `evidence:` lines exist; the worktree is clean.
-  `done-check ok` → accept; any `FAIL` → send the lines back and log a bounce. A done file whose numbers carry no `source:` is sent
+  receipt is for this exact tree and covers every suite the map asks for; `evidence:` lines exist; the worktree is clean; the
+  commit is on origin/<main>. `done-check ok` → accept; any `FAIL` → send the lines back and log a bounce. A done file whose numbers carry no `source:` is sent
   back too. The landing session runs `gates.sh verify` on the commit it pushes. Master does NOT re-run suites or review code.
   Implementer sessions run with `session-guard.sh` (open-session.sh loads it): `pkill` / `killall` and `git worktree remove` are
   refused.
@@ -333,4 +337,4 @@ ref/sessions.md (open, limits, heavy jobs, locks, close / sweep / worktrees) · 
 ref/checkpoint.md (checkpoint format, compaction settings) · ref/metrics.md · ref/machine.md (machine health, iTerm freezes,
 running master in screen) · ref/scripts.md (every script; after changing one run `~/.claude/skills/master/tests/run.sh`) ·
 ref/history.md (the dated incidents behind the rules) · ref/log-review-2026-12-16.md (15–16/12 log review: problems, counts,
-fixed or left) · role/lead-site.md, role/lead.md, role/site.md (two machines).
+fixed or left) · ref/log-review-2026-12-19.md (15–19/12: incident → fix → test, master-agent taken / left) · role/lead-site.md, role/lead.md, role/site.md (two machines).
