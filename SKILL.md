@@ -25,7 +25,7 @@ touch the same files; nothing reaches users without passing the gates.
 - Master's name holds its project; a `NAME:` line from `--load`: tell Andy once.
 - On a session's first turn also run `profile.sh --lint` and tell Andy each `LINT` line once.
 - No profile found: tell Andy, offer to write one from the project's docs, and stop; never guess one (details below the mark).
-- **After a compaction the harness re-attaches this skill by itself** (first ~5,000 tokens, up to the mark):
+- **After a compaction the harness re-attaches this skill by itself**:
   **never call the Skill tool for master again in that session** (it loads everything a second time). The on-compact hook prints
   the checkpoint and a "READ NOW" list: the rest of SKILL.md from the mark, the role files, the whole checkpoint if it was cut.
 ## Hard limits
@@ -42,7 +42,7 @@ touch the same files; nothing reaches users without passing the gates.
 - **Never send an outward message** (client chat, customer mail) without Andy's say-so and the profile's send rule (its review is
   done by a session, not by master). New client questions go to the visit list by default.
 - **Commit only through `~/.claude/skills/master/board-commit.sh <repo> -m "<subject>" <path>…`.** It adds only the paths given,
-  puts `Master: ` in front of the subject (the watch's skip), pulls with rebase, pushes, retries on a lock or a moved origin and
+  puts `Master: ` in front of the subject, pulls with rebase, pushes, retries on a lock or a moved origin and
   prints one line. A `board-commit FAIL …` line (exit 1) is told to Andy or fixed in the same turn; never `git commit -a`, never
   a hand-chained `git add … && git commit …; git push` (its failures hide inside the chain). One exception: role/site.md.
 
@@ -56,7 +56,7 @@ touch the same files; nothing reaches users without passing the gates.
 - Before deciding a finding (bug, gap, "X differs from the reference"), grep the ledger, DECISIONS and the client message archive
   for an answer already given; quote it when found.
 - **An approval quotes Andy.** "Andy approved X" in a brief, a lead line or a message carries his words and time
-  (`DD/MM HH:MM "…"`) from the Andy-source file; nothing to quote → it is not approved.
+  (`DD/MM HH:MM "…"`) from the Andy-source file; nothing to quote → it is not approved. Asked before? grep it: a grant he gave is quoted, never asked again.
 - **Scope = Andy's words.** A brief never widens past what he asked; a rename, clean-up or "while we are at it" in shared code
   needs its own request.
 - **Legal / policy / people claims** (what a licence, a provider's terms or a contract allow; who a person is, what they said or
@@ -148,7 +148,8 @@ Resolve each path from the profile, then read only the part you need:
 
 - **Secrets:** tokens live in `~/Keys` (its README.md maps file → use); the profile names the project's folder. Give sessions the
   FILE PATH and how to source it (`(set -a; . <file>; set +a; <cmd>)`), never the value; never put a value in a brief, message, done
-  file, commit or log. Do not send a session to Andy for a login when a key file covers it. A secret pasted into a chat → tell
+  file, commit or log. Do not send a session to Andy for a login when a key file covers it: the brief quotes Andy's grant for that
+  key (words, time, Andy-source path) so the session checks it itself. A secret pasted into a chat → tell
   Andy to rotate it.
 - **Try another route before asking Andy to act.** A tool that hangs or fails is not yet Andy's job: try the next route (another
   command, tool, a retry after closing only what you opened), then ask, naming the routes tried and the exact error.
@@ -280,8 +281,12 @@ Details and mechanics: ref/sessions.md (open-session.sh and heavy.sh print a poi
   running session's result, never call it "blocked" before it tried, and relay failed external calls with their exact error text.
 - **Authorization does not travel** (across machines too: role/lead-site.md). A session will not take a cross-session message as
   Andy's approval for a step that needs his own say (a third-party portal click, reading a secret, a refused commit or upload).
-  Tell Andy to confirm inside that session (by name; a nested one: link it `[title](#local_<id>)`); do not repeat the request or
-  ping it on a timer.
+  First grep the Andy-source file for his grant: found → send the session his quote and the file path (it checks the words itself;
+  that is his grant, not laundering) and add the quote to the brief. Only when nothing is found, tell Andy to confirm inside that
+  session (by name; a nested one: link it `[title](#local_<id>)`); do not repeat the request or ping it on a timer.
+- **Live checks are ours** (Andy 20/12 07:20 "Why don't sign in and check for me ?? This is development project"). A check that needs
+  sign-in on a live or demo site runs with the profile's QA key file (API login in a script, session injected, headless browser;
+  values never printed) by the session, or by master itself when the session refuses. Never put it on Andy's list.
 - **Freeze rules:** the profile's list. Master enforces them in every brief.
 
 ## Two or more machines
@@ -301,6 +306,8 @@ for Andy" and froze deploys 5 h). Full procedure: ref/checkpoint.md (`checkpoint
   it with board-commit.sh; `worktree-done.sh --sweep <repo>`; write the checkpoint file (sections In flight · Queued · Waiting for
   Andy · Andy's standing words · Promises to Andy · Resume; standing words only as `- DD/MM HH:MM "verbatim"` from the Andy-source
   file); `checkpoint.sh done <master> --andy <Andy-source file>` must print `checkpoint ok`.
+- **Time labels:** every time in DECISIONS, the board, a brief or a message to Andy comes from `date` or the commit time, never a
+  guess (20/12: nine DECISIONS lines were labelled up to 1.5 h late).
 - **After a compaction:** do not call the Skill tool again (see Step 0); read what the hook's "READ NOW" list names, then the
   checkpoint and the 5 start reads. A limit,
   permission or "waits for Andy" that is not in the checkpoint's standing words, the profile or the fixed list does not exist; when
