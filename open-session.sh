@@ -19,7 +19,8 @@ name=$1; model=$2; brief=$3; repo=${4:-$(git rev-parse --show-toplevel 2>/dev/nu
 dir=${MASTER_STATE_DIR:-${0:A:h}/state}; mkdir -p $dir
 skill_dir=${0:A:h}
 # Per-machine limits (state/machine.env, not in git; see heavy.sh): fill unset MASTER_* vars, e.g. MASTER_MACHINE_MAX.
-[ -f $dir/machine.env ] && while IFS='=' read k v; do [[ $k =~ ^MASTER_[A-Z_]+$ ]] && [ -z "${(P)k}" ] && export $k=$v; done < $dir/machine.env
+# Not MASTER_HEAVY_RESERVE: exported it would freeze into the session's environment and beat a later change of the file.
+[ -f $dir/machine.env ] && while IFS='=' read k v; do [[ $k =~ ^MASTER_[A-Z_]+$ ]] && [ $k != MASTER_HEAVY_RESERVE ] && [ -z "${(P)k}" ] && export $k=$v; done < $dir/machine.env
 source ${0:A:h}/perf-event.sh 2>/dev/null || perf_event() { return 0; }   # events.log for perf-report.sh; never affects output or exit code
 source ${0:A:h}/lib.sh
 pgrep -f "claude -n $name( |\$)" >/dev/null && { perf_event failed $name "name already running"; echo "FAILED $name: a session with that name is already running"; exit 1; }
@@ -39,7 +40,6 @@ repo=${repo:A}
 # The brief by its absolute path: the launcher cds into the repo first, so a path relative to master's folder (briefs/x.md, with a
 # sub-repo as the repo) failed the session's first Read (16/12: 22 sessions).
 [[ $brief == /* ]] || { if [ -e "$brief" ]; then brief=${brief:A}; elif [ -e "$repo/$brief" ]; then brief=$repo/$brief; fi; }
-project_of() { local c; c=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && { c=${c:A}; [[ ${c:t} = .git ]] && echo ${c:h} || echo $c; } || echo ${1:A}; }
 proj=$(project_of $repo)
 max=${MASTER_MAX_SESSIONS:-$(grep -Eo 'Max sessions: *[0-9]+' $(${0:A:h}/profile.sh $repo) 2>/dev/null | grep -Eo '[0-9]+' | head -1)}; max=${max:-4}
 running=0
@@ -112,6 +112,8 @@ cd ${(q)repo} || exit 1
 # Push and land-before-deploy are in it too: 15-19/12 a session deployed from a branch never landed on main, others left commits
 # unpushed (done-check now FAILs both).
 unset -m 'CLAUDE*'
+# heavy.sh's project for every job of this session, also one started from a scratch folder with no git repo.
+export MASTER_PROJECT=${(q)${proj:t:l}}
 # A broken default node (16/12: node@16 "dyld: Library not loaded … libicui18n", 26 failures, 744 calls with a hand-made nvm PATH):
 # then the newest nvm node goes first in PATH.
 node -v >/dev/null 2>&1 || { nv=(\$HOME/.nvm/versions/node/*/bin(N/nOn[1])); [ -n "\$nv" ] && export PATH=\$nv:\$PATH; }

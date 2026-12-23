@@ -68,7 +68,14 @@ builds and headless-Chrome walks as `~/.claude/skills/master/heavy.sh <command>`
 on the Mac across all projects, `nice 10`; exit code = the command's; waits up to 1 h, then exit 75 "no slot"). Each job's worker
 fan-out is capped at cores / slots − 1 and never above half the cores (VITEST_MAX_WORKERS, *_NUM_THREADS, xcodebuild -jobs and
 -parallel-testing-worker-count); a caller may lower it, never raise it (10/12: 9 workers on a 10-core Mac froze it for 194 s).
-Quick single test files run directly. `heavy.sh --status` prints one line (`heavy <busy>/<slots>: …`).
+Quick single test files run directly. `heavy.sh --status` prints one line (`heavy <busy>/<slots>: …`, then
+`[kept <project>:<n>]` when a reservation is set).
+**Kept slot** (23/12 Andy: "schuco luôn luôn được 1 slot việc nặng"): with `MASTER_HEAVY_RESERVE=<project>:<n>` in machine.env, jobs
+of all other projects together hold at most slots − n slots (they wait even when a slot is free); the named project takes the kept
+slot first, then any free one. A job's project = the main checkout's folder name of its working directory, lower case (a worktree
+counts as its main checkout); `MASTER_PROJECT` overrides it (open-session.sh exports it, so scratch-folder jobs are counted right;
+set it by hand in a session started another way). One limit left: a running `xcodebuild test` / archive holds the machine's xcode
+lock, so the kept slot does not let a second one run beside it.
 Exit 75 (no slot after an hour): the slots are held by something long; `heavy.sh --status` names it. Tell the session to wait, or
 ask the holder's session what it runs; never kill another session's job.
 

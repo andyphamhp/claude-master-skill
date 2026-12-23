@@ -1113,6 +1113,62 @@ check "channel-like: a failing command → exit 1, its last line" '[ $rc = 1 ] &
 st=${MASTER_SETTINGS:-$HOME/.claude/settings.json}
 check "settings.json has no iTerm it2 agent hooks" '! grep -q "it2.*handle-agent-hook" $st 2>/dev/null'
 
+# heavy.sh reserve (23/12, Andy "schuco luôn luôn được 1 slot việc nặng"): MASTER_HEAVY_RESERVE=<project>:<n> keeps n slots for it.
+rm -rf $tmp/heavy $tmp/machine.env; h=$skill/heavy.sh; rv=$tmp/rv
+mkdir -p $rv/schuco $rv/Itek $rv/scratch; git -C $rv/schuco init -q; git -C $rv/Itek init -q
+git -C $rv/schuco -c user.name=t -c user.email=t@t commit -q --allow-empty -m i; git -C $rv/schuco worktree add -q $rv/schuco-wt/x 2>/dev/null
+export MASTER_HEAVY_SLOTS=2 MASTER_HEAVY_RESERVE=schuco:1
+rh() { local d=$1; shift; (cd $rv/$d && MASTER_HEAVY_WAIT=0 $h "$@" 2>&1); }   # run at once or give up (75)
+bg() { local d=$1; shift; (cd $rv/$d && exec $h "$@" >/dev/null 2>&1) & hp=$!; sleep 1; }
+stop() { kill $@ 2>/dev/null; wait $@ 2>/dev/null; }
+bg Itek sleep 30; a=$hp
+rh Itek true >/dev/null; rc=$?; check "reserve: a second job of another project waits" '[ $rc = 75 ]'
+rh schuco true >/dev/null; rc=$?; check "reserve: a schuco job runs at once beside it" '[ $rc = 0 ]'
+rh schuco-wt/x true >/dev/null; rc=$?; check "reserve: a schuco git worktree counts as schuco" '[ $rc = 0 ]'
+rh scratch true >/dev/null; rc=$?; check "reserve: a folder without git is another project" '[ $rc = 75 ]'
+(cd $rv/scratch && MASTER_PROJECT=Schuco MASTER_HEAVY_WAIT=0 $h true); rc=$?; check "reserve: MASTER_PROJECT names the project of a scratch folder" '[ $rc = 0 ]'
+out=$($h --status); check "reserve: --status keeps its first part and names the kept slot" '[[ $out == "heavy 1/2: "*"sleep 30"*" [kept schuco:1]" ]]'
+stop $a
+bg schuco sleep 30; a=$hp
+check "reserve: a schuco job takes the kept (last) slot first" '[ -d $tmp/heavy/slot-2 ] && [ ! -d $tmp/heavy/slot-1 ]'
+rh Itek true >/dev/null; rc=$?; check "reserve: another project runs beside a schuco job" '[ $rc = 0 ]'
+bg schuco sleep 30; b=$hp
+check "reserve: a second schuco job takes the free slot" '[ -d $tmp/heavy/slot-1 ]'
+rh schuco true >/dev/null; rc=$?; check "reserve: never more than SLOTS jobs" '[ $rc = 75 ]'
+stop $a
+rh Itek true >/dev/null; rc=$?; check "reserve: a schuco job in the other slot does not count against others" '[ $rc = 0 ]'
+stop $b; rm -rf $tmp/heavy
+pids=(); for i in {1..6}; do (cd $rv/Itek && MASTER_HEAVY_WAIT=0 $h sleep 3 >/dev/null 2>&1) & pids+=($!); done
+ran=0; for p in $pids; do wait $p && ran=$((ran+1)); done; check "reserve: six jobs of another project at once → one runs ($ran)" '[ $ran = 1 ]'
+for bad in schuco schuco:x :1 "schuco:1 x" schuco:0; do
+  export MASTER_HEAVY_RESERVE=$bad; bg Itek sleep 30; a=$hp
+  rh Itek true >/dev/null; rc=$?; out=$($h --status); check "reserve '$bad' → as without the setting" '[ $rc = 0 ] && [[ $out != *kept* ]]'
+  stop $a
+done
+export MASTER_HEAVY_RESERVE=schuco:5
+rh Itek true >/dev/null; rc=$?; check "reserve of every slot or more still leaves one for others" '[ $rc = 0 ]'
+MASTER_HEAVY_SLOTS=1 rh Itek true >/dev/null; rc=$?; check "reserve on a 1-slot machine is off" '[ $rc = 0 ]'
+unset MASTER_HEAVY_RESERVE; echo "MASTER_HEAVY_RESERVE=schuco:1" > $tmp/machine.env
+bg Itek sleep 30; a=$hp
+rh Itek true >/dev/null; rc=$?; check "reserve is read from machine.env" '[ $rc = 75 ]'
+stop $a; rm -f $tmp/machine.env; export MASTER_HEAVY_RESERVE=schuco:1
+out=$(rh Itek $h echo inner); rc=$?; check "reserve: a nested heavy.sh of another project runs under its parent's slot" '[ $rc = 0 ] && [[ $out == *inner* ]]'
+# an xcodebuild test waiting for a slot must not keep the xcode lock: a schuco xcodebuild test would queue behind it.
+fx=$tmp/fake-xcodebuild; printf '#!/bin/zsh\necho "$@"\n' > $fx; chmod +x $fx
+bg Itek sleep 30; a=$hp
+(cd $rv/Itek && MASTER_HEAVY_WAIT=20 exec $h $fx test -scheme X >/dev/null 2>&1) & b=$!; sleep 2
+out=$(cd $rv/schuco && MASTER_HEAVY_WAIT=10 $h $fx test -scheme Y 2>&1); rc=$?
+check "reserve: a waiting xcodebuild of another project does not hold the xcode lock" '[ $rc = 0 ] && [[ $out == *"test -scheme Y"* ]]'
+stop $a $b; rm -rf $tmp/heavy
+unset MASTER_HEAVY_SLOTS MASTER_HEAVY_RESERVE
+# open-session: the launcher exports the session's project; the reservation is not frozen into the session's environment.
+printf '#!/bin/zsh\n[ "$1" = -U ] && echo "reserve=$MASTER_HEAVY_RESERVE" > '$tmp'/screen-env\nexit 0\n' > $stub/screen-env; chmod +x $stub/screen-env
+echo "MASTER_HEAVY_RESERVE=schuco:1" > $tmp/machine.env
+MASTER_SHARED_REPO=1 MASTER_SCREEN=$stub/screen-env MASTER_START_WAIT=1 $skill/open-session.sh probe-pj-$$ sonnet /dev/null $rv/schuco-wt/x probe-master >/dev/null 2>&1
+check "launcher exports the project of its repo (worktree → main checkout)" 'grep -q "^export MASTER_PROJECT=schuco$" $tmp/launch-probe-pj-$$.sh'
+check "open-session does not pass the reservation on in the environment" '[ "$(cat $tmp/screen-env)" = "reserve=" ]'
+rm -rf $tmp/machine.env $rv
+
 # last: nothing this run started is still alive (the cleanup kills it; a survivor of kill -9 means a guard is broken)
 n_left=$(test_pids | wc -l | tr -d ' '); [ $n_left -gt 0 ] && echo "cleanup: killing $n_left leftover test process(es)"
 cleanup_run

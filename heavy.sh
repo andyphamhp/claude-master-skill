@@ -5,7 +5,15 @@
 # 24/11: parallel suites from several sessions pushed the load to 200+ on this 10-core Mac): sessions of every project ran their
 # suites at once. Now at most $MASTER_HEAVY_SLOTS (default 2) heavy jobs run on the whole machine; the rest wait their turn.
 # Usage: heavy.sh <command> [args…]      → runs it, exit code = the command's exit code
-#        heavy.sh --status                → one line: "heavy <busy>/<slots>: <pid label>, …"
+#        heavy.sh --status                → one line: "heavy <busy>/<slots>: <pid label>, …" (+ " [kept <project>:<n>]")
+# MASTER_HEAVY_RESERVE=<project>:<n> (23/12 Andy: "schuco luôn luôn được 1 slot việc nặng"): jobs of all other projects together
+# hold at most slots − n slots, so n are always there for <project>, which takes the last (kept) slots first. n is lowered to
+# slots − 1 (others never starve); unset or malformed → no reservation. A job's project = the folder name, lower case, of the main
+# checkout of its working directory (a worktree counts as its main checkout); $MASTER_PROJECT wins (scratch folders without git;
+# open-session.sh exports it). Waiters read the limits once, at start: a change of machine.env applies to jobs started after it.
+# A heavy.sh nested in another project's job runs under its parent's slot when the reservation would leave it waiting for itself.
+# An xcodebuild test of another project gives the xcode lock back while it has no slot (the reserved project is not queued behind
+# a waiter); one already RUNNING still holds the lock until it ends.
 # A job runs under `timeout -k 30 $MASTER_HEAVY_MAX_RUN` (default 5400 s): longer → killed, exit 124, one line on stderr.
 # The job runs in its own process group, whose id is kept in the slot dir (and the xcode lock): a slot / lock stays held while that
 # group lives, even when heavy.sh itself was killed with -9, so a survivor never runs beside a new job. INT / TERM / HUP go to the group.
@@ -20,9 +28,14 @@ dir=${MASTER_STATE_DIR:-${0:A:h}/state}/heavy; mkdir -p $dir
 slots=${MASTER_HEAVY_SLOTS:-2}
 source ${0:A:h}/lib.sh
 source ${0:A:h}/perf-event.sh 2>/dev/null || perf_event() { return 0; }   # events.log for perf-report.sh; never affects output or exit code
+rproj=""; keep=0
+if [[ $MASTER_HEAVY_RESERVE =~ '^([A-Za-z0-9._-]+):([0-9]{1,3})$' ]]; then
+  rproj=${match[1]:l}; keep=$match[2]; [ $keep -gt $(( slots - 1 )) ] && keep=$(( slots - 1 )); [ $keep -lt 0 ] && keep=0
+fi
 if [ "$1" = --status ]; then
   busy=(); for s in $dir/slot-*(N); do p=$(<$s/pid 2>/dev/null); g=$(<$s/pgid 2>/dev/null); { kill -0 ${p:-0} 2>/dev/null || { [ -n "$g" ] && kill -0 -- -$g 2>/dev/null; }; } && busy+=("$p ${$(<$s/label 2>/dev/null):0:40}"); done
-  echo "heavy ${#busy}/$slots${busy:+: ${(j:, :)busy}}"; exit 0
+  kept=""; [ $keep -gt 0 ] && kept=" [kept $rproj:$keep]"
+  echo "heavy ${#busy}/$slots${busy:+: ${(j:, :)busy}}$kept"; exit 0
 fi
 [ $# -eq 0 ] && { echo "usage: heavy.sh <command> [args…] | --status"; exit 2; }
 mine=""
@@ -42,17 +55,43 @@ reap() {
   stale $1 && rm -rf $1
   rm -rf $g
 }
-take() {
-  local i s
-  for i in {1..$slots}; do
-    s=$dir/slot-$i
-    stale $s && reap $s
-    if mkdir $s 2>/dev/null; then echo $$ > $s/pid; echo "$*" > $s/label; mine=$s; return 0; fi
+# The count of other projects' slots and the take are one step, under a mutex: two of them must not both see room.
+tlock=""
+lock_take() {
+  local t g=$dir/take-lock
+  for t in {1..30}; do
+    mkdir $g 2>/dev/null && { tlock=$g; return 0; }
+    [ -n "$(find $g -maxdepth 0 -mmin +1 2>/dev/null)" ] && rmdir $g 2>/dev/null
+    sleep 0.1
   done
   return 1
 }
+unlock_take() { [ -n "$tlock" ] && rmdir $tlock 2>/dev/null; tlock=""; }
+others() { local s n=0; for s in $dir/slot-*(N); do stale $s && continue; [ "$(cat $s/project 2>/dev/null)" = "$rproj" ] || n=$((n+1)); done; echo $n; }
+take() {
+  local i s order
+  order=({1..$slots})
+  if [ $keep -gt 0 ]; then
+    if [ "$proj" = "$rproj" ]; then order=(${(Oa)order})
+    else
+      lock_take || return 1
+      [ $(others) -lt $(( slots - keep )) ] || { unlock_take; return 1; }
+    fi
+  fi
+  for i in $order; do
+    s=$dir/slot-$i
+    stale $s && reap $s
+    if mkdir $s 2>/dev/null; then echo $proj > $s/project; echo $$ > $s/pid; echo "$*" > $s/label; mine=$s; unlock_take; return 0; fi
+  done
+  unlock_take; return 1
+}
+# true when this heavy.sh runs inside a job that still holds a slot ($MASTER_HEAVY_HELD = "<owner pid> <slot dir>")
+nested() {
+  local p=${MASTER_HEAVY_HELD%% *} s=${MASTER_HEAVY_HELD#* }
+  [ -n "$p" ] && [[ $s == $dir/slot-* ]] && [ "$(cat $s/pid 2>/dev/null)" = "$p" ]
+}
 xlock=""; cpgid=""; child=""
-cleanup() { [ -n "$mine" ] && rm -rf $mine; [ -n "$xlock" ] && rm -rf $xlock; mine=""; xlock=""; }
+cleanup() { unlock_take; [ -n "$mine" ] && rm -rf $mine; [ -n "$xlock" ] && rm -rf $xlock; mine=""; xlock=""; }
 # INT / TERM / HUP: pass it on to the job's group, give it 30 s, then KILL; free the slot and exit like a signalled shell
 on_signal() {
   local sig=$1 num=$2 i
@@ -75,20 +114,28 @@ waited=0; max=${MASTER_HEAVY_WAIT:-3600}; said=0
 # One xcodebuild test / archive at a time on the machine (04/12 21:26 lead Mac: two `xcodebuild test` in the 2 slots at once,
 # each with its simulator clones → load 440). The lock is taken BEFORE a slot: a waiter holds no slot, so it cannot block other jobs.
 # Found anywhere in the command line (`xcrun xcodebuild test`, `zsh -c "xcodebuild … test"`), not only as the command itself.
-if [[ " $* " =~ 'xcodebuild[[:space:]].*(test|test-without-building|archive)[[:space:]]' ]]; then
-  xw=0
+xcode=0; [[ " $* " =~ 'xcodebuild[[:space:]].*(test|test-without-building|archive)[[:space:]]' ]] && xcode=1
+get_xlock() {
   until mkdir $dir/xcode-lock 2>/dev/null; do
     stale $dir/xcode-lock && reap $dir/xcode-lock && continue
-    [ $xw -ge $max ] && { echo "heavy: no xcode lock after ${max}s" >&2; exit 75; }
-    sleep 5; xw=$((xw+5))
+    [ $waited -ge $max ] && { echo "heavy: no xcode lock after ${max}s" >&2; exit 75; }
+    sleep 5; waited=$((waited+5))
   done
-  echo $$ > $dir/xcode-lock/pid; xlock=$dir/xcode-lock; waited=$((waited+xw))
-fi
-until take "$@"; do
+  echo $$ > $dir/xcode-lock/pid; xlock=$dir/xcode-lock
+}
+proj=$(project_name)
+while true; do
+  [ $xcode = 1 ] && [ -z "$xlock" ] && get_xlock
+  take "$@" && break
+  if [ $keep -gt 0 ] && [ "$proj" != "$rproj" ]; then
+    nested && break
+    [ -n "$xlock" ] && { rm -rf $xlock; xlock=""; }
+  fi
   [ $said = 0 ] && { echo "heavy: waiting for a slot ($($0 --status))" >&2; said=1; }
   [ $waited -ge $max ] && { echo "heavy: no slot after ${max}s ($($0 --status)); see ~/.claude/skills/master/ref/sessions.md §heavy" >&2; exit 75; }
   sleep 5; waited=$((waited+5))
 done
+[ -n "$mine" ] && export MASTER_HEAVY_HELD="$$ $mine"
 # nice 10: the job yields CPU to the UI (WindowServer, iTerm, Claude TUIs) and to interactive work; it is not throttled when the Mac is idle.
 # Cap each job's worker fan-out (04/12 perf-log: with slots respected, Mac 2 still hit load 270 and a 166 s stall: every vitest run
 # starts one worker per core, so 2 slots = 2× the cores). Default per job = cores / slots − 1 (min 2); MASTER_HEAVY_WORKERS overrides.
