@@ -20,7 +20,13 @@ dir=${MASTER_STATE_DIR:-${0:A:h}/state}; mkdir -p $dir
 skill_dir=${0:A:h}
 # Per-machine limits (state/machine.env, not in git; see heavy.sh): fill unset MASTER_* vars, e.g. MASTER_MACHINE_MAX.
 # Not MASTER_HEAVY_RESERVE: exported it would freeze into the session's environment and beat a later change of the file.
-[ -f $dir/machine.env ] && while IFS='=' read k v; do [[ $k =~ ^MASTER_[A-Z_]+$ ]] && [ $k != MASTER_HEAVY_RESERVE ] && [ -z "${(P)k}" ] && export $k=$v; done < $dir/machine.env
+# Not MASTER_HEAVY_SLOTS either (the reservation is counted from it): read here for the launch prompt, never passed on, not even
+# an old value inherited from master's own environment.
+[ -f $dir/machine.env ] && while IFS='=' read k v; do
+  [[ $k =~ ^MASTER_[A-Z_]+$ ]] && [ $k != MASTER_HEAVY_RESERVE ] || continue
+  [ $k = MASTER_HEAVY_SLOTS ] && { typeset +x MASTER_HEAVY_SLOTS; [ -n "$MASTER_HEAVY_SLOTS" ] || MASTER_HEAVY_SLOTS=$v; continue; }
+  [ -z "${(P)k}" ] && export $k=$v
+done < $dir/machine.env
 source ${0:A:h}/perf-event.sh 2>/dev/null || perf_event() { return 0; }   # events.log for perf-report.sh; never affects output or exit code
 source ${0:A:h}/lib.sh
 pgrep -f "claude -n $name( |\$)" >/dev/null && { perf_event failed $name "name already running"; echo "FAILED $name: a session with that name is already running"; exit 1; }

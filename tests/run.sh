@@ -1165,11 +1165,13 @@ check "reserve: a waiting xcodebuild of another project does not hold the xcode 
 stop $a $b; rm -rf $tmp/heavy
 unset MASTER_HEAVY_SLOTS MASTER_HEAVY_RESERVE
 # open-session: the launcher exports the session's project; the reservation is not frozen into the session's environment.
-printf '#!/bin/zsh\n[ "$1" = -U ] && echo "reserve=$MASTER_HEAVY_RESERVE" > '$tmp'/screen-env\nexit 0\n' > $stub/screen-env; chmod +x $stub/screen-env
-echo "MASTER_HEAVY_RESERVE=schuco:1" > $tmp/machine.env
+printf '#!/bin/zsh\n[ "$1" = -U ] && echo "reserve=$MASTER_HEAVY_RESERVE slots=$MASTER_HEAVY_SLOTS" > '$tmp'/screen-env\nexit 0\n' > $stub/screen-env; chmod +x $stub/screen-env
+printf 'MASTER_HEAVY_SLOTS=2\nMASTER_HEAVY_RESERVE=schuco:1\n' > $tmp/machine.env
 MASTER_SHARED_REPO=1 MASTER_SCREEN=$stub/screen-env MASTER_START_WAIT=1 $skill/open-session.sh probe-pj-$$ sonnet /dev/null $rv/schuco-wt/x probe-master >/dev/null 2>&1
 check "launcher exports the project of its repo (worktree → main checkout)" 'grep -q "^export MASTER_PROJECT=schuco$" $tmp/launch-probe-pj-$$.sh'
-check "open-session does not pass the reservation on in the environment" '[ "$(cat $tmp/screen-env)" = "reserve=" ]'
+check "open-session does not pass the slot count or the reservation on in the environment" '[ "$(cat $tmp/screen-env)" = "reserve= slots=" ]'
+MASTER_HEAVY_SLOTS=1 MASTER_SHARED_REPO=1 MASTER_SCREEN=$stub/screen-env MASTER_START_WAIT=1 $skill/open-session.sh probe-ps-$$ sonnet /dev/null $rv/schuco probe-master >/dev/null 2>&1
+check "open-session drops a stale inherited slot count too" '[ "$(cat $tmp/screen-env)" = "reserve= slots=" ]'
 rm -rf $tmp/machine.env $rv
 
 # last: nothing this run started is still alive (the cleanup kills it; a survivor of kill -9 means a guard is broken)
