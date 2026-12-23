@@ -1156,6 +1156,14 @@ out=$(rh Itek $h echo inner); rc=$?; check "reserve: a nested heavy.sh of anothe
 out=$(rh Itek $h $h echo deep); rc=$?; check "reserve: heavy.sh nested two deep still runs" '[ $rc = 0 ] && [[ $out == *deep* ]]'
 printf '#!/bin/zsh\nMASTER_HEAVY_WAIT=0 %s sleep 3 >/dev/null 2>&1 & a=$!\nsleep 1; MASTER_HEAVY_WAIT=0 %s true >/dev/null 2>&1; echo second=$?\nwait $a; echo first=$?\n' $h $h > $tmp/two-nested; chmod +x $tmp/two-nested
 out=$(rh Itek $tmp/two-nested); check "reserve: one nested job at a time under a parent's slot" '[[ $out == *second=75* && $out == *first=0* ]]'
+# a nested job that outlives its parent keeps the parent's slot taken: never more than SLOTS jobs.
+rh Itek zsh -c "$h sleep 8 >/dev/null 2>&1 & sleep 1" >/dev/null
+rh Itek true >/dev/null; rc=$?; out=$($h --status); check "reserve: a nested job outliving its parent still holds the slot" '[ $rc = 75 ] && [[ $out == "heavy 1/2: "* ]]'
+sleep 9; rh Itek true >/dev/null; rc=$?; check "reserve: that slot is free once the nested job ends" '[ $rc = 0 ]'
+# the take mutex: a fresh one is respected, one left by a killed job (from before the boot) is taken over.
+mkdir -p $tmp/heavy/take-lock; rh Itek true >/dev/null; rc=$?; check "reserve: a held take-lock is respected" '[ $rc = 75 ]'
+touch -t 202001010000 $tmp/heavy/take-lock; rh Itek true >/dev/null; rc=$?; check "reserve: a stale take-lock is taken over" '[ $rc = 0 ]'
+rm -rf $tmp/heavy
 # an xcodebuild test waiting for a slot must not keep the xcode lock: a schuco xcodebuild test would queue behind it.
 fx=$tmp/fake-xcodebuild; printf '#!/bin/zsh\necho "$@"\n' > $fx; chmod +x $fx
 bg Itek sleep 30; a=$hp
@@ -1172,6 +1180,9 @@ check "launcher exports the project of its repo (worktree → main checkout)" 'g
 check "open-session does not pass the slot count or the reservation on in the environment" '[ "$(cat $tmp/screen-env)" = "reserve= slots=" ]'
 MASTER_HEAVY_SLOTS=1 MASTER_SHARED_REPO=1 MASTER_SCREEN=$stub/screen-env MASTER_START_WAIT=1 $skill/open-session.sh probe-ps-$$ sonnet /dev/null $rv/schuco probe-master >/dev/null 2>&1
 check "open-session drops a stale inherited slot count too" '[ "$(cat $tmp/screen-env)" = "reserve= slots=" ]'
+echo "MASTER_HEAVY_WORKERS=4" > $tmp/machine.env
+MASTER_HEAVY_SLOTS=1 MASTER_HEAVY_RESERVE=schuco:1 MASTER_SHARED_REPO=1 MASTER_SCREEN=$stub/screen-env MASTER_START_WAIT=1 $skill/open-session.sh probe-ph-$$ sonnet /dev/null $rv/schuco probe-master >/dev/null 2>&1
+check "open-session drops inherited values the file does not set" '[ "$(cat $tmp/screen-env)" = "reserve= slots=" ]'
 rm -rf $tmp/machine.env $rv
 
 # last: nothing this run started is still alive (the cleanup kills it; a survivor of kill -9 means a guard is broken)

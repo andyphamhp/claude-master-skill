@@ -13,6 +13,7 @@
 # open-session.sh exports it). Waiters read the limits once, at start: a change of machine.env applies to jobs started after it.
 # A heavy.sh nested in another project's job runs under its parent's slot (one at a time) when the reservation would leave it
 # waiting for itself.
+# The slot stays taken until that nested job has ended too, also when its parent ends first.
 # An xcodebuild test of another project gives the xcode lock back while it has no slot (the reserved project is not queued behind
 # a waiter); one already RUNNING still holds the lock until it ends.
 # A job runs under `timeout -k 30 $MASTER_HEAVY_MAX_RUN` (default 5400 s): longer → killed, exit 124, one line on stderr.
@@ -42,7 +43,10 @@ fi
 mine=""
 # A lock dir is stale when it is older than the last boot, or its owner AND its job's process group are gone, or its pid file never
 # got written and the dir is older than a minute.
-stale() { local p="" g=""; [ -d $1 ] || return 1; older_than_boot $1 && return 0
+# A slot with a nested job still running in it (see take_nested) is not stale, though its own job has ended.
+stale() { [ -d $1 ] || return 1; older_than_boot $1 && return 0
+  [ -d $1/nested ] && ! stale $1/nested && return 1
+  local p="" g=""
   # older than the longest run allowed (+90 s): its owner is gone whatever a reused pid / pgid says
   [ -n "$(find $1 -maxdepth 0 -mmin +$(( (${MASTER_HEAVY_MAX_RUN:-5400} + 90) / 60 + 1 )) 2>/dev/null)" ] && return 0
   [ -f $1/pid ] && p=$(<$1/pid); [ -f $1/pgid ] && g=$(<$1/pgid)
@@ -96,7 +100,12 @@ take_nested() {
   echo $$ > $s/pid; mine=$s
 }
 xlock=""; cpgid=""; child=""
-cleanup() { unlock_take; [ -n "$mine" ] && rm -rf $mine; [ -n "$xlock" ] && rm -rf $xlock; mine=""; xlock=""; }
+# A slot whose nested job outlives this one stays: it is reaped (stale) once that job has ended too.
+cleanup() {
+  unlock_take
+  [ -n "$mine" ] && { [ -d $mine/nested ] && ! stale $mine/nested || rm -rf $mine; }
+  [ -n "$xlock" ] && rm -rf $xlock; mine=""; xlock=""
+}
 # INT / TERM / HUP: pass it on to the job's group, give it 30 s, then KILL; free the slot and exit like a signalled shell
 on_signal() {
   local sig=$1 num=$2 i
