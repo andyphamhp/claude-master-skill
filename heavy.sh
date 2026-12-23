@@ -11,7 +11,8 @@
 # slots − 1 (others never starve); unset or malformed → no reservation. A job's project = the folder name, lower case, of the main
 # checkout of its working directory (a worktree counts as its main checkout); $MASTER_PROJECT wins (scratch folders without git;
 # open-session.sh exports it). Waiters read the limits once, at start: a change of machine.env applies to jobs started after it.
-# A heavy.sh nested in another project's job runs under its parent's slot when the reservation would leave it waiting for itself.
+# A heavy.sh nested in another project's job runs under its parent's slot (one at a time) when the reservation would leave it
+# waiting for itself.
 # An xcodebuild test of another project gives the xcode lock back while it has no slot (the reserved project is not queued behind
 # a waiter); one already RUNNING still holds the lock until it ends.
 # A job runs under `timeout -k 30 $MASTER_HEAVY_MAX_RUN` (default 5400 s): longer → killed, exit 124, one line on stderr.
@@ -61,7 +62,7 @@ lock_take() {
   local t g=$dir/take-lock
   for t in {1..30}; do
     mkdir $g 2>/dev/null && { tlock=$g; return 0; }
-    [ -n "$(find $g -maxdepth 0 -mmin +1 2>/dev/null)" ] && rmdir $g 2>/dev/null
+    stale $g && reap $g
     sleep 0.1
   done
   return 1
@@ -85,10 +86,14 @@ take() {
   done
   unlock_take; return 1
 }
-# true when this heavy.sh runs inside a job that still holds a slot ($MASTER_HEAVY_HELD = "<owner pid> <slot dir>")
-nested() {
+# Inside a job that still holds a slot ($MASTER_HEAVY_HELD = "<owner pid> <slot dir>"): run under it, one such job at a time
+# (<slot dir>/nested is a slot of its own, so a job nested deeper takes <slot dir>/nested/nested).
+take_nested() {
   local p=${MASTER_HEAVY_HELD%% *} s=${MASTER_HEAVY_HELD#* }
-  [ -n "$p" ] && [[ $s == $dir/slot-* ]] && [ "$(cat $s/pid 2>/dev/null)" = "$p" ]
+  [ -n "$p" ] && [[ $s == $dir/slot-* ]] && [ "$(cat $s/pid 2>/dev/null)" = "$p" ] || return 1
+  s=$s/nested; stale $s && reap $s
+  mkdir $s 2>/dev/null || return 1
+  echo $$ > $s/pid; mine=$s
 }
 xlock=""; cpgid=""; child=""
 cleanup() { unlock_take; [ -n "$mine" ] && rm -rf $mine; [ -n "$xlock" ] && rm -rf $xlock; mine=""; xlock=""; }
@@ -128,7 +133,7 @@ while true; do
   [ $xcode = 1 ] && [ -z "$xlock" ] && get_xlock
   take "$@" && break
   if [ $keep -gt 0 ] && [ "$proj" != "$rproj" ]; then
-    nested && break
+    take_nested && break
     [ -n "$xlock" ] && { rm -rf $xlock; xlock=""; }
   fi
   [ $said = 0 ] && { echo "heavy: waiting for a slot ($($0 --status))" >&2; said=1; }

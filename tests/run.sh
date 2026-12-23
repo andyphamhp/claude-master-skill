@@ -1153,6 +1153,9 @@ bg Itek sleep 30; a=$hp
 rh Itek true >/dev/null; rc=$?; check "reserve is read from machine.env" '[ $rc = 75 ]'
 stop $a; rm -f $tmp/machine.env; export MASTER_HEAVY_RESERVE=schuco:1
 out=$(rh Itek $h echo inner); rc=$?; check "reserve: a nested heavy.sh of another project runs under its parent's slot" '[ $rc = 0 ] && [[ $out == *inner* ]]'
+out=$(rh Itek $h $h echo deep); rc=$?; check "reserve: heavy.sh nested two deep still runs" '[ $rc = 0 ] && [[ $out == *deep* ]]'
+printf '#!/bin/zsh\nMASTER_HEAVY_WAIT=0 %s sleep 3 >/dev/null 2>&1 & a=$!\nsleep 1; MASTER_HEAVY_WAIT=0 %s true >/dev/null 2>&1; echo second=$?\nwait $a; echo first=$?\n' $h $h > $tmp/two-nested; chmod +x $tmp/two-nested
+out=$(rh Itek $tmp/two-nested); check "reserve: one nested job at a time under a parent's slot" '[[ $out == *second=75* && $out == *first=0* ]]'
 # an xcodebuild test waiting for a slot must not keep the xcode lock: a schuco xcodebuild test would queue behind it.
 fx=$tmp/fake-xcodebuild; printf '#!/bin/zsh\necho "$@"\n' > $fx; chmod +x $fx
 bg Itek sleep 30; a=$hp
