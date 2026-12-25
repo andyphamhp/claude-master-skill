@@ -18,7 +18,7 @@
 #   2. review: the newest <item>.review*.md / <item>.run*.review.md says verdict ok (a docs-only change, *.md and docs/, needs
 #      none); nothing but docs (*.md, docs/) changed after
 #      it: after the "head <hash>" it names, or else after the review file's own time
-#   3. gates: with --map, the receipt verifies for <hash> (gates.sh verify)
+#   3. gates: with --map, the receipt verifies for <hash> (gates.sh verify); reused passes are printed under the ok line
 #   4. done file <item>.done.md exists; every "evidence: <path>[, <path>…]" line names files that exist ("evidence: none (<why>)" is allowed);
 #      at least one evidence line
 #   5. the checkout is clean (git status --porcelain)
@@ -30,7 +30,7 @@
 # Prints "done-check ok <item> @<hash>" or the FAIL lines, then "done-check FAIL <item> (<n> problems)" (exit 1).
 skill=${0:A:h}
 usage="usage: done-check.sh <repo> <item> <hash> --briefs DIR [--brief FILE] [--base B] [--map FILE]"
-pos=(); briefs=""; brief=""; base=""; map=""; note=""
+pos=(); briefs=""; brief=""; base=""; map=""; note=""; reused=()
 while [ $# -gt 0 ]; do
   case $1 in
     --briefs) briefs=${2:A}; shift 2 ;;
@@ -43,6 +43,7 @@ while [ $# -gt 0 ]; do
 done
 [ ${#pos} -eq 3 ] && [ -d "$briefs" ] || { echo $usage; exit 2; }
 repo=${pos[1]:A}; item=${pos[2]}; hash=$(git -C ${pos[1]} rev-parse --verify -q "${pos[3]}^{commit}") || { echo "unknown commit ${pos[3]}"; exit 2; }
+source ${0:A:h}/perf-event.sh 2>/dev/null && perf_event done-report $item   # landing time: done report → perf-event.sh landed
 fails=()
 # the base must exist (08/12 review: base main in a master repo gave an empty change list and passed everything)
 if [ -n "$base" ]; then git -C $repo rev-parse -q --verify "$base^{commit}" >/dev/null || { echo "FAIL base $base does not exist"; echo "done-check FAIL $item (1 problems)"; exit 1; }
@@ -145,7 +146,8 @@ fi
 
 # 3. gates
 if [ -n "$map" ]; then
-  g=$($skill/gates.sh verify $briefs/$item.gates.json $repo $hash --map $map --base $base) || fails+=(${(f)g})
+  if g=$($skill/gates.sh verify $briefs/$item.gates.json $repo $hash --map $map --base $base); then reused=(${(M)${(f)g}:#reused:*})
+  else fails+=(${(f)g}); fi
 fi
 
 # 4. done file and evidence
@@ -182,5 +184,5 @@ if git -C $repo remote get-url origin >/dev/null 2>&1; then
   fi
 else note+=" (no origin remote: landing not checked)"; fi
 
-if [ ${#fails} -eq 0 ]; then echo "done-check ok $item @${hash:0:8}$note"; exit 0; fi
+if [ ${#fails} -eq 0 ]; then echo "done-check ok $item @${hash:0:8}$note"; [ ${#reused} -eq 0 ] || printf '%s\n' "${reused[@]}"; exit 0; fi
 printf '%s\n' "${fails[@]}"; echo "done-check FAIL $item (${#fails} problems)"; exit 1

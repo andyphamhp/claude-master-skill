@@ -251,6 +251,56 @@ out=$($pr x 2>&1); rc=$?; check "perf-report bad arg → usage, exit 2" '[ $rc =
 check "perf-log --status runs" '[[ "$($pl --status)" == "perf-log "* ]]'
 unset MASTER_PERF_FAKE_PS MASTER_PERF_DIAG_DIRS
 
+# Tracking log (brief 25/12, point 5): every heavy job says project, item, kind, wait, workers, load; a short label only.
+tl=$(mktemp -d); mkdir -p $tl/bin $tl/perf; printf '#!/bin/sh\nexit 0\n' > $tl/bin/vitest; chmod +x $tl/bin/vitest
+MASTER_STATE_DIR=$tl MASTER_ITEM=it-x MASTER_PROJECT=pj $skill/heavy.sh $tl/bin/vitest run >/dev/null 2>&1
+MASTER_STATE_DIR=$tl MASTER_ITEM=it-x MASTER_PROJECT=pj $skill/heavy.sh $tl/bin/vitest run src/Nguyen-house.test.ts >/dev/null 2>&1
+check "tracking: a full suite line has project, item, kind, wait, workers, load" 'grep -Eq "	heavy-end	vitest run	[0-9]+s exit 0 project=pj item=it-x kind=suite wait=[0-9]+ workers=[0-9]+ load=[0-9.]+" $tl/perf/events.log'
+check "tracking: a filtered run is related tests" 'grep -q "	heavy-end	vitest run	.* kind=related " $tl/perf/events.log'
+check "tracking: no command arguments in the log" '! grep -q "Nguyen" $tl/perf/events.log'
+desc() { zsh -c "source $skill/perf-event.sh; perf_describe \"\$1\"" x "$1" | tr '\t' '|'; }
+bad=""
+for c in 'zsh -c cd engine-ts && npx vitest run=suite|vitest run' 'npm test=suite|npm test' 'zsh -c cd web/app && npx vitest run src/a.test.ts=related|vitest run' \
+         'npx tsc --noEmit=typecheck|tsc' 'npm run build=build|npm run build' 'node tools/x/replay.mjs /a/job.fp=replay|replay.mjs' \
+         'npx tsx scripts/hinge-sweep.ts=sweep|hinge-sweep.ts' 'node shot.mjs https://x/y?token=abc=browser|shot.mjs' 'tests/run.sh=suite|run.sh' \
+         'xcodebuild -scheme A test=suite|xcodebuild test' 'xcodebuild -scheme A -only-testing:T/a test=related|xcodebuild test' \
+         '.venv/bin/python -m unittest discover -s tests=suite|python unittest' 'grep -r Smith .=other|grep'; do
+  got=$(desc "${c%=*}"); [ "$got" = "${c##*=}" ] || bad+="[${c%=*} → $got] "
+done
+check "tracking: kind and short label ($bad)" '[ -z "$bad" ]'
+out=$(MASTER_STATE_DIR=$tl $skill/heavy.sh zsh -c 'echo hi; exit 3' 2>/dev/null); rc=$?
+rm -f $tl/perf/events.log; mkdir $tl/perf/events.log
+out2=$(MASTER_STATE_DIR=$tl $skill/heavy.sh zsh -c 'echo hi; exit 3' 2>/dev/null); rc2=$?
+check "tracking: an unwritable log changes neither output nor exit code" '[ "$out" = hi ] && [ "$out2" = hi ] && [ $rc = 3 ] && [ $rc2 = 3 ]'
+rmdir $tl/perf/events.log
+MASTER_STATE_DIR=$tl $skill/perf-event.sh landed it-x; MASTER_STATE_DIR=$tl $skill/perf-event.sh review it-x
+check "tracking: perf-event.sh records a landing and a review from the command line" 'grep -q "	landed	it-x	" $tl/perf/events.log && grep -q "	review	it-x	" $tl/perf/events.log'
+d=$(date +%F); y=$(date -v-1d +%F)
+{ printf '%sT09:00:00\theavy-start\tzsh -c cd engine-ts && npx vitest run\twaited 600s\n' $y
+  printf '%sT10:00:00\theavy-end\tzsh -c cd engine-ts && npx vitest run\t3600s exit 0\n' $y
+  printf '%sT08:00:00\tstall\t-\t200s\n' $d
+  printf '%sT09:00:00\tdone-report\tit-a\t\n' $d
+  printf '%sT10:00:00\theavy-end\tvitest run\t3600s exit 0 project=pj item=it-a kind=suite wait=1800 workers=4 load=3.0\n' $d
+  printf '%sT10:30:00\theavy-end\tvitest run\t1800s exit 1 project=pj item=it-a kind=suite wait=0 workers=4 load=3.0\n' $d
+  printf '%sT10:40:00\theavy-end\ttsc\t360s exit 0 project=pj item=it-b kind=typecheck wait=0 workers=4 load=3.0\n' $d
+  printf '%sT10:50:00\tgate-reused\tvitest run\t3600s project=pj item=it-b kind=suite\n' $d
+  printf '%sT11:00:00\treview\tit-a\t\n%sT12:00:00\tlanded\tit-a\t\n%sT12:01:00\topened\tit-b\tscreen project=pj item=it-b model=sonnet\n' $d $d $d
+} > $tl/perf/events.log
+out=$(MASTER_STATE_DIR=$tl $skill/perf-report.sh 1 2>&1)
+check "report: one line a day with full suites, hours, reused" '[[ $out == *"$d  full suites 2 (1.5 h), reused 1 (saved 1.0 h), queue 0.5 h"* ]]'
+check "report: per project and kind with the days before" '[[ $out == *"pj"*"suite"*"runs 2  1.5 h  wait 0.5 h  failed 1  reused 1  saved 1.0 h"* ]] && [[ $out == *"before: full suites 1 (1.0 h), queue 0.2 h"* ]]'
+check "report: items, reviews, landing time, sessions, stalls, suggestions" '[[ $out == *"it-a"*"reviews 1"* ]] && [[ $out == *"it-a 3.0 h"* ]] && [[ $out == *"sessions opened 1"* ]] && [[ $out == *"stalls 1 (before 0)"* ]] && [[ $out == *"Suggestions (tests):"* ]]'
+out=$(MASTER_STATE_DIR=$tl $skill/perf-report.sh --line 2>&1)
+check "report --line: today and the day before in one line" '[[ $out == "tests today: full suites 2 (1.5 h), reused 1, queue 0.5 h; day before: full suites 1 (1.0 h), queue 0.2 h" ]]'
+printf '## In flight\n## Queued\n## Waiting for Andy\n## Andy'"'"'s standing words\n## Promises to Andy\n## Resume\n' > $tl/checkpoint-tm.md
+out=$(MASTER_STATE_DIR=$tl $skill/checkpoint.sh done tm)
+check "checkpoint done prints the trend line" '[[ $out == "checkpoint ok
+tests today: full suites 2"* ]]'
+printf '2020-01-05T00:00:00\tmark\t-\told\n%sT00:00:00\tmark\t-\tnew\n' $d > $tl/perf/events.log
+MASTER_STATE_DIR=$tl MASTER_PERF_DIAG_DIRS=$tl/none $skill/perf-log.sh
+check "perf-log compresses old months, deletes nothing" '! grep -q "	old" $tl/perf/events.log && [[ "$(gzip -dc $tl/perf/events-2020-01.log.gz)" == *"	old" ]]'
+rm -rf $tl
+
 # checkpoint.sh: tick says due with no file, then counts; done checks sections + verbatim-quote format; done resets the count.
 c=$skill/checkpoint.sh
 out=$($c 2>&1); rc=$?; check "checkpoint no args → usage, exit 2" '[ $rc = 2 ] && [[ $out == usage:* ]]'
@@ -601,6 +651,60 @@ printf 'evidence: README.md\n' > $gb/item-g.done.md; printf 'web/*\ttrue web-sui
 out=$($skill/done-check.sh $gr item-g $hd2 --briefs $gb --map $gm); rc=$?; check "done-check --map: a receipt with a failed gate fails" '[ $rc = 1 ] && [[ $out == *"gate failed: false ios-suite exit 1"* ]]'
 rm -rf $wr $gr $gb
 
+# gates.sh reuse (brief 2026-12-25-skill-test-rules): a pass is reused only for the same command on the same committed content.
+kr=$(mktemp -d); git -C $kr init -q -b main; kc() { git -C $kr add -A; git -C $kr -c user.email=t@t -c user.name=t commit -q -m "$1"; }
+mkdir -p $kr/docs; echo a > $kr/docs/n.md; echo '{}' > $kr/cfg.json; kc base; git -C $kr checkout -q -b it
+mkdir -p $kr/engine $kr/fixtures $kr/app; echo 1 > $kr/engine/a.ts; echo t > $kr/engine/a.test.ts; echo f > $kr/fixtures/f.json
+echo l > $kr/app/package-lock.json; kc "it: work"
+kb=$(mktemp -d); km=$kb/map.tsv; cnt=$kb/count; rcf=$kb/rc; echo 0 > $rcf; : > $cnt
+kcmd="echo x >> $cnt; exit \$(cat $rcf)"
+printf 'engine/*\t%s\tengine fixtures\n' $kcmd > $km
+kg() { out=$($skill/gates.sh run $kr it --map $km --out $kb --no-heavy "$@"); rc=$?; }
+n() { wc -l < $cnt | tr -d ' '; }
+ran() { local b=$(n); kg "$@"; [ $(n) = $((b+1)) ] && [[ $out != *reused* ]]; }
+reused() { local b=$(n); kg "$@"; [ $(n) = $b ] && [ $rc = 0 ] && [[ $out == "gates ok it @"*"1 reused"* ]]; }
+check "reuse: the first run runs" 'ran'
+check "reuse: same content → reused" 'reused'
+check "reuse: the receipt names its source run" 'grep -q "reused from it @[0-9a-f]\{8\}, 2" $kb/it.gates.json'
+out=$($skill/gates.sh verify $kb/it.gates.json $kr $(git -C $kr rev-parse HEAD) --map $km); check "reuse: verify accepts and prints the reused line" '[[ $out == *"reused from it @"* ]] && [[ $out == *"gates verified it @"* ]]'
+echo b > $kr/docs/n.md; kc "it: docs"; check "reuse: a commit outside the dependencies → reused" 'reused'
+echo 2 > $kr/engine/a.ts; kc "it: dep"; check "reuse: one byte in a dependency → runs" 'ran'
+echo u > $kr/engine/a.test.ts; kc "it: test"; check "reuse: a changed test → runs" 'ran'
+echo g > $kr/fixtures/f.json; kc "it: fixture"; check "reuse: a changed fixture → runs" 'ran'
+echo m > $kr/app/package-lock.json; kc "it: lock"; check "reuse: a changed lockfile outside the dependencies → runs" 'ran'
+echo '{"a":1}' > $kr/cfg.json; kc "it: config"; check "reuse: a changed root config → runs" 'ran'
+check "reuse: --fresh runs" 'ran --fresh'
+echo dirty >> $kr/engine/a.ts; b=$(n); kg; check "reuse: dirty tree → refused" '[ $rc = 1 ] && [[ $out == *uncommitted* ]] && [ $(n) = $b ]'
+git -C $kr checkout -q -- engine/a.ts
+git -C $kr config status.showUntrackedFiles no; echo z > $kr/engine/new.test.ts; kg
+check "reuse: an untracked file is dirty even when git hides it" '[ $rc = 1 ] && [[ $out == *uncommitted* ]]'
+rm $kr/engine/new.test.ts; git -C $kr config --unset status.showUntrackedFiles
+git -C $kr update-index --assume-unchanged engine/a.ts; check "reuse: assume-unchanged files → runs" 'ran'
+git -C $kr update-index --no-assume-unchanged engine/a.ts
+echo 1 > $rcf; kg --fresh; check "reuse: a failure with --fresh" '[ $rc = 1 ]'
+echo 0 > $rcf; check "reuse: a failure removes the earlier pass" 'ran'
+echo 3 > $kr/engine/a.ts; kc "it: dep 3"; echo 1 > $rcf; kg
+check "reuse: a failed run is never reused" 'ran && [ $rc = 1 ] && [[ $out == "gates FAIL it:"* ]]'
+echo 0 > $rcf; kg; check "reuse: green again after the failure" 'reused'
+for f in $tmp/gates-cache/*(N.); do python3 -I -c 'import sys;p=sys.argv[1];a=open(p).read().split("\t");a[0]=str(int(a[0])-8*86400);open(p,"w").write("\t".join(a))' $f; done
+check "reuse: a receipt older than 7 days → runs" 'ran'
+mkdir -p $kb/bin; printf '#!/bin/sh\necho v0.0.1\n' > $kb/bin/node; chmod +x $kb/bin/node
+op=$PATH; PATH=$kb/bin:$PATH; check "reuse: another node version → runs" 'ran'; PATH=$op
+printf 'engine/*\t%s\n' $kcmd > $km; kg; check "reuse: a map without third column runs every time" 'ran'
+printf 'engine/*\t%s\nnone/*\ttrue\tengine\n' $kcmd > $km; kg; check "reuse: a row without deps in a 3-column map → whole tree" 'reused'
+echo c > $kr/docs/n.md; kc "it: docs 2"; check "reuse: whole tree: a docs commit → runs" 'ran'
+printf 'engine/*\t%s\t-\n' $kcmd > $km; kg; check "reuse: deps \"-\" → never reused" 'ran'
+printf 'engine/*\t%s\tengine nope\n' $kcmd > $km; kg; check "reuse: a dependency path that does not exist → runs" 'ran'
+printf 'engine/*\t%s\tengine/*\n' $kcmd > $km; kg; check "reuse: a glob as dependency → runs" 'ran'
+printf 'engine/*\techo y >> engine/a.ts\tengine\n' > $km; kg; git -C $kr checkout -q -- engine/a.ts
+kg; check "reuse: a command that changes the tree is not cached" '[ $rc = 0 ] && [[ $out != *reused* ]]'
+git -C $kr checkout -q -- engine/a.ts
+printf 'engine/*\ttrue eng\tengine\n' > $km; kg; kg
+printf 'commit x\nevidence: none (test)\n' > $kb/it.done.md; printf '# B\nFiles: *\n' > $kb/2026-12-25-it.md; printf '<!-- review · verdict ok -->\n' > $kb/it.review.md
+out=$($skill/done-check.sh $kr it $(git -C $kr rev-parse HEAD) --briefs $kb --map $km 2>&1); check "reuse: done-check accepts and prints the reused line" '[[ $out == "done-check ok it @"*"reused from it @"* ]]'
+check "reuse: gates writes gate-reused events" 'grep -q "	gate-reused	" $tmp/perf/events.log'
+rm -rf $kr $kb
+
 # session-guard.sh: pkill / killall / git worktree remove are denied; kill <pid> and the words in text pass; garbage → silence.
 sg() { python3 -I -c 'import json,sys;print(json.dumps({"tool_name":"Bash","tool_input":{"command":sys.argv[1]}}))' "$1" | $skill/session-guard.sh; }
 check "guard denies pkill -f" '[[ "$(sg "pkill -f vitest")" == *"\"deny\""* ]]'
@@ -609,6 +713,8 @@ check "guard denies git worktree remove" '[[ "$(sg "git -C r worktree remove ../
 check "guard: a deny says nothing in the command ran (16/12: a chained commit was lost)" '[[ "$(sg "git commit -qm x && git worktree remove ../wt")" == *"Nothing in this command ran"* ]] && [[ "$(sg "rm -rf \$D/x")" == *"\${VAR:?}"* ]]'
 check "guard allows kill <pid>, echo pkill, grep killall" '[ -z "$(sg "kill 1234")$(sg "echo pkill")$(sg "grep -r killall .")" ]'
 check "guard is silent on garbage" '[ -z "$(echo nope | $skill/session-guard.sh)" ]'
+grep -qF 'export MASTER_ITEM=${(q)name}' $skill/open-session.sh && grep -qF 'item=$name model=$model' $skill/open-session.sh; check "tracking: a session knows its item; opened line says item and model" '[ $? = 0 ]'
+grep -qF 'full suite một lần trên đúng head sẽ land' $skill/open-session.sh; check "launch prompt carries the fewer-tests rule" '[ $? = 0 ]'
 grep -q -- '--settings ${(q)${0:A:h}}/session-settings.json' $skill/open-session.sh; check "launched sessions load session-settings.json" '[ $? = 0 ]'
 python3 -I -c 'import json,sys;json.load(open(sys.argv[1]))' $skill/session-settings.json; check "session-settings.json is JSON" '[ $? = 0 ]'
 
@@ -619,7 +725,7 @@ out=$($c done probe-c --andy $af); rc=$?
 check "checkpoint: a waiting item without Andy's words fails" '[ $rc = 1 ] && [[ $out == *"waiting for Andy needs his words"* ]]'
 check "checkpoint: an invented standing word fails" '[[ $out == *"standing word not in andy.md"* ]]'
 printf '## In flight\n## Queued\n## Waiting for Andy\n- outward note (fixed list: outward message)\n## Andy'"'"'s standing words\n- 04/12 07:58 "Wtf, làm đi, t nói lúc nào ?"\n## Promises to Andy\n## Resume\n' > $cf
-out=$($c done probe-c --andy $af); check "checkpoint: fixed list + a real quote pass" '[ "$out" = "checkpoint ok" ]'
+out=$($c done probe-c --andy $af); check "checkpoint: fixed list + a real quote pass" '[ "${out%%$'"'"'\n'"'"'*}" = "checkpoint ok" ]'
 
 # profile.sh --lint: lead/site names follow <project>-lead / -site; no old local_ ids.
 lp=$(mktemp -d)/acme; mkdir -p $lp/.claude

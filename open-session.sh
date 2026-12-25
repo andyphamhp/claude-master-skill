@@ -121,12 +121,14 @@ cd ${(q)repo} || exit 1
 unset -m 'CLAUDE*'
 # heavy.sh's project for every job of this session, also one started from a scratch folder with no git repo.
 export MASTER_PROJECT=${(q)${proj:t:l}}
+# the item of every job of this session, for the tracking log
+export MASTER_ITEM=${(q)name}
 # A broken default node (16/12: node@16 "dyld: Library not loaded … libicui18n", 26 failures, 744 calls with a hand-made nvm PATH):
 # then the newest nvm node goes first in PATH.
 node -v >/dev/null 2>&1 || { nv=(\$HOME/.nvm/versions/node/*/bin(N/nOn[1])); [ -n "\$nv" ] && export PATH=\$nv:\$PATH; }
 # session-settings.json: the session-guard.sh hook (no pkill / killall, no git worktree remove; 03-06/12 incidents) and the
 # compaction env; with --autocompact 200k the session compacts near ~150k tokens like master (start-master.sh says why).
-exec claude -n $name --model $model --permission-mode bypassPermissions --autocompact ${MASTER_AUTOCOMPACT:-200k} --settings ${(q)${0:A:h}}/session-settings.json 'Đọc và làm theo $brief . Cần hỏi gì thì hỏi master (SendMessage tới "$master"), không hỏi Andy. Câu hỏi thuộc phần việc của session khác (file nó giữ, xem board Sessions) → dùng ListAgents tìm session theo tên trên board rồi SendMessage hỏi thẳng nó, báo master một dòng. Không sửa file session khác đang giữ. Máy dùng chung: mọi full test suite, xcodebuild / simulator, build bundle, headless Chrome và script Python / node chạy nhiều tiến trình PHẢI chạy qua ~/.claude/skills/master/heavy.sh <lệnh> (tối đa ${MASTER_HEAVY_SLOTS:-2} job nặng cả máy), mỗi lần một job, không tự chạy song song; test lẻ một file thì chạy thẳng. Không bao giờ pkill / killall theo tên hay pattern: chỉ kill đúng pid của tiến trình chính mình đã mở. Commit xong thì push ngay (nhánh của mình lên origin). Trước mọi deploy: land lên main trước (rebase lên origin/main, fast-forward, push; không bao giờ --force), không deploy từ nhánh chưa có trên main. Xong thì báo master.'
+exec claude -n $name --model $model --permission-mode bypassPermissions --autocompact ${MASTER_AUTOCOMPACT:-200k} --settings ${(q)${0:A:h}}/session-settings.json 'Đọc và làm theo $brief . Cần hỏi gì thì hỏi master (SendMessage tới "$master"), không hỏi Andy. Câu hỏi thuộc phần việc của session khác (file nó giữ, xem board Sessions) → dùng ListAgents tìm session theo tên trên board rồi SendMessage hỏi thẳng nó, báo master một dòng. Không sửa file session khác đang giữ. Máy dùng chung: mọi full test suite, xcodebuild / simulator, build bundle, headless Chrome và script Python / node chạy nhiều tiến trình PHẢI chạy qua ~/.claude/skills/master/heavy.sh <lệnh> (tối đa ${MASTER_HEAVY_SLOTS:-2} job nặng cả máy), mỗi lần một job, không tự chạy song song; test lẻ một file thì chạy thẳng. Không bao giờ pkill / killall theo tên hay pattern: chỉ kill đúng pid của tiến trình chính mình đã mở. Commit xong thì push ngay (nhánh của mình lên origin). Test ít lại, không bỏ gate: đang làm thì chỉ chạy test đúng file / liên quan; full suite một lần trên đúng head sẽ land, chạy lại chỉ khi merge mang code vào; commit chỉ có docs / evidence thì không chạy. Trước mọi deploy: land lên main trước (rebase lên origin/main, fast-forward, push; không bao giờ --force), không deploy từ nhánh chưa có trên main. Xong thì báo master.'
 EOF
 chmod +x $launcher
 wait_claude() {
@@ -146,7 +148,7 @@ register() {
   echo "$name $repo" >> $dir/repos.log
   echo "$name $master" >> $dir/session-masters.log   # which master opened it: a watch reports only its own master's sessions
   state_unlock
-  perf_event opened $name "$2"
+  perf_event opened $name "$2 project=${${proj:t:l}//[[:space:]]/_} item=$name model=$model"
   echo "opened $name ($2 $1, $tty)"; exit 0
 }
 # DEFAULT: no window at all (Andy 04/12 15:03 "quá tải máy, iterminal session hay bị đơ"). macOS reports of 04/12: iTerm's single

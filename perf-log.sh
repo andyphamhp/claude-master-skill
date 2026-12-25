@@ -128,12 +128,18 @@ if [ -f $marker ]; then
 fi
 touch $marker
 find $P -maxdepth 1 -name '*.tsv' -mtime +${MASTER_PERF_KEEP_DAYS:-30} -delete 2>/dev/null
-# events.log grows forever: once a day, lines older than the keep time are trimmed
+# events.log grows forever: once a day, lines older than the keep time are compressed per month
 ev=$P/events.log
 if [ -f $ev ] && [ ! -f $P/.events-pruned-$day ]; then
   cutoff=$(date -r $(( now - ${MASTER_PERF_KEEP_DAYS:-30} * 86400 )) +%F)
   # lines start with an ISO timestamp, so a string compare on the date part is a date compare; lines without one are kept
-  awk -F'\t' -v c="$cutoff" '{ d=substr($1,1,10); if (d ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ && d < c) next; print }' $ev > $ev.new && mv $ev.new $ev
+  # old lines are never deleted: they move to events-<YYYY-MM>.log.gz (gzip members are appended). The log is replaced only
+  # when every one of them was compressed.
+  awk -F'\t' -v c="$cutoff" -v p="$P" '
+    { d=substr($1,1,10)
+      if (d ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ && d < c) { z="gzip -c >> \"" p "/events-" substr(d,1,7) ".log.gz\""; print | z; used[z]=1; next }
+      print }
+    END { for (z in used) if (close(z) != 0) exit 1 }' $ev > $ev.new && mv $ev.new $ev || rm -f $ev.new
   rm -f $P/.events-pruned-*(N); touch $P/.events-pruned-$day
 fi
 exit 0

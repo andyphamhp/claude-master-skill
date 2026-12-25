@@ -5,28 +5,38 @@
 # not run the iOS suite", a done file that "claimed exit 0", 1456 green from a stale DerivedData). The list of required suites was
 # prose in the profile; master only read the done file.
 #
-# usage: gates.sh run <repo> <item> --map <file> [--base B] [--out DIR] [--no-heavy]
+# usage: gates.sh run <repo> <item> --map <file> [--base B] [--out DIR] [--no-heavy] [--fresh]
 #        gates.sh verify <receipt> <repo> <hash> --map <file> [--base B]
 # The gate map (path in the profile, "Gate map: <file>"): one rule per line, "<glob><TAB><command>"; "#" starts a comment. A glob
 # matches a changed path (zsh pattern, "*" crosses "/"); "*" alone = every change. Commands run from the repo root.
+# Optional third column "<TAB><deps>": the files / folders (from the repo root, space-separated, no globs) the command reads.
+# A map with at least one third column turns reuse on; a map with none behaves as before (every command runs).
+# Reuse (25/12: 393 test runs in 24 h, many on content that had already passed): a pass on this machine is reused when it is the
+#   same command, the same node version and the same content, at most 7 days old. Content = the deps' tree hashes + every
+#   top-level file except *.md + every lockfile; a row without deps = the whole tree; "-" = never reuse (use it when the result
+#   depends on more than the files: git history, the network, a live service). Only exit 0 on a committed, clean tree is kept;
+#   a failure drops the earlier pass; a path that is not in the commit, a hidden (assume-unchanged / skip-worktree) file or a
+#   tree a command has changed = run. The receipt says "reused from <item> @<hash>, <time>". --fresh runs everything.
+#   Ignored files (.env, node_modules) are not part of the content: after changing one by hand, pass --fresh.
 #   engine-ts/*	cd engine-ts && npx vitest run
 #   ios/*	xcodebuild test -scheme App -destination 'platform=iOS Simulator,name=gates'
 # run: refuses a tree with uncommitted changes; runs every command whose glob matches a file changed in <base>...HEAD (each through
 #   heavy.sh unless --no-heavy); writes <out>/<item>.gates.json (head, tree, base, each command with its exit code and seconds).
-#   Prints "gates ok <item> @<head> (<n> commands)" or "gates FAIL <item>: <command> exit <rc>" (exit 1).
+#   Prints "gates ok <item> @<head> (<n> commands[, <k> reused])" or "gates FAIL <item>: <command> exit <rc>" (exit 1).
 # verify: the receipt is for the same tree as <hash>, every command passed, and it covers every rule the map gives for
-#   <base>...<hash> now. Prints "gates verified <item> @<hash>" or one "FAIL …" line per problem (exit 1).
+#   <base>...<hash> now. Prints a "reused: …" line per reused pass, then "gates verified <item> @<hash>" or one "FAIL …" line per problem (exit 1).
 skill=${0:A:h}
-usage="usage: gates.sh run <repo> <item> --map <file> [--base B] [--out DIR] [--no-heavy] | gates.sh verify <receipt> <repo> <hash> --map <file> [--base B]"
+usage="usage: gates.sh run <repo> <item> --map <file> [--base B] [--out DIR] [--no-heavy] [--fresh] | gates.sh verify <receipt> <repo> <hash> --map <file> [--base B]"
 cmd=$1; shift 2>/dev/null
 case $cmd in run|verify) ;; *) echo $usage; exit 2 ;; esac
-pos=(); map=""; base=""; out=""; heavy=1
+pos=(); map=""; base=""; out=""; heavy=1; fresh=0
 while [ $# -gt 0 ]; do
   case $1 in
     --map) map=${2:A}; shift 2 ;;
     --base) base=$2; shift 2 ;;
     --out) out=${2:A}; shift 2 ;;
     --no-heavy) heavy=0; shift ;;
+    --fresh) fresh=1; shift ;;
     -*) echo $usage; exit 2 ;;
     *) pos+=($1); shift ;;
   esac
@@ -44,8 +54,8 @@ pat() { local g=${1//\*\*\//(*\/|)}; echo $g; }
 
 # the rules the map gives for a list of changed paths: one command per line, each once, in map order
 needed() {
-  local changed=$1 glob command f seen=()
-  while IFS=$'\t' read -r glob command; do
+  local changed=$1 glob command deps f seen=()
+  while IFS=$'\t' read -r glob command deps; do
     [[ -z $glob || $glob == \#* || -z $command ]] && continue
     (( ${seen[(Ie)$command]} )) && continue
     for f in ${(f)changed}; do
@@ -55,10 +65,38 @@ needed() {
   printf '%s\n' "${seen[@]}"
 }
 
+# the third column for a command, over all its rows: "" = the whole tree (also when one row has none), "-" = never reuse
+deps_of() {
+  GATE_CMD=$1 awk -F'\t+' '!/^#/ && $2 == ENVIRON["GATE_CMD"] { if ($3 == "-") no = 1; else if ($3 == "") whole = 1; else d = d " " $3 }
+    END { print (no ? "-" : whole ? "" : d) }' $map
+}
+dirty() { [ -n "$(git -C $repo status --porcelain --untracked-files=normal --ignore-submodules=none 2>/dev/null)" ]; }
+# the cache key of <command> with <deps> on $head; fails (= run) on any doubt
+key_of() {
+  local command=$1 deps=$2 gd nv src entry p
+  [[ $deps == - ]] && return 1
+  gd=$(git -C $repo rev-parse --git-common-dir) && gd=$(cd $repo && cd $gd && pwd -P) || return 1
+  nv=$(cd $repo && zsh -c 'node -v' 2>/dev/null) || nv=none
+  if [ -z "$deps" ]; then src=$tree
+  else
+    for p in ${=deps}; do
+      p=${p%/}
+      [[ -z $p || $p == *[\*\?\[]* ]] && return 1
+      entry=$(git -C $repo ls-tree --full-tree $head -- $p 2>/dev/null)
+      [ -n "$entry" ] || return 1
+      src+="$entry"$'\n'
+    done
+    src+=$(git -C $repo ls-tree --full-tree $head | awk -F'\t' '$1 ~ / blob / && $2 !~ /\.md$/') || return 1
+    src+=$'\n'$(git -C $repo ls-tree -r --full-tree $head | awk -F'\t' '{ n = $2; sub(/.*\//, "", n) }
+      n ~ /^(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|Podfile\.lock|Package\.resolved|Cargo\.lock|Gemfile\.lock|go\.sum|poetry\.lock|uv\.lock|composer\.lock|requirements.*\.txt)$/') || return 1
+  fi
+  print -r -- "v1"$'\n'"$gd"$'\n'"$command"$'\n'"$nv"$'\n'"$src" | shasum -a 256 | cut -c1-64
+}
+
 if [ $cmd = run ]; then
   [ ${#pos} -eq 2 ] || { echo $usage; exit 2; }
   repo=${pos[1]:A}; item=${pos[2]}; out=${out:-$repo}
-  [ -n "$(git -C $repo status --porcelain 2>/dev/null)" ] && { echo "gates FAIL $item: uncommitted changes in $repo (gates run on a committed tree only)"; exit 1; }
+  dirty && { echo "gates FAIL $item: uncommitted changes in $repo (gates run on a committed tree only)"; exit 1; }
   head=$(git -C $repo rev-parse HEAD) || exit 2
   tree=$(git -C $repo rev-parse 'HEAD^{tree}')
   base_of $repo
@@ -66,13 +104,37 @@ if [ $cmd = run ]; then
   # nothing changed against the base = the wrong base, or a run on main after landing (the gates would run nothing)
   [ -z "$changed" ] && { echo "gates FAIL $item: no change against $base (run on the item's branch before it lands, or pass --base <main before the merge>)"; exit 1; }
   cmds=$(needed "$changed")
-  rows=$(mktemp); rc_all=0; failed=""
+  source $skill/lib.sh; source $skill/perf-event.sh
+  project=$(cd $repo && project_name)
+  cache=${MASTER_STATE_DIR:-$skill/state}/gates-cache; mkdir -p $cache 2>/dev/null; rm -f $cache/*(N.mh+168) 2>/dev/null
+  reuse=0; awk -F'\t+' '!/^#/ && NF >= 3 && $3 != "" { f = 1 } END { exit !f }' $map && reuse=1
+  keep=1; git -C $repo ls-files -v 2>/dev/null | grep -q '^[a-zS]' && keep=0
+  rows=$(mktemp); rc_all=0; failed=""; reused_n=0
   for c in ${(f)cmds}; do
+    key=""; (( keep )) && { key=$(key_of "$c" "$(deps_of "$c")") || key=""; }
+    if (( reuse && ! fresh )) && [ -n "$key" ] && [ -f $cache/$key ]; then
+      IFS=$'\t' read -r when at from fhead secs < $cache/$key
+      if [[ $when == <-> ]] && (( $(date +%s) - when >= 0 && $(date +%s) - when <= 7 * 86400 )); then
+        printf '0\t0\treused from %s @%s, %s\t%s\n' "$from" "$fhead" "$at" "$c" >> $rows
+        (( reused_n += 1 ))
+        d=$(perf_describe "$c"); perf_event gate-reused "${d#*$'\t'}" "${secs}s project=$project item=$item kind=${d%%$'\t'*}"
+        continue
+      fi
+    fi
     t0=$(date +%s)
     if [ $heavy = 1 ]; then (cd $repo && $skill/heavy.sh zsh -c "$c") >/dev/null 2>&1; else (cd $repo && zsh -c "$c") >/dev/null 2>&1; fi
     rc=$?
-    printf '%s\t%s\t%s\n' $rc $(( $(date +%s) - t0 )) "$c" >> $rows
-    [ $rc -ne 0 ] && { rc_all=1; [ -z "$failed" ] && failed="$c exit $rc"; }
+    secs=$(( $(date +%s) - t0 ))
+    printf '%s\t%s\t\t%s\n' $rc $secs "$c" >> $rows
+    # a command that moved HEAD or changed the tree: nothing from here on is reused or kept
+    { dirty || [ "$(git -C $repo rev-parse HEAD)" != $head ]; } && keep=0
+    if [ $rc -ne 0 ]; then
+      rc_all=1; [ -z "$failed" ] && failed="$c exit $rc"
+      [ -n "$key" ] && rm -f $cache/$key
+    elif (( keep )) && [ -n "$key" ]; then
+      { printf '%s\t%s\t%s\t%s\t%s\n' $(date +%s) "$(date '+%F %H:%M')" $item ${head:0:8} $secs > $cache/.$key.$$ &&
+        mv -f $cache/.$key.$$ $cache/$key; } 2>/dev/null
+    fi
   done
   mkdir -p $out
   GATES_REPO=$repo python3 -I - "$out/$item.gates.json" "$item" "$head" "$tree" "$base" "$map" "$rows" <<'EOF' || exit 2
@@ -80,15 +142,16 @@ import json, os, sys, time
 path, item, head, tree, base, gmap, rows = sys.argv[1:8]
 cmds = []
 for line in open(rows).read().splitlines():
-    rc, secs, command = line.split("\t", 2)
-    cmds.append({"command": command, "exit": int(rc), "seconds": int(secs)})
+    rc, secs, reused, command = line.split("\t", 3)
+    cmds.append({"command": command, "exit": int(rc), "seconds": int(secs), **({"reused": reused} if reused else {})})
 base_sha = __import__("subprocess").run(["git", "-C", os.environ.get("GATES_REPO", "."), "merge-base", head, base], capture_output=True, text=True).stdout.strip() or base
 json.dump({"item": item, "head": head, "tree": tree, "base": base_sha, "map": gmap,
            "at": time.strftime("%Y-%m-%d %H:%M"), "commands": cmds}, open(path, "w"), indent=2)
 EOF
   rm -f $rows
   n=$(echo -n "$cmds" | grep -c .)
-  [ $rc_all = 0 ] && { echo "gates ok $item @${head:0:8} ($n commands) → $out/$item.gates.json"; exit 0; }
+  note=""; (( reused_n )) && note=", $reused_n reused"
+  [ $rc_all = 0 ] && { echo "gates ok $item @${head:0:8} ($n commands$note) → $out/$item.gates.json"; exit 0; }
   echo "gates FAIL $item: $failed → $out/$item.gates.json"; exit 1
 fi
 
@@ -122,5 +185,8 @@ for c in need:
         bad.append(f"FAIL gate not run: {c}")
 if bad:
     print("\n".join(bad)); sys.exit(1)
+for c in r.get("commands", []):
+    if c.get("reused"):
+        print(f"reused: {c['command']} — {c['reused']}")
 print(f"gates verified {r.get('item')} @{hash_[:8]}")
 EOF

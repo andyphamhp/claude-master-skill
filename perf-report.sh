@@ -3,15 +3,25 @@
 # Compact plain-text report of the machine-health log written by perf-log.sh and the events written by open-session.sh /
 # close-session.sh / heavy.sh (both in $STATE/perf/, STATE = $MASTER_STATE_DIR or <skill>/state).
 # Usage: perf-report.sh [days=1]     (1 = today only)
+#        perf-report.sh --line [days]  one line: full suites, their hours, reused passes, queue hours, against the days before
 # Why: master tunes MASTER_MACHINE_MAX / MASTER_HEAVY_SLOTS / "Max sessions" from these numbers, not from guesses (Andy 04/12: iTerm froze).
 # Per day: samples, load1 max/avg, minutes cpu_idle<10, minutes memory pressure>=2, max claude, max swap, stalls, diag reports,
 # heavy jobs, sessions opened/queued; then top-5 processes, a load/idle table by claude_count, and "Suggestions:" from simple rules.
 # One sample = one minute at the default interval; minutes = samples x $MASTER_PERF_INTERVAL/60 (default 1).
-n=${1:-1}; [[ $n = <-> ]] || { echo "usage: perf-report.sh [days=1]"; exit 2; }
-P=${MASTER_STATE_DIR:-${0:A:h}/state}/perf
+line=""; [ "$1" = --line ] && { line=1; shift; }
+n=${1:-1}; [[ $n = <-> ]] || { echo "usage: perf-report.sh [--line] [days=1]"; exit 2; }
+skill=${0:A:h}; P=${MASTER_STATE_DIR:-$skill/state}/perf
+# what the tests cost (perf-trend.awk): this period against the same number of days before; old months come from the .gz files
+trend() {
+  local cur=() prev=() i
+  for i in {0..$((n-1))}; do cur+=($(date -v-${i}d +%F)); prev+=($(date -v-$((i+n))d +%F)); done
+  { for i in $P/events-*.log.gz(N); do gzip -dc $i; done; [ -f $P/events.log ] && cat $P/events.log; } 2>/dev/null \
+    | PT_DAYS="$cur" PT_PREV="$prev" PT_LINE=$line awk -f $skill/perf-kind.awk -f $skill/perf-trend.awk
+}
+[ -n "$line" ] && { trend; exit 0; }
 days=(); for i in {0..$((n-1))}; do days+=($(date -v-${i}d +%F)); done
 files=(); for d in ${(Oa)days}; do [ -f $P/$d.tsv ] && files+=($P/$d.tsv); done
-[ ${#files} -eq 0 ] && { echo "perf-report: no samples in $P for the last $n day(s) (is perf-log.sh --install done?)"; exit 0; }
+[ ${#files} -eq 0 ] && { echo "perf-report: no samples in $P for the last $n day(s) (is perf-log.sh --install done?)"; trend; exit 0; }
 [ -f $P/events.log ] && files+=($P/events.log)
 awk -F'\t' -v days="${(Oj: :)days}" -v ncpu=${MASTER_NCPU:-$(sysctl -n hw.ncpu 2>/dev/null || echo 10)} -v step=${MASTER_PERF_INTERVAL:-60} '
 function num(x) { return x ~ /^[0-9.]+$/ }
@@ -63,3 +73,4 @@ END {
   if (alllo>0 && tot>0 && alllo/tot>0.1) { printf "  - CPU idle <10%% in %d%% of samples: lower MASTER_HEAVY_SLOTS\n", alllo*100/tot; any=1 }
   if (!any) print "  - none: machine stayed within limits"
 }' $files
+trend

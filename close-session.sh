@@ -146,7 +146,7 @@ if $scr -ls 2>/dev/null | grep -qE "[0-9]+\.${name}[[:space:]]"; then
   kill -0 $pid 2>/dev/null && { $scr -S $sf -X quit >/dev/null 2>&1; sleep 2; }
   kill -0 $pid 2>/dev/null && { echo "$name (pid $pid) did not exit, screen quit did not end it"; exit 1; }
   state_lock; sed -i "" "/ $name\$/d" ${MASTER_STATE_DIR:-${0:A:h}/state}/windows.log 2>/dev/null; sed -i "" "/^$name /d" ${MASTER_STATE_DIR:-${0:A:h}/state}/session-masters.log 2>/dev/null; state_unlock
-  perf_event closed $name screen
+  perf_event closed $name "screen item=$name"
   echo "closed $name (screen)"; exit 0
 fi
 # The iTerm call "succeeds" even when no tab has this tty (04/12: a Terminal.app session never got /exit), so it must
@@ -181,5 +181,5 @@ ps -t ${tty#/dev/} -o command= 2>/dev/null | grep -vqE '^-?(zsh|bash|login)' || 
   end repeat
 end repeat" >/dev/null
 state_lock; sed -i "" "/ $name\$/d" ${MASTER_STATE_DIR:-${0:A:h}/state}/windows.log 2>/dev/null; sed -i "" "/^$name /d" ${MASTER_STATE_DIR:-${0:A:h}/state}/session-masters.log 2>/dev/null; state_unlock
-perf_event closed $name "$tty"
+perf_event closed $name "$tty item=$name"
 echo "closed $name ($tty)"

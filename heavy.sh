@@ -29,7 +29,7 @@ _me=${MASTER_STATE_DIR:-${0:A:h}/state}/machine.env
 dir=${MASTER_STATE_DIR:-${0:A:h}/state}/heavy; mkdir -p $dir
 slots=${MASTER_HEAVY_SLOTS:-2}
 source ${0:A:h}/lib.sh
-source ${0:A:h}/perf-event.sh 2>/dev/null || perf_event() { return 0; }   # events.log for perf-report.sh; never affects output or exit code
+source ${0:A:h}/perf-event.sh 2>/dev/null || { perf_event() { return 0; }; perf_describe() { return 0; }; perf_item() { echo -; }; }   # events.log for perf-report.sh; never affects output or exit code
 rproj=""; keep=0
 if [[ $MASTER_HEAVY_RESERVE =~ '^([A-Za-z0-9._-]+):([0-9]{1,3})$' ]]; then
   rproj=${match[1]:l}; keep=$match[2]; [ $keep -gt $(( slots - 1 )) ] && keep=$(( slots - 1 )); [ $keep -lt 0 ] && keep=0
@@ -176,7 +176,12 @@ if [[ ${1:t} == xcodebuild ]] || { [[ ${1:t} == xcrun ]] && [[ ${2:t} == xcodebu
   fi
   set -- "${args[@]}"
 fi
-lbl=${${(j: :)@}:0:60}; t0=$(date +%s); perf_event heavy-start "$lbl" "waited ${waited}s"
+# the event carries a short label and the kind, never the command's arguments; lbl stays for the messages on the terminal
+lbl=${${(j: :)@}:0:60}; desc=$(perf_describe "${(j: :)@}")
+kind=${desc%%$'\t'*}; short=${desc#*$'\t'}; [ -n "$desc" ] || { kind=other; short=job; }
+load=$(sysctl -n vm.loadavg 2>/dev/null | awk '{ print $2 }')
+extra="project=${proj//[[:space:]]/_} item=$(perf_item) kind=$kind wait=${waited:-0} workers=$w load=${load:-0}"
+t0=$(date +%s); perf_event heavy-start "$short" "waited ${waited}s $extra"
 limit=${MASTER_HEAVY_MAX_RUN:-5400}
 # the job is its own process group leader: GNU timeout makes itself one (`setopt monitor` would need a tty). stdin is kept as it is.
 # BSD timeout puts itself in its own group: on a terminal it needs --foreground or its terminal reads stop it (SIGTTIN)
@@ -198,5 +203,5 @@ done
 [ -n "$cpgid" ] && for d in $mine $xlock; do [ -n "$d" ] && echo $cpgid > $d/pgid; done
 wait $child; rc=$?
 { [ $rc = 124 ] || { [ $rc = 137 ] && [ $(( $(date +%s) - t0 )) -ge $limit ]; }; } && echo "heavy: killed after the ${limit}s run limit: $lbl" >&2
-perf_event heavy-end "$lbl" "$(( $(date +%s) - t0 ))s exit $rc"
+perf_event heavy-end "$short" "$(( $(date +%s) - t0 ))s exit $rc $extra"
 exit $rc

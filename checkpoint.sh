@@ -71,6 +71,6 @@ case $cmd in
     fi
     [ $(wc -l < $file) -le ${MASTER_CHECKPOINT_MAX_LINES:-80} ] || p+=("longer than ${MASTER_CHECKPOINT_MAX_LINES:-80} lines")
     # remember which claude process is this master, so the SessionStart "compact" hook (on-compact.sh) can feed the checkpoint back
-    if [ ${#p} -eq 0 ]; then echo 0 > $count; [ -n "$CLAUDE_PID" ] && echo $CLAUDE_PID > $dir/master-pid-$m; echo "checkpoint ok"; else printf '%s\n' "${p[@]}"; exit 1; fi ;;
+    if [ ${#p} -eq 0 ]; then echo 0 > $count; [ -n "$CLAUDE_PID" ] && echo $CLAUDE_PID > $dir/master-pid-$m; echo "checkpoint ok"; ${0:A:h}/perf-report.sh --line 2>/dev/null; else printf '%s\n' "${p[@]}"; exit 1; fi ;;
   *) echo $usage; exit 2 ;;
 esac
