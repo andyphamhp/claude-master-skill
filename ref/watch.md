@@ -36,6 +36,7 @@ screen session this master opened sits on a Claude Code permission prompt (the w
 screen session every check and looks in its bottom 12 lines; once per prompt, again only for a new one or the same one after it
 cleared). On `PROMPT` master captures the screen the same turn, handles the prompt (when the command is not fully visible: decline
 it and re-brief the session) and tells Andy in that same turn, never "đang làm". The watch never answers a prompt itself.
+`events.log` gets `prompt <session>` and `prompt-cleared <session> <n>s` (session and time only, never the question).
 
 ## §CHANNEL-ERROR
 `CHANNEL-ERROR rc=<n> …`: the channel command fails (once per distinct failure). Fix it or tell Andy once.

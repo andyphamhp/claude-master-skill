@@ -1111,6 +1111,8 @@ printf 'all done\n' > $tmp/screen-fixture; out=$($w prompt-mA --once); check "wa
 pfix; out=$($w prompt-mA --once); check "watch prompt: one blank check in between is not a clear → silent" '[ -z "$out" ]'
 printf 'all done\n' > $tmp/screen-fixture; $w prompt-mA --once >/dev/null; $w prompt-mA --once >/dev/null
 pfix; out=$($w prompt-mA --once); check "watch prompt: the same prompt back after it cleared → wakes again" '[ "$out" = "PROMPT $np Do you want to proceed?" ]'
+check "watch prompt: events.log gets the prompt and the time until it cleared, never the question" 'grep -q "	prompt	$np	" $tmp/perf/events.log && grep -qE "	prompt-cleared	$np	[0-9]+s$" $tmp/perf/events.log && ! grep -q "want to proceed" $tmp/perf/events.log'
+check "launch prompt: short single-purpose commands, a refused one is not sent again" 'grep -q "mỗi lệnh shell ngắn" $skill/open-session.sh && grep -q "bị từ chối thì không gửi lại" $skill/open-session.sh'
 printf 'Do you want to proceed?\n\xe2\x9d\xaf 1. Yes\n  2. No\n\xe2\x9c\xbb Working... (esc to interrupt)\n' > $tmp/screen-fixture
 rm -f $tmp/watch-prompt-mA/prompt-*; out=$($w prompt-mA --once); check "watch prompt: a busy screen (esc to interrupt) → no PROMPT" '[ -z "$out" ]'
 printf 'echo Do you want to proceed?\nDo you want to proceed?\nran fine\nmore output\n' > $tmp/screen-fixture

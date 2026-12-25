@@ -81,6 +81,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 dir=${MASTER_STATE_DIR:-${0:A:h}/state}; mkdir -p $dir
+source ${0:A:h}/perf-event.sh
 source ${0:A:h}/lib.sh
 st=$dir/watch-$m; mkdir -p $st
 pidf=$st/pid
@@ -224,13 +225,19 @@ check() {
       p=$(screen_prompt $sname)
       if [ -n "$p" ]; then
         rm -f $st/prompt-$sname.miss
+        [ -f $st/asked-$sname ] || { date +%s > $st/asked-$sname; perf_event prompt $sname; }   # never the question: it quotes a command
         [ "$(cat $st/prompt-$sname 2>/dev/null)" = "${p#*$'\t'}" ] || { out+=("PROMPT $sname ${p%$'\t'*}"); echo "${p#*$'\t'}" > $st/prompt-$sname; }
-      elif [ -f $st/prompt-$sname.miss ]; then rm -f $st/prompt-$sname $st/prompt-$sname.miss   # absent on two checks in a row: cleared
-      else touch $st/prompt-$sname.miss; fi   # one blip (a redraw, a failed hardcopy) is not a clear
+      elif [ -f $st/prompt-$sname.miss ]; then   # absent on two checks in a row: cleared (timed to the first of the two)
+        [ -f $st/asked-$sname ] && perf_event prompt-cleared $sname "$(( $(cat $st/prompt-$sname.miss) - $(cat $st/asked-$sname) ))s"
+        rm -f $st/prompt-$sname $st/prompt-$sname.miss $st/asked-$sname
+      elif [ -f $st/asked-$sname ]; then date +%s > $st/prompt-$sname.miss; fi   # one blip (a redraw, a failed hardcopy) is not a clear
     done < $dir/windows.log
   fi
   new=$(echo -n "$new" | sort)
   for f in $st/prompt-*(N); do [[ $'\n'$new$'\n' == *$'\n'${${f:t:s/prompt-/}%.miss}$'\n'* ]] || rm -f $f; done
+  for f in $st/asked-*(N); do   # a session that ended while asking
+    [[ $'\n'$new$'\n' == *$'\n'${f:t:s/asked-/}$'\n'* ]] || { perf_event prompt-cleared ${f:t:s/asked-/} "$(( $(date +%s) - $(cat $f) ))s ended"; rm -f $f; }
+  done
   if [ -f $k ]; then
     for f in ${(f)"$(comm -23 $k <(echo "$new"))"}; do [ -n "$f" ] && out+=("ENDED $f"); done
   fi
