@@ -74,3 +74,6 @@ reader can still see why a rule is there. Dates are DD/MM; "review 08-12/12" is 
   $VAR in rm denied, every deny says nothing ran. Review: a heredoc fed to a shell (bash <<EOF, | sh), an unterminated one,
   `<<` in quotes or $(( )) and `..` in a scratch path got past the guard → only real heredocs are skipped, `..` is refused,
   `${D:-}` counts as bare, redirects and quoted `; rm` text are not rm arguments.
+- 25/12: 393 test runs (24.1 h) and about 25 h of queue in a day, the same content tested again and no log that said for which
+  project or item → related tests while working, full suites once on the landing head, gates.sh reuses a pass on the same content,
+  events.log names project / item / kind and perf-report.sh shows the trend.

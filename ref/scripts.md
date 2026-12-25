@@ -13,7 +13,7 @@ All in `~/.claude/skills/master/`. They keep their state in `state/` (`windows.l
 | `board-commit.sh` | master's commits: only the given paths, `Master: ` subject, pull --rebase + push with retries, one line, exit code |
 | `since.sh` | "what has been done since …": items landed on main, master's accept / deploy lines, board rows, open client files |
 | `worktree-done.sh` | removes a landed worktree only when nothing would be lost; `--sweep <repo>` for all |
-| `gates.sh` | run / verify the gates receipt for an exact tree |
+| `gates.sh` | run / verify the gates receipt for an exact tree; reuses a pass on the same content (3rd map column; `--fresh`) |
 | `done-check.sh` | the paperwork check of a done report |
 | `pmlog.sh` | add / check rows of the metrics log (ref/metrics.md) |
 | `session-guard.sh` / `.py` + `session-settings.json` | the implementer sessions' hook (no pkill / killall, no `git worktree remove` except a scratch one, no `rm` on a bare `$VAR`) and their compaction env |
@@ -22,7 +22,8 @@ All in `~/.claude/skills/master/`. They keep their state in `state/` (`windows.l
 | `heavy.sh` | heavy jobs through the machine's slots, worker fan-out capped (ref/sessions.md §heavy) |
 | `checkpoint.sh` | tick / path / board / done (`done … site` for a site master) (ref/checkpoint.md) |
 | `on-compact.sh` | SessionStart hook (matcher compact): checkpoint, the rest of SKILL.md, the role files |
-| `perf-log.sh` / `perf-report.sh` / `perf-event.sh` | machine health (ref/machine.md); perf-event.sh is the sourced event helper |
+| `perf-log.sh` / `perf-report.sh` / `perf-event.sh` | machine health (ref/machine.md) and what the tests cost (ref/sessions.md §heavy); perf-event.sh is the event helper, and `perf-event.sh landed\|review <item>` |
+| `perf-kind.awk` / `perf-trend.awk` | used by the above: a command's kind and short label; the per-project trend and suggestions |
 | `lib.sh` | sourced helpers (boot time, the state lock, `profile_key`: one value from the profile) |
 | `ledger-add.sh` | one ledger line: Andy's words (`--andy "<date time>"`, or `-` = the time of the newest transcript message holding the text) or a client message (`--client "<date time sender>"`), gate run, `h` read back; one line (§ledger-add) |
 | `channel-like.sh` | master's 👍 on channel messages: `channel-like.sh <repo> <ids,comma>` runs the profile's `Like command` |

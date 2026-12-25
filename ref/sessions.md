@@ -79,6 +79,19 @@ lock, so the kept slot does not let a second one run beside it.
 Exit 75 (no slot after an hour): the slots are held by something long; `heavy.sh --status` names it. Tell the session to wait, or
 ask the holder's session what it runs; never kill another session's job.
 
+**Fewer runs, same gates** (25/12: 393 test runs, 24 h of them, about 25 h of queue in one day). While working: the named or
+related tests. Full suites: once, on the exact head that lands; again only when a merge brings code; never on a commit of docs or
+evidence only. Two items share a landing only with no shared file, no shared rule, each reviewed by itself (a red shared run →
+test them apart). `gates.sh` reuses a pass when the command, node version and content are the same (its header says what content
+means; a third column in the gate map turns it on, `-` there = never, `--fresh` = run all). Doubt → it runs.
+**Browser walks and replays** belong in the gate map as commands with their own globs: the globs already run them only when a
+matching file changed (no other mechanism).
+**Tracking** (`state/perf/events.log`): heavy.sh writes project, item, kind, wait, run time, exit, workers and load; gates.sh each
+reused pass; open / close the session and model; done-check.sh the done report; `perf-event.sh landed|review <item>` what no
+script sees. No command arguments beyond a short label. About 5 MB a month; older lines are compressed per month, never deleted.
+`perf-report.sh <days>` reads it (per project and kind, reused, hours saved, costly items, stalls, suggestions); checkpoint.sh
+prints one line of it.
+
 ## §locks — no collisions, the details
 Andy 03/12: "đảm bảo các session không bị xung đột với nhau". Three locks, all checked before a launch:
 1. **One session per repo folder.** `open-session.sh` refuses a repo whose holder still runs (`QUEUED <item> (repo held by

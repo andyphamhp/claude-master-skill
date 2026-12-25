@@ -227,7 +227,9 @@ Details and mechanics: ref/sessions.md (open-session.sh and heavy.sh print a poi
   verbatim next to your restated meaning; files the session may touch as ONE line `Files: <glob>, <glob>` (done-check.sh reads it)
   and what it must not touch; acceptance tests stated as numbers **with their source and units**; when the profile has a **gate
   map**, "run `~/.claude/skills/master/gates.sh run <worktree> <item> --map <gate map> --out <briefs dir>` on your final commit and
-  report its line"; the gates from the profile (TDD red-first, type check, touched suites, review before merge, full suites by exit
+  report its line (run it again after a rebase that brings code; unchanged passes are reused)"; **test less, drop no gate**: while
+  working only the named or related tests, the full suites once on the exact head that lands, again only when a merge brings code,
+  never on a commit of docs or evidence only; each review run also runs `perf-event.sh review <item>`; the gates from the profile (TDD red-first, type check, touched suites, review before merge, full suites by exit
   code through `heavy.sh` — never a worker count of its own —, evidence images, pre-deploy checks); "shut down every simulator you
   booted and stop your own servers / watchers / headless Chrome / test processes before reporting"; "push after each commit; land
   on main (rebase, fast-forward, push, never --force) before any deploy"; the profile's `QA key file` path when the item has a
@@ -266,6 +268,8 @@ Details and mechanics: ref/sessions.md (open-session.sh and heavy.sh print a poi
   receipt is for this exact tree and covers every suite the map asks for; `evidence:` lines exist; the worktree is clean; the
   commit is on origin/<main>. `done-check ok` → accept; any `FAIL` → send the lines back and log a bounce. A done file whose numbers carry no `source:` is sent
   back too. The landing session runs `gates.sh verify` on the commit it pushes. Master does NOT re-run suites or review code.
+  Two ready items may share one landing and one full run only with no shared file, no shared rule and each reviewed by itself; if
+  the shared run fails, they are tested apart. When an item is live: `~/.claude/skills/master/perf-event.sh landed <item>`.
   Implementer sessions run with `session-guard.sh` (open-session.sh loads it): `pkill` / `killall` and `git worktree remove` are
   refused.
 - **Close what is finished, the same turn** (Andy 05/12: "nguyên tắc là các session rảnh thì cần phải đóng lại", "cần phải đóng các session khi xong việc chứ"). A session master

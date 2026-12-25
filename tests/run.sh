@@ -78,12 +78,16 @@ if [ -n "$live" ]; then
   echo "999998 $ltty $lname" > $tmp/windows.log
   out=$($skill/close-session.sh --sweep)
   check "sweep keeps a live entry" '[ "$out" = "swept 0, orphans 0" ] && grep -q " $lname\$" $tmp/windows.log'
-  out=$($skill/open-session.sh $lname sonnet /dev/null 2>&1); rc=$?
-  check "open-session refuses a running name" '[ $rc = 1 ] && [[ $out == "FAILED $lname: a session with that name is already running" ]]'
-  check "refused open writes no launcher" '[ ! -e $tmp/launch-$lname.sh ]'
 else
-  echo "skip: 3 live-session checks (no claude -n session running on this machine)"
+  echo "skip: 1 live-session check (no claude -n session running on this machine)"
 fi
+
+# A running name is refused. A fake holder, not a real session: the real one can be a parent of this run, which pgrep leaves out.
+zsh -c "exec -a 'claude -n probe-running-$$' sleep 30" & runner=$!; sleep 1
+out=$($skill/open-session.sh probe-running-$$ sonnet /dev/null 2>&1); rc=$?
+check "open-session refuses a running name" '[ $rc = 1 ] && [[ $out == "FAILED probe-running-$$: a session with that name is already running" ]]'
+check "refused open writes no launcher" '[ ! -e $tmp/launch-probe-running-$$.sh ]'
+kill $runner 2>/dev/null
 
 # Repo lock, with a fake live holder (a sleep whose argv reads "claude -n probe-holder-$$"), so it runs even with no real session.
 zsh -c "exec -a 'claude -n probe-holder-$$' sleep 30" & holder=$!; sleep 1
