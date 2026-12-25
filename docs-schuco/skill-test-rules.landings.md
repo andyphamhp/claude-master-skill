@@ -1,7 +1,7 @@
 <!-- Created by Andy -->
 # skill-test-rules: the gate map against the last 15 landings on main (25/12, replayed with the committed map)
 
-A landing = the code between two "Master:" commits. E engine suite, ET engine tsc, W web suite, WB web build (tsc), B backend suite, BT backend tsc, PY python tool suites, TT TypeScript tool tests.
+A landing = the code between two "Master:" commits. E engine suite, ET engine tsc, W web suite, WB web build (tsc), B backend suite, BT backend tsc, PY python tool suites, TT TypeScript tool tests (fp-str, same-job), PM pm-metrics test, AR assistant relay test, PW pm-worker suite and typecheck. "all" = PM E ET W WB B BT PY TT; AR and PW would have run in none of these 15.
 
 | Landed | Item | Head | Files | Would run |
 |---|---|---|---|---|

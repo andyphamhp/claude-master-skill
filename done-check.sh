@@ -52,7 +52,7 @@ elif git -C $repo rev-parse -q --verify master >/dev/null; then base=master
 else echo "FAIL no main or master branch: pass --base"; echo "done-check FAIL $item (1 problems)"; exit 1; fi
 # the files one commit changed; a merge shows only what its merge resolution itself changed (not the merged-in branch)
 files_of() { local par=$(git -C $repo rev-list --parents -n 1 $1 | wc -w)
-  if [ $par -gt 2 ]; then git -C $repo diff-tree --cc --name-only -r --no-commit-id $1; else git -C $repo diff-tree --name-only -r --no-commit-id $1; fi; }
+  if [ $par -gt 2 ]; then git -C $repo -c core.quotePath=false diff-tree --cc --name-only -r --no-commit-id $1; else git -C $repo -c core.quotePath=false diff-tree --name-only -r --no-commit-id $1; fi; }
 # a brief glob as a zsh pattern; words that are not paths ("(and", "its") are skipped instead of aborting the script
 # the brief glob nearest to a file outside them: the longest shared start with the glob's literal part (19/12: a file in
 # engine-ts/test/editor/ against engine-ts/test/editor-*.test.ts, a brief mistake the FAIL line now points at)
@@ -93,7 +93,7 @@ picked=0; mine=()
 # 1. scope (zsh arrays, not ls: an empty glob made "ls -t" list the cwd, 16/12 "review tsconfig.tsbuildinfo is not verdict ok")
 [ -z "$brief" ] && { b=($briefs/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-$item.md(N.om[1])); brief=${b[1]}; }
 if [ $picked = 1 ]; then changed=$(for c in $mine; do files_of $c; done | sort -u)
-else changed=$(git -C $repo diff --name-only $base...$hash 2>/dev/null); fi
+else changed=$(git -C $repo -c core.quotePath=false diff --no-renames --name-only $base...$hash 2>/dev/null); fi
 skipre=${MASTER_SCOPE_IGNORE:-'(^|/)cost-log\.jsonl$'}
 changed=$(print -r -- "$changed" | grep -v -E "$skipre")
 [ -z "$changed" ] && fails+=("FAIL no change against $base (the wrong base, or the item already landed: pass --base <main before the merge>)")

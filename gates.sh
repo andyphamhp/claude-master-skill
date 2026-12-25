@@ -104,7 +104,7 @@ if [ $cmd = run ]; then
   head=$(git -C $repo rev-parse HEAD) || exit 2
   tree=$(git -C $repo rev-parse 'HEAD^{tree}')
   base_of $repo
-  changed=$(git -C $repo -c core.quotePath=false diff --name-only $base...HEAD 2>/dev/null)
+  changed=$(git -C $repo -c core.quotePath=false diff --no-renames --name-only $base...HEAD 2>/dev/null)
   # nothing changed against the base = the wrong base, or a run on main after landing (the gates would run nothing)
   [ -z "$changed" ] && { echo "gates FAIL $item: no change against $base (run on the item's branch before it lands, or pass --base <main before the merge>)"; exit 1; }
   cmds=$(needed "$changed")
@@ -167,9 +167,9 @@ tree=$(git -C $repo rev-parse "$hash^{tree}" 2>/dev/null) || { echo "FAIL unknow
 base_of $repo
 [ -z "${pos[4]}" ] || true
 rbase=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("base",""))' $receipt 2>/dev/null)
-changed=$(git -C $repo -c core.quotePath=false diff --name-only $base...$hash 2>/dev/null)
+changed=$(git -C $repo -c core.quotePath=false diff --no-renames --name-only $base...$hash 2>/dev/null)
 # on main after landing, main...hash is empty: then judge by the receipt's own base
-[ -z "$changed" ] && [ -n "$rbase" ] && git -C $repo rev-parse -q --verify "$rbase^{commit}" >/dev/null && changed=$(git -C $repo -c core.quotePath=false diff --name-only $rbase...$hash 2>/dev/null)
+[ -z "$changed" ] && [ -n "$rbase" ] && git -C $repo rev-parse -q --verify "$rbase^{commit}" >/dev/null && changed=$(git -C $repo -c core.quotePath=false diff --no-renames --name-only $rbase...$hash 2>/dev/null)
 [ -z "$changed" ] && { echo "FAIL no change against $base to verify: pass --base <main before the merge>"; exit 1; }
 nf=$(mktemp); needed "$changed" > $nf; trap 'rm -f $nf' EXIT
 python3 -I - $receipt "$tree" "$hash" $nf <<'EOF'

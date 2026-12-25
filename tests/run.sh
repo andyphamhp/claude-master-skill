@@ -790,6 +790,29 @@ git -C $gq branch -q -f main HEAD; echo '{}' > $gq/package.json; git -C $gq add 
 printf 'web/*\ttrue web-suite\tweb\n' > $gq.map
 out=$(MASTER_STATE_DIR=$ge $skill/gates.sh run $gq it --map $gq.map --out $ge --no-heavy --base main); check "gates: a changed root config runs the mapped commands" '[[ $out == "gates ok it @"*" (1 commands)"* ]]'
 rm -rf "${gq:?}" "${gq:?}.map"
+# review 3: a moved file counts at its old path too (rename detection hid it: "gates ok (0 commands)"), so do a deleted file,
+# a mode-only change and a Vietnamese name with spaces
+gr=$(mktemp -d); git -C $gr init -q -b main; grc() { git -C $gr add -A; git -C $gr -c user.email=a@b -c user.name=a commit -qm "$1"; }
+mkdir -p $gr/fixtures $gr/other; seq 1 40 > $gr/fixtures/a.json; echo b > $gr/fixtures/b.json; echo r > $gr/fixtures/r.sh; echo v > "$gr/fixtures/Báo giá mới.json"; echo k > $gr/other/keep; grc base
+gro=$(mktemp -d); printf 'fixtures/*\ttrue fx\tfixtures\n' > $gro/map.tsv
+grrun() { out=$(MASTER_STATE_DIR=$gro $skill/gates.sh run $gr it --map $gro/map.tsv --out $gro --no-heavy --fresh --base main); [[ $out == "gates ok it @"*"(1 commands"* ]]; }
+grnew() { git -C $gr checkout -q -B it main; }
+grnew; git -C $gr mv fixtures/a.json other/a.json; grc mv
+check "gates: a file moved out of a mapped folder runs its command" 'grrun'
+printf '{"item":"it","tree":"%s","commands":[]}\n' $(git -C $gr rev-parse 'HEAD^{tree}') > $gro/empty.json
+out=$($skill/gates.sh verify $gro/empty.json $gr $(git -C $gr rev-parse HEAD) --map $gro/map.tsv --base main); check "gates: verify sees the moved file's old path" '[[ $out == *"gate not run: true fx"* ]]'
+grnew; git -C $gr rm -q fixtures/b.json; grc del; check "gates: a deleted file runs its command" 'grrun'
+grnew; chmod +x $gr/fixtures/r.sh; grc mode; check "gates: a mode-only change runs its command" 'grrun'
+grnew; echo w >> "$gr/fixtures/Báo giá mới.json"; grc vn; check "gates: a Vietnamese name with spaces runs its command" 'grrun'
+printf '# B\nFiles: other/*\n' > $gro/2026-12-25-it.md; printf '<!-- job 20991231-000000 · verdict ok -->\n' > $gro/it.review.md; printf 'evidence: none (test)\n' > $gro/it.done.md
+grdone() { out=$($skill/done-check.sh $gr it $(git -C $gr rev-parse HEAD) --briefs $gro --base main 2>&1); }
+grnew; git -C $gr mv fixtures/a.json other/a.json; grc mv; grdone
+check "done-check: a file moved out of a folder the brief does not allow is reported" '[[ $out == *"outside the brief"*"fixtures/a.json"* ]]'
+grnew; echo w > "$gr/other/Báo giá mới.txt"; grc vn; grdone
+check "done-check: a Vietnamese name inside the brief's Files passes" '[[ $out == "done-check ok it @"* ]]'
+echo m > $gr/other/m.txt; grc "Master: note"; grdone
+check "done-check: the same name read commit by commit" '[[ $out == "done-check ok it @"* ]]'
+rm -rf "${gr:?}" "${gro:?}"
 rm -rf "${ge:?}"
 rmb=$(git -C $rr rev-parse master); git -C $rr checkout -q master; git -C $rr merge -q --ff-only it
 out=$($skill/gates.sh run $rr it --map $rb/map.tsv --out $rb/after --no-heavy); rc=$?; check "gates: a run on main after landing is refused" '[ $rc = 1 ] && [[ $out == *"no change against master"* ]]'
