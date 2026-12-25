@@ -16,7 +16,10 @@
 #     xcuserdata, dist-demo, .wrangler, fitting-pictures, fp-pictures, viewer3d, *.pyc, .DS_Store, *.tsbuildinfo; 16/12: release
 #     .work and xcuserdata refused 11 times; 19/12 disk full: 17 landed worktrees kept only for the web build outputs); the ignored paths are the
 #     ones that match a rule (--ignored=matching), not a folder git folds them into; anything else (test inputs, evidence, DXF work files) keeps the worktree;
-#   - no live process has its working directory inside it (a session or server still using it).
+#   - no live process has its working directory inside it (a session or server still using it);
+#   - evidence pictures (ignored png / jpg / pdf / webp / gif under docs/evidence, kept in R2 since 25/12) go only when the main
+#     checkout's "tools/evidence.sh pending" says each one is in the worktree's docs/evidence/R2-INDEX.tsv with this content; a
+#     folder name on the disposable list does not cover them.
 # --sweep also keeps (review: a sweep removed a freshly made clean worktree, HEAD = main, e.g. one made for a queued item or another
 # session's on the shared Mac):
 #   - a worktree with no commits of its own: its HEAD reflog has no commit / merge / rebase / cherry-pick / pull entry, so "in main"
@@ -46,7 +49,7 @@ cwds=$(lsof -a -u $USER -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | sort -u)
 
 # why a worktree must stay, or nothing when it may go. $1 = worktree, $2 = repo (main checkout)
 why_keep() {
-  local wt=$1 rp=$2 h b ok ign p part bad=()
+  local wt=$1 rp=$2 h b ok ign p part bad=() pics=0 out
   [ "${wt:A}" = "${rp:A}" ] && { echo "main checkout"; return; }
   git -C $rp worktree list --porcelain | awk -v w="$wt" '$1=="worktree" {cur=$2} $1=="locked" && cur==w {f=1} END {exit !f}' && { echo "locked"; return; }
   h=$(git -C $wt rev-parse -q --verify HEAD 2>/dev/null) || { echo "no HEAD"; return; }
@@ -62,12 +65,17 @@ why_keep() {
     git -C $wt reflog --format=%gs HEAD 2>/dev/null | grep -qE '^(commit|merge|rebase|cherry-pick|pull)' || { echo "no commits of its own (empty or just made)"; return; }
   fi
   [ -n "$(git -C $wt status --porcelain --untracked-files=all 2>/dev/null)" ] && { echo "uncommitted or untracked files"; return; }
-  for ign in ${(f)"$(git -C $wt status --porcelain --ignored=matching --untracked-files=all 2>/dev/null | sed -n 's/^!! //p')"}; do
-    p=${ign%/}; ok=0
+  for ign in ${(f)"$(git -C $wt -c core.quotePath=false status --porcelain --ignored=matching --untracked-files=all 2>/dev/null | sed -n 's/^!! //p')"}; do
+    p=${${ign#\"}%\"}; p=${p%/}; ok=0
+    # before the disposable names: a picture in docs/evidence/x/fp-pictures/ is evidence too
+    [[ -f $rp/tools/evidence.sh && $p == docs/evidence/* && ${(L)p} == *.(png|jpg|jpeg|pdf|webp|gif) ]] && { pics=1; continue; }
     for part in ${(s:/:)p}; do [[ $part =~ $disp ]] && { ok=1; break; }; done
     [ $ok = 1 ] || bad+=($p)
   done
   [ ${#bad} -gt 0 ] && { echo "ignored files kept: ${(j:, :)${bad[1,3]}}$([ ${#bad} -gt 3 ] && echo ", …")"; return; }
+  if [ $pics = 1 ]; then
+    out=$(EVIDENCE_REPO=$wt sh $rp/tools/evidence.sh pending 2>&1) || { echo "evidence pictures not pushed to R2 (tools/evidence.sh push): ${${(f)out}[1]}"; return; }
+  fi
   print -r -- "$cwds" | awk -v w="$wt" '$0 == w || index($0, w "/") == 1 {f=1} END {exit !f}' && { echo "a live process works in it"; return; }
 }
 main_of() { local c; c=$(git -C $1 rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1; c=${c:A}; [[ ${c:t} = .git ]] && echo ${c:h} || echo $c; }

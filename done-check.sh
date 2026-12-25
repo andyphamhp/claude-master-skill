@@ -20,7 +20,8 @@
 #      it: after the "head <hash>" it names, or else after the review file's own time
 #   3. gates: with --map, the receipt verifies for <hash> (gates.sh verify); reused passes are printed under the ok line
 #   4. done file <item>.done.md exists; every "evidence: <path>[, <path>…]" line names files that exist ("evidence: none (<why>)" is allowed);
-#      at least one evidence line
+#      at least one evidence line. A picture under docs/evidence that is not on this disk counts when docs/evidence/R2-INDEX.tsv
+#      lists it (or files below that folder); where the checkout has tools/evidence.sh, no picture in it may be unpushed
 #   5. the checkout is clean (git status --porcelain)
 #   6. <hash> is on origin/<main> (18-19/12: ota-404 and ring-split-reason were deployed from a branch not on main, and a later
 #      deploy from main would have removed the fix; 19/12: commits left unpushed on the main checkout). The session lands
@@ -151,6 +152,12 @@ if [ -n "$map" ]; then
 fi
 
 # 4. done file and evidence
+# $1 = path from the repo root: a picture, or a folder of pictures, listed in the R2 index
+in_r2() { local k=${1%/}; [[ $k == docs/evidence/?* && -f $repo/docs/evidence/R2-INDEX.tsv ]] || return 1
+  k=${k#docs/evidence/} awk -F'\t' 'NR > 1 && ($1 == ENVIRON["k"] || index($1, ENVIRON["k"] "/") == 1) {f=1; exit} END {exit !f}' $repo/docs/evidence/R2-INDEX.tsv; }
+if [ -f $repo/tools/evidence.sh ]; then
+  out=$(sh $repo/tools/evidence.sh pending 2>&1) || fails+=("FAIL pictures not pushed to R2 (tools/evidence.sh push): ${${(f)out}[1]} (${${(f)out}[-1]})")
+fi
 df=$briefs/$item.done.md
 if [ ! -f $df ]; then fails+=("FAIL no done file ${df:t}")
 else
@@ -166,7 +173,7 @@ else
       # a bare name after a path is in that path's folder (19/12: "<dir>/fp-compare.md, numbers.json"), never a same-named top file
       if [[ $q == /* ]]; then ps+=("$q"); elif [[ $q != */* && -n $edir ]]; then ps+=("$edir/$q"); else ps+=("$repo/$q"); fi
       [[ $q == */* ]] && edir=${ps[-1]%/*}; done; }
-    for q in $ps; do [ -e "$q" ] || fails+=("FAIL evidence missing: ${q#$repo/}"); done
+    for q in $ps; do [ -e "$q" ] || in_r2 "${q#$repo/}" || fails+=("FAIL evidence missing: ${q#$repo/}"); done
   done
 fi
 
