@@ -230,7 +230,7 @@ check() {
       elif [ -f $st/prompt-$sname.miss ]; then   # absent on two checks in a row: cleared (timed to the first of the two)
         [ -f $st/asked-$sname ] && perf_event prompt-cleared $sname "$(( $(cat $st/prompt-$sname.miss) - $(cat $st/asked-$sname) ))s"
         rm -f $st/prompt-$sname $st/prompt-$sname.miss $st/asked-$sname
-      elif [ -f $st/asked-$sname ]; then date +%s > $st/prompt-$sname.miss; fi   # one blip (a redraw, a failed hardcopy) is not a clear
+      elif [ -f $st/asked-$sname ] || [ -f $st/prompt-$sname ]; then date +%s > $st/prompt-$sname.miss; fi   # one blip (a redraw, a failed hardcopy) is not a clear
     done < $dir/windows.log
   fi
   new=$(echo -n "$new" | sort)

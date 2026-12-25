@@ -18,6 +18,7 @@
 #   a failure drops the earlier pass; a path that is not in the commit, a hidden (assume-unchanged / skip-worktree) file or a
 #   tree a command has changed = run. The receipt says "reused from <item> @<hash>, <time>". --fresh runs everything.
 #   Ignored files (.env, node_modules) are not part of the content: after changing one by hand, pass --fresh.
+# A changed top-level file (not *.md) also runs every command that has a third column: no folder glob names it.
 #   engine-ts/*	cd engine-ts && npx vitest run
 #   ios/*	xcodebuild test -scheme App -destination 'platform=iOS Simulator,name=gates'
 # run: refuses a tree with uncommitted changes; runs every command whose glob matches a file changed in <base>...HEAD (each through
@@ -54,10 +55,13 @@ pat() { local g=${1//\*\*\//(*\/|)}; echo $g; }
 
 # the rules the map gives for a list of changed paths: one command per line, each once, in map order
 needed() {
-  local changed=$1 glob command deps f seen=()
+  local changed=$1 glob command deps f seen=() root=0
+  # a root file except *.md is an input of every command with a third column (as in key_of), and no folder glob names it
+  for f in ${(f)changed}; do [[ $f == */* || $f == *.md ]] || root=1; done
   while IFS=$'\t' read -r glob command deps; do
     [[ -z $glob || $glob == \#* || -z $command ]] && continue
     (( ${seen[(Ie)$command]} )) && continue
+    (( root )) && [ -n "$deps" ] && { seen+=("$command"); continue; }
     for f in ${(f)changed}; do
       if [[ $glob == '*' || $f == ${~$(pat $glob)} ]]; then seen+=("$command"); break; fi
     done
@@ -87,7 +91,7 @@ key_of() {
       src+="$entry"$'\n'
     done
     src+=$(git -C $repo ls-tree --full-tree $head | awk -F'\t' '$1 ~ / blob / && $2 !~ /\.md$/') || return 1
-    src+=$'\n'$(git -C $repo ls-tree -r --full-tree $head | awk -F'\t' '{ n = $2; sub(/.*\//, "", n) }
+    src+=$'\n'$(git -C $repo ls-tree -r --full-tree $head | sed 's/"$//' | awk -F'\t' '{ n = $2; sub(/.*\//, "", n) }
       n ~ /^(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|Podfile\.lock|Package\.resolved|Cargo\.lock|Gemfile\.lock|go\.sum|poetry\.lock|uv\.lock|composer\.lock|requirements.*\.txt)$/') || return 1
   fi
   print -r -- "v1"$'\n'"$gd"$'\n'"$command"$'\n'"$nv"$'\n'"$src" | shasum -a 256 | cut -c1-64
@@ -100,7 +104,7 @@ if [ $cmd = run ]; then
   head=$(git -C $repo rev-parse HEAD) || exit 2
   tree=$(git -C $repo rev-parse 'HEAD^{tree}')
   base_of $repo
-  changed=$(git -C $repo diff --name-only $base...HEAD 2>/dev/null)
+  changed=$(git -C $repo -c core.quotePath=false diff --name-only $base...HEAD 2>/dev/null)
   # nothing changed against the base = the wrong base, or a run on main after landing (the gates would run nothing)
   [ -z "$changed" ] && { echo "gates FAIL $item: no change against $base (run on the item's branch before it lands, or pass --base <main before the merge>)"; exit 1; }
   cmds=$(needed "$changed")
@@ -163,9 +167,9 @@ tree=$(git -C $repo rev-parse "$hash^{tree}" 2>/dev/null) || { echo "FAIL unknow
 base_of $repo
 [ -z "${pos[4]}" ] || true
 rbase=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("base",""))' $receipt 2>/dev/null)
-changed=$(git -C $repo diff --name-only $base...$hash 2>/dev/null)
+changed=$(git -C $repo -c core.quotePath=false diff --name-only $base...$hash 2>/dev/null)
 # on main after landing, main...hash is empty: then judge by the receipt's own base
-[ -z "$changed" ] && [ -n "$rbase" ] && git -C $repo rev-parse -q --verify "$rbase^{commit}" >/dev/null && changed=$(git -C $repo diff --name-only $rbase...$hash 2>/dev/null)
+[ -z "$changed" ] && [ -n "$rbase" ] && git -C $repo rev-parse -q --verify "$rbase^{commit}" >/dev/null && changed=$(git -C $repo -c core.quotePath=false diff --name-only $rbase...$hash 2>/dev/null)
 [ -z "$changed" ] && { echo "FAIL no change against $base to verify: pass --base <main before the merge>"; exit 1; }
 nf=$(mktemp); needed "$changed" > $nf; trap 'rm -f $nf' EXIT
 python3 -I - $receipt "$tree" "$hash" $nf <<'EOF'

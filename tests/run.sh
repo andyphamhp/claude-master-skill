@@ -716,7 +716,7 @@ check "reuse: a receipt older than 7 days → runs" 'ran'
 mkdir -p $kb/bin; printf '#!/bin/sh\necho v0.0.1\n' > $kb/bin/node; chmod +x $kb/bin/node
 op=$PATH; PATH=$kb/bin:$PATH; check "reuse: another node version → runs" 'ran'; PATH=$op
 printf 'engine/*\t%s\n' $kcmd > $km; kg; check "reuse: a map without third column runs every time" 'ran'
-printf 'engine/*\t%s\nnone/*\ttrue\tengine\n' $kcmd > $km; kg; check "reuse: a row without deps in a 3-column map → whole tree" 'reused'
+printf 'engine/*\t%s\nnone/*\ttrue\t-\n' $kcmd > $km; kg; check "reuse: a row without deps in a 3-column map → whole tree" 'reused'
 echo c > $kr/docs/n.md; kc "it: docs 2"; check "reuse: whole tree: a docs commit → runs" 'ran'
 printf 'engine/*\t%s\t-\n' $kcmd > $km; kg; check "reuse: deps \"-\" → never reused" 'ran'
 printf 'engine/*\t%s\tengine nope\n' $kcmd > $km; kg; check "reuse: a dependency path that does not exist → runs" 'ran'
@@ -727,6 +727,15 @@ git -C $kr checkout -q -- engine/a.ts
 printf 'engine/*\ttrue eng\tengine\n' > $km; kg; kg
 printf 'commit x\nevidence: none (test)\n' > $kb/it.done.md; printf '# B\nFiles: *\n' > $kb/2026-12-25-it.md; printf '<!-- review · verdict ok -->\n' > $kb/it.review.md
 out=$($skill/done-check.sh $kr it $(git -C $kr rev-parse HEAD) --briefs $kb --map $km 2>&1); check "reuse: done-check accepts and prints the reused line" '[[ $out == "done-check ok it @"*"reused from it @"* ]]'
+# the launcher keeps the master's Claude account (config dir): set → passed on after the CLAUDE* unset, not set → not invented
+cl=$(mktemp -d); mkdir $cl/bin; printf '#!/bin/sh\nexit 0\n' > $cl/bin/open; chmod +x $cl/bin/open
+cfg_open() { MASTER_STATE_DIR=$cl MASTER_OPEN=$cl/bin/open MASTER_START_WAIT=1 MASTER_SHARED_REPO=1 MASTER_PERF="90 50 4000" "$@" $skill/open-session.sh probe-cfg-$$ sonnet briefs/x.md $cl probe-master >/dev/null 2>&1; }
+cfg_open env CLAUDE_CONFIG_DIR="$cl/acc two"
+check "launcher: CLAUDE_CONFIG_DIR is passed on after the unset" '[ "$(sed -n "/^unset -m/,\$p" $cl/launch-probe-cfg-$$.sh | grep -c "^export CLAUDE_CONFIG_DIR=")" = 1 ] && [ "$(eval "$(grep "^export CLAUDE_CONFIG_DIR=" $cl/launch-probe-cfg-$$.sh)"; print -r -- $CLAUDE_CONFIG_DIR)" = "$cl/acc two" ]'
+cfg_open env -u CLAUDE_CONFIG_DIR
+check "launcher: no CLAUDE_CONFIG_DIR → none invented" '[ -f $cl/launch-probe-cfg-$$.sh ] && ! grep -q "CLAUDE_CONFIG_DIR=" $cl/launch-probe-cfg-$$.sh'
+check "launcher: the config dir used is logged, path only" 'grep -q "	opened-config	probe-cfg-$$	$cl/acc two$" $cl/perf/events.log && grep -q "	opened-config	probe-cfg-$$	default$" $cl/perf/events.log'
+rm -rf "${cl:?}"
 check "reuse: gates writes gate-reused events" 'grep -q "	gate-reused	" $tmp/perf/events.log'
 rm -rf $kr $kb
 
@@ -771,6 +780,16 @@ check "gates: a base that does not exist is refused" '[ $rc = 2 ] && [[ $out == 
 out=$($skill/gates.sh run $rr it --map $rb/map.tsv --out $rb --no-heavy); check "gates: master repo found by itself; src/**/*.ts matches src/a.ts" '[[ $out == "gates ok it @"*" (1 commands)"* ]]'
 ge=$(mktemp -d); out=$(MASTER_ITEM=other-item MASTER_STATE_DIR=$ge $skill/gates.sh run $rr it --map $rb/map.tsv --out $ge --fresh)
 check "gates: its heavy jobs are logged under the item it was run for" 'grep -q "	heavy-end	.* item=it " $ge/perf/events.log'
+# review 2: a non-ASCII file name still matches its folder; with a third column a changed root file (not *.md) runs every command
+gq=$(mktemp -d); git -C $gq init -q -b main; git -C $gq -c user.email=a@b -c user.name=a commit -q --allow-empty -m base
+git -C $gq checkout -q -b it; mkdir $gq/web; echo x > "$gq/web/Báo giá.txt"; git -C $gq add -A; git -C $gq -c user.email=a@b -c user.name=a commit -qm vi
+printf 'web/*\ttrue web-suite\n' > $gq.map
+out=$(MASTER_STATE_DIR=$ge $skill/gates.sh run $gq it --map $gq.map --out $ge --no-heavy --base main); check "gates: a Vietnamese file name matches its folder" '[[ $out == "gates ok it @"*" (1 commands)"* ]]'
+out=$(MASTER_STATE_DIR=$ge $skill/gates.sh verify $ge/it.gates.json $gq $(git -C $gq rev-parse HEAD) --map $gq.map --base main); check "gates: verify reads the same names" '[[ $out == "gates verified it @"* ]]'
+git -C $gq branch -q -f main HEAD; echo '{}' > $gq/package.json; git -C $gq add -A; git -C $gq -c user.email=a@b -c user.name=a commit -qm root
+printf 'web/*\ttrue web-suite\tweb\n' > $gq.map
+out=$(MASTER_STATE_DIR=$ge $skill/gates.sh run $gq it --map $gq.map --out $ge --no-heavy --base main); check "gates: a changed root config runs the mapped commands" '[[ $out == "gates ok it @"*" (1 commands)"* ]]'
+rm -rf "${gq:?}" "${gq:?}.map"
 rm -rf "${ge:?}"
 rmb=$(git -C $rr rev-parse master); git -C $rr checkout -q master; git -C $rr merge -q --ff-only it
 out=$($skill/gates.sh run $rr it --map $rb/map.tsv --out $rb/after --no-heavy); rc=$?; check "gates: a run on main after landing is refused" '[ $rc = 1 ] && [[ $out == *"no change against master"* ]]'
@@ -1119,6 +1138,8 @@ printf 'echo Do you want to proceed?\nDo you want to proceed?\nran fine\nmore ou
 out=$($w prompt-mA --once); check "watch prompt: the phrase as tool output with no menu → no PROMPT" '[ -z "$out" ]'
 printf 'cat y\n\nDo you want to make this edit to z?\n\xe2\x9d\xaf 1. Yes\n  2. No\n' > $tmp/screen-fixture
 out=$($w prompt-mA --once); check "watch prompt: an edit prompt with its menu wakes" '[ "$out" = "PROMPT $np Do you want to make this edit to z?" ]'
+rm -f $tmp/watch-prompt-mA/asked-*; printf 'all done\n' > $tmp/screen-fixture; $w prompt-mA --once >/dev/null; $w prompt-mA --once >/dev/null
+check "watch prompt: a prompt recorded by the old watch (no asked- file) is cleared too" '[ -z "$(print -l $tmp/watch-prompt-mA/prompt-*(N))" ]'
 printf 'Do you want to proceed?\n\xe2\x9d\xaf 1. Yes\n  2. No\n\n> \n  ? for shortcuts\n' > $tmp/screen-fixture
 out=$($w prompt-mA --once); check "watch prompt: a quoted menu above an idle input box → no PROMPT" '[ -z "$out" ]'
 printf 'Do you want to proceed?\no\2401. Yes\n  2. No\n' > $tmp/screen-fixture

@@ -2,6 +2,7 @@
 # schuco gate map for ~/.claude/skills/master/gates.sh. Columns (tab): <glob of changed paths> <command> <paths the result depends on>
 # A command runs when a changed file matches any of its globs ("*" also crosses "/"). Each command's globs are exactly the paths
 # of its third column, so a change to anything it reads runs it. One row without a third column would make it the whole tree.
+# A changed file in the repo root (not *.md) runs every command: no folder glob names it.
 # Third column: every tracked path the command reads; gates.sh adds the root files except *.md (no suite reads a root .md)
 # and every lockfile. "-" = never reuse.
 # Ignored inputs (tools/cad-import/work, the venv, node_modules, the FP drive) are not part of a reused result: use --fresh after changing one.

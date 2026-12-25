@@ -119,6 +119,8 @@ cd ${(q)repo} || exit 1
 # Push and land-before-deploy are in it too: 15-19/12 a session deployed from a branch never landed on main, others left commits
 # unpushed (done-check now FAILs both).
 unset -m 'CLAUDE*'
+# keep only the master's Claude account (two-account machine); a Terminal window does not inherit env, so the value is written here
+${CLAUDE_CONFIG_DIR:+export CLAUDE_CONFIG_DIR=${(q)CLAUDE_CONFIG_DIR}}
 # heavy.sh's project for every job of this session, also one started from a scratch folder with no git repo.
 export MASTER_PROJECT=${(q)${proj:t:l}}
 # the item of every job of this session, for the tracking log
@@ -131,6 +133,7 @@ node -v >/dev/null 2>&1 || { nv=(\$HOME/.nvm/versions/node/*/bin(N/nOn[1])); [ -
 exec claude -n $name --model $model --permission-mode bypassPermissions --autocompact ${MASTER_AUTOCOMPACT:-200k} --settings ${(q)${0:A:h}}/session-settings.json 'Đọc và làm theo $brief . Cần hỏi gì thì hỏi master (SendMessage tới "$master"), không hỏi Andy. Câu hỏi thuộc phần việc của session khác (file nó giữ, xem board Sessions) → dùng ListAgents tìm session theo tên trên board rồi SendMessage hỏi thẳng nó, báo master một dòng. Không sửa file session khác đang giữ. Máy dùng chung: mọi full test suite, xcodebuild / simulator, build bundle, headless Chrome và script Python / node chạy nhiều tiến trình PHẢI chạy qua ~/.claude/skills/master/heavy.sh <lệnh> (tối đa ${MASTER_HEAVY_SLOTS:-2} job nặng cả máy), mỗi lần một job, không tự chạy song song; test lẻ một file thì chạy thẳng. Không bao giờ pkill / killall theo tên hay pattern: chỉ kill đúng pid của tiến trình chính mình đã mở. Commit xong thì push ngay (nhánh của mình lên origin). Test ít lại, không bỏ gate: đang làm thì chỉ chạy test đúng file / liên quan; full suite một lần trên đúng head sẽ land, chạy lại chỉ khi merge mang code vào; commit chỉ có docs / evidence thì không chạy. Đổi file bằng công cụ Edit / Write, logic dài thì ghi thành file script, mỗi lệnh shell ngắn, một việc (lệnh gộp heredoc sửa file, ngoặc lồng và nhiều lần chạy bị hỏi quyền rồi treo); lệnh bị từ chối thì không gửi lại. Trước mọi deploy: land lên main trước (rebase lên origin/main, fast-forward, push; không bao giờ --force), không deploy từ nhánh chưa có trên main. Xong thì báo master.'
 EOF
 chmod +x $launcher
+perf_event opened-config $name "${CLAUDE_CONFIG_DIR:-default}"
 wait_claude() {
   line=""
   for i in {1..${MASTER_START_WAIT:-30}}; do
