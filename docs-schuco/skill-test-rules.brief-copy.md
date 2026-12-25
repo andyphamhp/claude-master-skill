@@ -1,0 +1,29 @@
+# skill-test-rules: the master skill runs fewer tests without dropping a gate
+
+Ledger: none (tooling). Andy 25/12 11:11, after pasting the five steps: "Vậy sẽ cần update skill master đúng không ?" The five steps: 1. while working, test only what was changed, the full suites run before going live; 2. make the slowest files fast, no test dropped (item test-speed, NOT here); 3. do not run again what already passed on the same source; 4. two items ready together that do not touch each other share one full test; 5. browser walks only when the part they cover changed.
+Model: sonnet; review: opus. Written 25/12 by schuco-lead. P1.
+Repo: the skill ~/.claude/skills/master (private repo, main a57c5ba, LIVE for every running session of schuco, iTek and Ultra). Work only in this worktree, never edit the live folder; the landing is one fast-forward at the end, after my "land".
+
+Do:
+1. SKILL.md (part "Brief" and "Check the report"), ref/sessions.md §heavy, and the launch prompt of open-session.sh: the rule of step 1 in at most 3 lines: named or related tests while working; full suites once on the exact head that lands, again only when a merge brings code; never on a commit of docs or evidence only. Step 4 in 2 lines: when two items may share a landing (no shared file, no shared rule, each reviewed by itself; if the shared run fails they are tested apart). Keep the part of SKILL.md above the compaction mark under 12,000 characters.
+2. "Already passed" (step 3) in gates.sh run: for each command of the map, a pass is reused when this machine holds a receipt of the same command on the same content. Content = git tree hashes of the paths the command depends on (a third, optional column of the gate map; without it: the whole tree), plus node version and lockfiles. Only a committed, clean tree counts; only exit 0 is reused; a receipt has a maximum age (7 days) and names its source run in the new receipt ("reused from <item> @<hash>, <time>"); --fresh runs everything. done-check.sh and gates.sh verify accept a reused line and print it. Any doubt = run.
+3. Step 5: the map may name browser walks / replays as commands with their globs, so they run only when a matching file changed. No new mechanism if the globs already do it: say so.
+4. A first gate map for schuco as a file in docs/briefs/skill-test-rules.gate-map.tsv (engine, web, backend suites, tsc, sweep, upload replays, each with globs and its dependency paths). schuco has no map today. Check it against the last 15 landings on main: for each, which commands would have run, and is any suite missing that later turned out red? I put it into the profile, not you.
+5. perf-report.sh: one line a day with the number of full suites, their hours, and how many were reused, so that we can measure the effect (24 h to 25/12 11:10: tests 24.1 h, 393 runs; queue waits about 25 h).
+Must hold: a red suite can never be reported green; a changed test, fixture, config or lockfile always runs again; iTek and Ultra keep today's behaviour when their map has no third column; heavy.sh limits stay as they are.
+Red tests first in tests/run.sh (temporary repos): same content → reused; one byte changed in a dependency, a test, a fixture, the lockfile → runs; dirty tree → refused; failed run → never reused; old receipt → runs; map without third column.
+Files: SKILL.md, ref/sessions.md, ref/scripts.md, ref/history.md, gates.sh, done-check.sh, open-session.sh, perf-report.sh, perf-event.sh, tests/** (skill repo); in schuco only docs/briefs/skill-test-rules* (write them in this worktree under docs-schuco/ and tell me; I copy them)
+Must not touch: state/, profiles of any project, heavy.sh slot logic, the live folder.
+Gates: tests/run.sh green (through heavy.sh if it takes over a minute); review by an opus reviewer on the subscription (`env -u ANTHROPIC_API_KEY`; schuco's tools/review-runner/review.sh if it accepts another repo, else say how you did it), at most 3 runs; three failed rounds on one check: stop and report.
+Commits without attribution lines; push the branch, never --force; not to main before schuco-lead writes "land".
+Report: SendMessage schuco-lead "done: skill-test-rules" in at most 12 lines with hash, test count, review verdict and the table of the 15 landings in one line. Hỏi master (schuco-lead) khi không đủ để quyết, không hỏi Andy.
+
+Added 25/12 11:15, Andy: "Skill master vẫn cần tracking log, để có thể tối ưu tiếp". Point 5 becomes a full part:
+5. Tracking log. state/perf/events.log exists (heavy-start / heavy-end: label cut at 60 characters, wait, seconds, exit), and it cannot answer today: which project and item, which kind of work, how much was reused. Extend it, old lines stay readable:
+ - each heavy job: project, item (session name), kind (full suite / related tests / typecheck / build / sweep / replay / browser / other), wait s, run s, exit, workers, load at start; a reused pass is a line of its own with the seconds saved;
+ - each session: opened, closed, model, item, number of reviews; each landing: item, from done report to live;
+ - no command arguments beyond a short label, no file content, no secrets, no customer names;
+ - perf-report.sh <days>: per project and kind: runs, hours, waiting hours, failed, reused, hours saved; the 10 most expensive items; stalls; compared with the days before; and "Suggestions:" from the numbers. One line of it is printed at each checkpoint (checkpoint.sh) so that master sees a trend without asking.
+ - growth: say how large the log gets in a month; old months are compressed, never deleted by the script.
+ Baseline to compare with: the 24 h up to 25/12 11:10 (tests 24.1 h in 393 runs, replays / browser 9.6 h in 129, sweeps and other 8.0 h, typecheck / build 1.7 h; queue about 25 h; six stalls on 25/12).
+ Logging never changes the output or exit code of a job, and a full disk or a locked file never stops one.
