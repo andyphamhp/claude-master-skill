@@ -122,7 +122,7 @@ if [ $cmd = run ]; then
       fi
     fi
     t0=$(date +%s)
-    if [ $heavy = 1 ]; then (cd $repo && $skill/heavy.sh zsh -c "$c") >/dev/null 2>&1; else (cd $repo && zsh -c "$c") >/dev/null 2>&1; fi
+    if [ $heavy = 1 ]; then (cd $repo && MASTER_ITEM=$item $skill/heavy.sh zsh -c "$c") >/dev/null 2>&1; else (cd $repo && zsh -c "$c") >/dev/null 2>&1; fi
     rc=$?
     secs=$(( $(date +%s) - t0 ))
     printf '%s\t%s\t\t%s\n' $rc $secs "$c" >> $rows

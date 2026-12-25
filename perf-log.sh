@@ -104,19 +104,17 @@ printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t
 # CPU hogs: a process above ${MASTER_PERF_HOG:-150}% is traced up its parents to the `claude -n <name>` session (or "none") that started
 # it, so the report says WHICH session caused the load (04/12 19:38: java at 594 % and load 201, owner unknown afterwards).
 # Costs nothing unless a hog exists (one ps call per parent step, at most 15).
-if [ -z "$MASTER_PERF_FAKE_PS" ]; then
-  print -r -- "$psout" | awk -v lim=${MASTER_PERF_HOG:-150} '$2+0 > lim { n=$0; sub(/^ *[0-9]+ +[0-9.]+ +[0-9]+ +/,"",n); sub(/.*\//,"",n); gsub(/[ \t]/,"_",n); print $1, $2, n }' | head -3 |
-  while read hpid hcpu hname; do
-    owner=none; p=$hpid
-    for i in {1..15}; do
-      p=$(ps -o ppid= -p $p 2>/dev/null | tr -d ' '); [ -z "$p" ] || [ "$p" -le 1 ] && break
-      c=$(ps -o command= -p $p 2>/dev/null); [[ $c == *"claude -n "* ]] && { owner=${${c#*claude -n }%% *}; break; }
-    done
-    args=$(ps -o command= -p $hpid 2>/dev/null | cut -c1-120 | tr '\t' ' ')
-    [ -z "$args" ] && args="$hname (ended before the trace)"
-    printf '%s\thog\t%s\t%s%% pid %s: %s\n' $ts $owner $hcpu $hpid "$args" >> $P/events.log
+print -r -- "$psout" | awk -v lim=${MASTER_PERF_HOG:-150} '$2+0 > lim { print $1, $2 }' | head -3 |
+while read hpid hcpu; do
+  owner=none; p=$hpid
+  for i in {1..15}; do
+    p=$(ps -o ppid= -p $p 2>/dev/null | tr -d ' '); [ -z "$p" ] || [ "$p" -le 1 ] && break
+    c=$(ps -o command= -p $p 2>/dev/null); [[ $c == *"claude -n "* ]] && { owner=${${c#*claude -n }%% *}; break; }
   done
-fi
+  # the process name only (ucomm: the kernel's name, not argv[0]): a command line can hold a token or a customer's name
+  hname=$(ps -o ucomm= -p $hpid 2>/dev/null | sed 's/ *$//'); hname=${hname// /_}
+  printf '%s\thog\t%s\t%s%% pid %s: %s\n' $ts $owner $hcpu $hpid "${hname:-ended before the trace}" >> $P/events.log
+done
 
 # new macOS diagnostic reports since the last run (first run only seeds the marker)
 marker=$P/.last-diag
@@ -133,13 +131,25 @@ ev=$P/events.log
 if [ -f $ev ] && [ ! -f $P/.events-pruned-$day ]; then
   cutoff=$(date -r $(( now - ${MASTER_PERF_KEEP_DAYS:-30} * 86400 )) +%F)
   # lines start with an ISO timestamp, so a string compare on the date part is a date compare; lines without one are kept
-  # old lines are never deleted: they move to events-<YYYY-MM>.log.gz (gzip members are appended). The log is replaced only
-  # when every one of them was compressed.
-  awk -F'\t' -v c="$cutoff" -v p="$P" '
+  # old lines are never deleted: they move to events-<YYYY-MM>.log.gz (gzip members are appended; an old hog line loses the
+  # command it used to hold). Every month is built beside its archive first: the archives and the log are replaced only when
+  # all of them worked, so a failed run leaves no line twice.
+  n=$ev.new; rm -f $n $n.*(N); : > $n
+  if awk -F'\t' -v OFS='\t' -v c="$cutoff" -v n="$n" '
     { d=substr($1,1,10)
-      if (d ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ && d < c) { z="gzip -c >> \"" p "/events-" substr(d,1,7) ".log.gz\""; print | z; used[z]=1; next }
-      print }
-    END { for (z in used) if (close(z) != 0) exit 1 }' $ev > $ev.new && mv $ev.new $ev || rm -f $ev.new
+      if (d ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ && d < c) { if ($2 == "hog") sub(/:.*/, "", $4); print > (n "." substr(d,1,7)); next }
+      print > n }' $ev; then
+    ok=1
+    for f in $n.*(N); do
+      z=$P/events-${f#$n.}.log.gz
+      { [ ! -e $z ] || cp -p $z $f.gz; } && gzip -c $f >> $f.gz || { ok=0; break; }
+    done
+    if (( ok )); then
+      for f in $n.<->-<->(N); do mv -f $f.gz $P/events-${f#$n.}.log.gz || ok=0; done
+      (( ok )) && mv $n $ev
+    fi
+  fi
+  rm -f $n $n.*(N)
   rm -f $P/.events-pruned-*(N); touch $P/.events-pruned-$day
 fi
 exit 0

@@ -268,7 +268,11 @@ for c in 'zsh -c cd engine-ts && npx vitest run=suite|vitest run' 'npm test=suit
          'npx tsc --noEmit=typecheck|tsc' 'npm run build=build|npm run build' 'node tools/x/replay.mjs /a/job.fp=replay|replay.mjs' \
          'npx tsx scripts/hinge-sweep.ts=sweep|hinge-sweep.ts' 'node shot.mjs https://x/y?token=abc=browser|shot.mjs' 'tests/run.sh=suite|run.sh' \
          'xcodebuild -scheme A test=suite|xcodebuild test' 'xcodebuild -scheme A -only-testing:T/a test=related|xcodebuild test' \
-         '.venv/bin/python -m unittest discover -s tests=suite|python unittest' 'grep -r Smith .=other|grep'; do
+         '.venv/bin/python -m unittest discover -s tests=suite|python unittest' 'grep -r Smith .=other|job' \
+         'zsh -c AUTH="Bearer abc123" node live.mjs=browser|live.mjs' 'zsh -c NOTE="Nguyen house" npm test=suite|npm test' \
+         'env NOTE=Nguyen house npm test=other|job' 'zsh -c for d in a b; do a/.venv/bin/python -m unittest discover -s $d || exit 1; done=suite|python unittest' \
+         'zsh -c cd engine-ts && npx tsx --test ../tools/a/*.test.ts ../tools/b/*.test.ts=suite|tsx test' \
+         'node --test tools/a/test/Nguyen.test.mjs=related|node test' '"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=browser|chrome'; do
   got=$(desc "${c%=*}"); [ "$got" = "${c##*=}" ] || bad+="[${c%=*} → $got] "
 done
 check "tracking: kind and short label ($bad)" '[ -z "$bad" ]'
@@ -304,6 +308,23 @@ printf '2020-01-05T00:00:00\tmark\t-\told\n%sT00:00:00\tmark\t-\tnew\n' $d > $tl
 MASTER_STATE_DIR=$tl MASTER_PERF_DIAG_DIRS=$tl/none $skill/perf-log.sh
 check "perf-log compresses old months, deletes nothing" '! grep -q "	old" $tl/perf/events.log && [[ "$(gzip -dc $tl/perf/events-2020-01.log.gz)" == *"	old" ]]'
 rm -rf $tl
+
+# perf-log.sh: a hog line names the process, never its command line; old hog lines lose their detail when compressed
+hs=$(mktemp -d); mkdir $hs/perf
+zsh -c 'exec -a "node live.mjs --token=abc123" sleep 30' & hp=$!
+print -r -- "  $hp 900.0 100 /bin/sleep" > $hs/ps
+printf '2020-01-05T00:00:00\thog\ts1\t900%% pid 5: node x.mjs --token=old456\n' > $hs/perf/events.log
+MASTER_STATE_DIR=$hs MASTER_PERF_FAKE_PS=$hs/ps MASTER_PERF_DIAG_DIRS=$hs/none $skill/perf-log.sh
+kill $hp 2>/dev/null
+check "perf-log hog line: pid and process name, no arguments" 'grep -q "	hog	.*900.0% pid $hp: sleep$" $hs/perf/events.log && ! grep -q "abc123" $hs/perf/events.log'
+check "perf-log drops the command from an old hog line it compresses" '[[ "$(gzip -dc $hs/perf/events-2020-01.log.gz)" == *"900% pid 5"* ]] && [[ "$(gzip -dc $hs/perf/events-2020-01.log.gz)" != *old456* ]]'
+rm -rf "${hs:?}"
+# one month that cannot be written leaves the log and every other month as they were (no duplicates next time)
+pm=$(mktemp -d); mkdir -p $pm/perf/events-2020-02.log.gz
+printf '2020-01-05T00:00:00\tmark\t-\tone\n2020-02-05T00:00:00\tmark\t-\ttwo\n' > $pm/perf/events.log
+MASTER_STATE_DIR=$pm MASTER_PERF_DIAG_DIRS=$pm/none $skill/perf-log.sh 2>/dev/null
+check "perf-log: a failed month keeps every line in the log and appends nothing" 'grep -q "	one$" $pm/perf/events.log && grep -q "	two$" $pm/perf/events.log && [ ! -e $pm/perf/events-2020-01.log.gz ]'
+rm -rf "${pm:?}"
 
 # checkpoint.sh: tick says due with no file, then counts; done checks sections + verbatim-quote format; done resets the count.
 c=$skill/checkpoint.sh
@@ -748,6 +769,9 @@ rb=$(mktemp -d); printf 'src/**/*.ts\ttrue ts\n' > $rb/map.tsv
 out=$($skill/gates.sh run $rr it --map $rb/map.tsv --out $rb --no-heavy --base main 2>&1); rc=$?
 check "gates: a base that does not exist is refused" '[ $rc = 2 ] && [[ $out == *"base main does not exist"* ]]'
 out=$($skill/gates.sh run $rr it --map $rb/map.tsv --out $rb --no-heavy); check "gates: master repo found by itself; src/**/*.ts matches src/a.ts" '[[ $out == "gates ok it @"*" (1 commands)"* ]]'
+ge=$(mktemp -d); out=$(MASTER_ITEM=other-item MASTER_STATE_DIR=$ge $skill/gates.sh run $rr it --map $rb/map.tsv --out $ge --fresh)
+check "gates: its heavy jobs are logged under the item it was run for" 'grep -q "	heavy-end	.* item=it " $ge/perf/events.log'
+rm -rf "${ge:?}"
 rmb=$(git -C $rr rev-parse master); git -C $rr checkout -q master; git -C $rr merge -q --ff-only it
 out=$($skill/gates.sh run $rr it --map $rb/map.tsv --out $rb/after --no-heavy); rc=$?; check "gates: a run on main after landing is refused" '[ $rc = 1 ] && [[ $out == *"no change against master"* ]]'
 out=$($skill/gates.sh verify $rb/it.gates.json $rr $rh --map $rb/map.tsv); check "gates: verify after landing uses the receipt's base" '[[ $out == "gates verified it @"* ]]'

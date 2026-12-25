@@ -1,75 +1,93 @@
 # Created by Andy
 # schuco gate map for ~/.claude/skills/master/gates.sh. Columns (tab): <glob of changed paths> <command> <paths the result depends on>
-# A command runs when a changed file matches any of its globs ("*" also crosses "/"). Every row carries the third column:
-# one row without it makes the command depend on the whole tree.
-# Third column: every tracked path the command reads; root files and lockfiles are added by gates.sh. "-" = never reuse.
+# A command runs when a changed file matches any of its globs ("*" also crosses "/"). Each command's globs are exactly the paths
+# of its third column, so a change to anything it reads runs it. One row without a third column would make it the whole tree.
+# Third column: every tracked path the command reads; gates.sh adds the root files except *.md (no suite reads a root .md)
+# and every lockfile. "-" = never reuse.
 # Ignored inputs (tools/cad-import/work, the venv, node_modules, the FP drive) are not part of a reused result: use --fresh after changing one.
-# other tool tests
-tools/assistant/*	node --test tools/assistant/relay/test/relay.test.mjs	tools
-tools/pm-metrics/*	cd engine-ts && npx tsx --test ../tools/pm-metrics/test/*.test.ts	tools engine-ts
-#
-# engine suite (includes the requirements ledger test, which reads docs/zalo, docs/requirements and test files all over the repo)
-engine-ts/*	cd engine-ts && npm test	engine-ts engine-js viewer3d fixtures web tools ios backend docs/coverage docs/prices docs/requirements docs/zalo docs/PROJECT-FILE-SPEC.md docs/PRODUCTION-DRAWINGS-PHASE-3-SPEC.md docs/WORKING-RULES.md docs/NEW-SYSTEM-CHECKLIST.md
-engine-js/*	cd engine-ts && npm test	engine-ts engine-js viewer3d fixtures web tools ios backend docs/coverage docs/prices docs/requirements docs/zalo docs/PROJECT-FILE-SPEC.md docs/PRODUCTION-DRAWINGS-PHASE-3-SPEC.md docs/WORKING-RULES.md docs/NEW-SYSTEM-CHECKLIST.md
-viewer3d/*	cd engine-ts && npm test	engine-ts engine-js viewer3d fixtures web tools ios backend docs/coverage docs/prices docs/requirements docs/zalo docs/PROJECT-FILE-SPEC.md docs/PRODUCTION-DRAWINGS-PHASE-3-SPEC.md docs/WORKING-RULES.md docs/NEW-SYSTEM-CHECKLIST.md
-fixtures/*	cd engine-ts && npm test	engine-ts engine-js viewer3d fixtures web tools ios backend docs/coverage docs/prices docs/requirements docs/zalo docs/PROJECT-FILE-SPEC.md docs/PRODUCTION-DRAWINGS-PHASE-3-SPEC.md docs/WORKING-RULES.md docs/NEW-SYSTEM-CHECKLIST.md
-web/app/*	cd engine-ts && npm test	engine-ts engine-js viewer3d fixtures web tools ios backend docs/coverage docs/prices docs/requirements docs/zalo docs/PROJECT-FILE-SPEC.md docs/PRODUCTION-DRAWINGS-PHASE-3-SPEC.md docs/WORKING-RULES.md docs/NEW-SYSTEM-CHECKLIST.md
-ios/*	cd engine-ts && npm test	engine-ts engine-js viewer3d fixtures web tools ios backend docs/coverage docs/prices docs/requirements docs/zalo docs/PROJECT-FILE-SPEC.md docs/PRODUCTION-DRAWINGS-PHASE-3-SPEC.md docs/WORKING-RULES.md docs/NEW-SYSTEM-CHECKLIST.md
-backend/test/*	cd engine-ts && npm test	engine-ts engine-js viewer3d fixtures web tools ios backend docs/coverage docs/prices docs/requirements docs/zalo docs/PROJECT-FILE-SPEC.md docs/PRODUCTION-DRAWINGS-PHASE-3-SPEC.md docs/WORKING-RULES.md docs/NEW-SYSTEM-CHECKLIST.md
-tools/cad-import/*	cd engine-ts && npm test	engine-ts engine-js viewer3d fixtures web tools ios backend docs/coverage docs/prices docs/requirements docs/zalo docs/PROJECT-FILE-SPEC.md docs/PRODUCTION-DRAWINGS-PHASE-3-SPEC.md docs/WORKING-RULES.md docs/NEW-SYSTEM-CHECKLIST.md
-tools/same-job/*	cd engine-ts && npm test	engine-ts engine-js viewer3d fixtures web tools ios backend docs/coverage docs/prices docs/requirements docs/zalo docs/PROJECT-FILE-SPEC.md docs/PRODUCTION-DRAWINGS-PHASE-3-SPEC.md docs/WORKING-RULES.md docs/NEW-SYSTEM-CHECKLIST.md
-tools/drawing-registry/*	cd engine-ts && npm test	engine-ts engine-js viewer3d fixtures web tools ios backend docs/coverage docs/prices docs/requirements docs/zalo docs/PROJECT-FILE-SPEC.md docs/PRODUCTION-DRAWINGS-PHASE-3-SPEC.md docs/WORKING-RULES.md docs/NEW-SYSTEM-CHECKLIST.md
-docs/coverage/*	cd engine-ts && npm test	engine-ts engine-js viewer3d fixtures web tools ios backend docs/coverage docs/prices docs/requirements docs/zalo docs/PROJECT-FILE-SPEC.md docs/PRODUCTION-DRAWINGS-PHASE-3-SPEC.md docs/WORKING-RULES.md docs/NEW-SYSTEM-CHECKLIST.md
-docs/prices/*	cd engine-ts && npm test	engine-ts engine-js viewer3d fixtures web tools ios backend docs/coverage docs/prices docs/requirements docs/zalo docs/PROJECT-FILE-SPEC.md docs/PRODUCTION-DRAWINGS-PHASE-3-SPEC.md docs/WORKING-RULES.md docs/NEW-SYSTEM-CHECKLIST.md
-docs/requirements/*	cd engine-ts && npm test	engine-ts engine-js viewer3d fixtures web tools ios backend docs/coverage docs/prices docs/requirements docs/zalo docs/PROJECT-FILE-SPEC.md docs/PRODUCTION-DRAWINGS-PHASE-3-SPEC.md docs/WORKING-RULES.md docs/NEW-SYSTEM-CHECKLIST.md
-docs/zalo/*.md	cd engine-ts && npm test	engine-ts engine-js viewer3d fixtures web tools ios backend docs/coverage docs/prices docs/requirements docs/zalo docs/PROJECT-FILE-SPEC.md docs/PRODUCTION-DRAWINGS-PHASE-3-SPEC.md docs/WORKING-RULES.md docs/NEW-SYSTEM-CHECKLIST.md
-docs/PROJECT-FILE-SPEC.md	cd engine-ts && npm test	engine-ts engine-js viewer3d fixtures web tools ios backend docs/coverage docs/prices docs/requirements docs/zalo docs/PROJECT-FILE-SPEC.md docs/PRODUCTION-DRAWINGS-PHASE-3-SPEC.md docs/WORKING-RULES.md docs/NEW-SYSTEM-CHECKLIST.md
-docs/PRODUCTION-DRAWINGS-PHASE-3-SPEC.md	cd engine-ts && npm test	engine-ts engine-js viewer3d fixtures web tools ios backend docs/coverage docs/prices docs/requirements docs/zalo docs/PROJECT-FILE-SPEC.md docs/PRODUCTION-DRAWINGS-PHASE-3-SPEC.md docs/WORKING-RULES.md docs/NEW-SYSTEM-CHECKLIST.md
-docs/WORKING-RULES.md	cd engine-ts && npm test	engine-ts engine-js viewer3d fixtures web tools ios backend docs/coverage docs/prices docs/requirements docs/zalo docs/PROJECT-FILE-SPEC.md docs/PRODUCTION-DRAWINGS-PHASE-3-SPEC.md docs/WORKING-RULES.md docs/NEW-SYSTEM-CHECKLIST.md
-docs/NEW-SYSTEM-CHECKLIST.md	cd engine-ts && npm test	engine-ts engine-js viewer3d fixtures web tools ios backend docs/coverage docs/prices docs/requirements docs/zalo docs/PROJECT-FILE-SPEC.md docs/PRODUCTION-DRAWINGS-PHASE-3-SPEC.md docs/WORKING-RULES.md docs/NEW-SYSTEM-CHECKLIST.md
-# engine typecheck
-engine-ts/*	cd engine-ts && npm run typecheck	engine-ts engine-js viewer3d fixtures web tools backend
-fixtures/*	cd engine-ts && npm run typecheck	engine-ts engine-js viewer3d fixtures web tools backend
-viewer3d/*	cd engine-ts && npm run typecheck	engine-ts engine-js viewer3d fixtures web tools backend
-engine-js/*	cd engine-ts && npm run typecheck	engine-ts engine-js viewer3d fixtures web tools backend
-# web suite and build (the build runs sync + tsc + vite)
-web/app/*	cd web/app && npm test	web engine-ts engine-js viewer3d fixtures backend ios docs/prices docs/coverage docs/PROJECT-FILE-SPEC.md
-engine-ts/*	cd web/app && npm test	web engine-ts engine-js viewer3d fixtures backend ios docs/prices docs/coverage docs/PROJECT-FILE-SPEC.md
-engine-js/*	cd web/app && npm test	web engine-ts engine-js viewer3d fixtures backend ios docs/prices docs/coverage docs/PROJECT-FILE-SPEC.md
-viewer3d/*	cd web/app && npm test	web engine-ts engine-js viewer3d fixtures backend ios docs/prices docs/coverage docs/PROJECT-FILE-SPEC.md
-fixtures/*	cd web/app && npm test	web engine-ts engine-js viewer3d fixtures backend ios docs/prices docs/coverage docs/PROJECT-FILE-SPEC.md
-backend/*	cd web/app && npm test	web engine-ts engine-js viewer3d fixtures backend ios docs/prices docs/coverage docs/PROJECT-FILE-SPEC.md
-docs/prices/*	cd web/app && npm test	web engine-ts engine-js viewer3d fixtures backend ios docs/prices docs/coverage docs/PROJECT-FILE-SPEC.md
-docs/coverage/*	cd web/app && npm test	web engine-ts engine-js viewer3d fixtures backend ios docs/prices docs/coverage docs/PROJECT-FILE-SPEC.md
-docs/PROJECT-FILE-SPEC.md	cd web/app && npm test	web engine-ts engine-js viewer3d fixtures backend ios docs/prices docs/coverage docs/PROJECT-FILE-SPEC.md
-web/app/*	cd web/app && npm run build	web engine-ts engine-js viewer3d fixtures
-engine-ts/src/*	cd web/app && npm run build	web engine-ts engine-js viewer3d fixtures
-viewer3d/*	cd web/app && npm run build	web engine-ts engine-js viewer3d fixtures
-fixtures/*	cd web/app && npm run build	web engine-ts engine-js viewer3d fixtures
-# backend (also a gate for catalog / glass list / article / price sheet key changes)
-backend/*	cd backend && npm test	backend engine-ts engine-js fixtures web tools docs/prices
-engine-ts/src/*	cd backend && npm test	backend engine-ts engine-js fixtures web tools docs/prices
-engine-js/*	cd backend && npm test	backend engine-ts engine-js fixtures web tools docs/prices
-fixtures/*	cd backend && npm test	backend engine-ts engine-js fixtures web tools docs/prices
-tools/assistant/*	cd backend && npm test	backend engine-ts engine-js fixtures web tools docs/prices
-docs/prices/*	cd backend && npm test	backend engine-ts engine-js fixtures web tools docs/prices
-backend/*	cd backend && npm run typecheck	backend engine-ts fixtures web
-engine-ts/src/*	cd backend && npm run typecheck	backend engine-ts fixtures web
+# other tool tests (assistant relay; pm-metrics reads the web release flags)
+tools/assistant/*	node --test tools/assistant/relay/test/relay.test.mjs	tools/assistant
+tools/pm-metrics/*	cd engine-ts && npx tsx --test ../tools/pm-metrics/test/*.test.ts	tools/pm-metrics engine-ts web/app/src/releaseFlags.ts
+engine-ts/*	cd engine-ts && npx tsx --test ../tools/pm-metrics/test/*.test.ts	tools/pm-metrics engine-ts web/app/src/releaseFlags.ts
+web/app/src/releaseFlags.ts	cd engine-ts && npx tsx --test ../tools/pm-metrics/test/*.test.ts	tools/pm-metrics engine-ts web/app/src/releaseFlags.ts
+# engine suite (the requirements ledger test reads docs/zalo, docs/requirements and the test files it cites)
+engine-ts/*	cd engine-ts && npm test	engine-ts engine-js viewer3d fixtures web/app/test web/app/scripts backend/test ios/Tests ios/project.yml tools docs/coverage docs/prices docs/requirements docs/zalo docs/PROJECT-FILE-SPEC.md docs/PRODUCTION-DRAWINGS-PHASE-3-SPEC.md docs/WORKING-RULES.md docs/NEW-SYSTEM-CHECKLIST.md
+engine-js/*	cd engine-ts && npm test	engine-ts engine-js viewer3d fixtures web/app/test web/app/scripts backend/test ios/Tests ios/project.yml tools docs/coverage docs/prices docs/requirements docs/zalo docs/PROJECT-FILE-SPEC.md docs/PRODUCTION-DRAWINGS-PHASE-3-SPEC.md docs/WORKING-RULES.md docs/NEW-SYSTEM-CHECKLIST.md
+viewer3d/*	cd engine-ts && npm test	engine-ts engine-js viewer3d fixtures web/app/test web/app/scripts backend/test ios/Tests ios/project.yml tools docs/coverage docs/prices docs/requirements docs/zalo docs/PROJECT-FILE-SPEC.md docs/PRODUCTION-DRAWINGS-PHASE-3-SPEC.md docs/WORKING-RULES.md docs/NEW-SYSTEM-CHECKLIST.md
+fixtures/*	cd engine-ts && npm test	engine-ts engine-js viewer3d fixtures web/app/test web/app/scripts backend/test ios/Tests ios/project.yml tools docs/coverage docs/prices docs/requirements docs/zalo docs/PROJECT-FILE-SPEC.md docs/PRODUCTION-DRAWINGS-PHASE-3-SPEC.md docs/WORKING-RULES.md docs/NEW-SYSTEM-CHECKLIST.md
+web/app/test/*	cd engine-ts && npm test	engine-ts engine-js viewer3d fixtures web/app/test web/app/scripts backend/test ios/Tests ios/project.yml tools docs/coverage docs/prices docs/requirements docs/zalo docs/PROJECT-FILE-SPEC.md docs/PRODUCTION-DRAWINGS-PHASE-3-SPEC.md docs/WORKING-RULES.md docs/NEW-SYSTEM-CHECKLIST.md
+web/app/scripts/*	cd engine-ts && npm test	engine-ts engine-js viewer3d fixtures web/app/test web/app/scripts backend/test ios/Tests ios/project.yml tools docs/coverage docs/prices docs/requirements docs/zalo docs/PROJECT-FILE-SPEC.md docs/PRODUCTION-DRAWINGS-PHASE-3-SPEC.md docs/WORKING-RULES.md docs/NEW-SYSTEM-CHECKLIST.md
+backend/test/*	cd engine-ts && npm test	engine-ts engine-js viewer3d fixtures web/app/test web/app/scripts backend/test ios/Tests ios/project.yml tools docs/coverage docs/prices docs/requirements docs/zalo docs/PROJECT-FILE-SPEC.md docs/PRODUCTION-DRAWINGS-PHASE-3-SPEC.md docs/WORKING-RULES.md docs/NEW-SYSTEM-CHECKLIST.md
+ios/Tests/*	cd engine-ts && npm test	engine-ts engine-js viewer3d fixtures web/app/test web/app/scripts backend/test ios/Tests ios/project.yml tools docs/coverage docs/prices docs/requirements docs/zalo docs/PROJECT-FILE-SPEC.md docs/PRODUCTION-DRAWINGS-PHASE-3-SPEC.md docs/WORKING-RULES.md docs/NEW-SYSTEM-CHECKLIST.md
+ios/project.yml	cd engine-ts && npm test	engine-ts engine-js viewer3d fixtures web/app/test web/app/scripts backend/test ios/Tests ios/project.yml tools docs/coverage docs/prices docs/requirements docs/zalo docs/PROJECT-FILE-SPEC.md docs/PRODUCTION-DRAWINGS-PHASE-3-SPEC.md docs/WORKING-RULES.md docs/NEW-SYSTEM-CHECKLIST.md
+tools/*	cd engine-ts && npm test	engine-ts engine-js viewer3d fixtures web/app/test web/app/scripts backend/test ios/Tests ios/project.yml tools docs/coverage docs/prices docs/requirements docs/zalo docs/PROJECT-FILE-SPEC.md docs/PRODUCTION-DRAWINGS-PHASE-3-SPEC.md docs/WORKING-RULES.md docs/NEW-SYSTEM-CHECKLIST.md
+docs/coverage/*	cd engine-ts && npm test	engine-ts engine-js viewer3d fixtures web/app/test web/app/scripts backend/test ios/Tests ios/project.yml tools docs/coverage docs/prices docs/requirements docs/zalo docs/PROJECT-FILE-SPEC.md docs/PRODUCTION-DRAWINGS-PHASE-3-SPEC.md docs/WORKING-RULES.md docs/NEW-SYSTEM-CHECKLIST.md
+docs/prices/*	cd engine-ts && npm test	engine-ts engine-js viewer3d fixtures web/app/test web/app/scripts backend/test ios/Tests ios/project.yml tools docs/coverage docs/prices docs/requirements docs/zalo docs/PROJECT-FILE-SPEC.md docs/PRODUCTION-DRAWINGS-PHASE-3-SPEC.md docs/WORKING-RULES.md docs/NEW-SYSTEM-CHECKLIST.md
+docs/requirements/*	cd engine-ts && npm test	engine-ts engine-js viewer3d fixtures web/app/test web/app/scripts backend/test ios/Tests ios/project.yml tools docs/coverage docs/prices docs/requirements docs/zalo docs/PROJECT-FILE-SPEC.md docs/PRODUCTION-DRAWINGS-PHASE-3-SPEC.md docs/WORKING-RULES.md docs/NEW-SYSTEM-CHECKLIST.md
+docs/zalo/*	cd engine-ts && npm test	engine-ts engine-js viewer3d fixtures web/app/test web/app/scripts backend/test ios/Tests ios/project.yml tools docs/coverage docs/prices docs/requirements docs/zalo docs/PROJECT-FILE-SPEC.md docs/PRODUCTION-DRAWINGS-PHASE-3-SPEC.md docs/WORKING-RULES.md docs/NEW-SYSTEM-CHECKLIST.md
+docs/PROJECT-FILE-SPEC.md	cd engine-ts && npm test	engine-ts engine-js viewer3d fixtures web/app/test web/app/scripts backend/test ios/Tests ios/project.yml tools docs/coverage docs/prices docs/requirements docs/zalo docs/PROJECT-FILE-SPEC.md docs/PRODUCTION-DRAWINGS-PHASE-3-SPEC.md docs/WORKING-RULES.md docs/NEW-SYSTEM-CHECKLIST.md
+docs/PRODUCTION-DRAWINGS-PHASE-3-SPEC.md	cd engine-ts && npm test	engine-ts engine-js viewer3d fixtures web/app/test web/app/scripts backend/test ios/Tests ios/project.yml tools docs/coverage docs/prices docs/requirements docs/zalo docs/PROJECT-FILE-SPEC.md docs/PRODUCTION-DRAWINGS-PHASE-3-SPEC.md docs/WORKING-RULES.md docs/NEW-SYSTEM-CHECKLIST.md
+docs/WORKING-RULES.md	cd engine-ts && npm test	engine-ts engine-js viewer3d fixtures web/app/test web/app/scripts backend/test ios/Tests ios/project.yml tools docs/coverage docs/prices docs/requirements docs/zalo docs/PROJECT-FILE-SPEC.md docs/PRODUCTION-DRAWINGS-PHASE-3-SPEC.md docs/WORKING-RULES.md docs/NEW-SYSTEM-CHECKLIST.md
+docs/NEW-SYSTEM-CHECKLIST.md	cd engine-ts && npm test	engine-ts engine-js viewer3d fixtures web/app/test web/app/scripts backend/test ios/Tests ios/project.yml tools docs/coverage docs/prices docs/requirements docs/zalo docs/PROJECT-FILE-SPEC.md docs/PRODUCTION-DRAWINGS-PHASE-3-SPEC.md docs/WORKING-RULES.md docs/NEW-SYSTEM-CHECKLIST.md
+# engine typecheck (src, test, scripts and what they import)
+engine-ts/*	cd engine-ts && npm run typecheck	engine-ts engine-js viewer3d fixtures tools backend/src
+engine-js/*	cd engine-ts && npm run typecheck	engine-ts engine-js viewer3d fixtures tools backend/src
+viewer3d/*	cd engine-ts && npm run typecheck	engine-ts engine-js viewer3d fixtures tools backend/src
+fixtures/*	cd engine-ts && npm run typecheck	engine-ts engine-js viewer3d fixtures tools backend/src
+tools/*	cd engine-ts && npm run typecheck	engine-ts engine-js viewer3d fixtures tools backend/src
+backend/src/*	cd engine-ts && npm run typecheck	engine-ts engine-js viewer3d fixtures tools backend/src
+# web suite (imports backend test helpers; appName and annotation tests read ios, docs and one .claude file) and build (sync + tsc + vite)
+web/app/*	cd web/app && npm test	web/app engine-ts engine-js viewer3d fixtures backend ios docs/prices docs/coverage docs/PROJECT-FILE-SPEC.md .claude/skills/app-store-connect/scripts/app_identity.py
+engine-ts/*	cd web/app && npm test	web/app engine-ts engine-js viewer3d fixtures backend ios docs/prices docs/coverage docs/PROJECT-FILE-SPEC.md .claude/skills/app-store-connect/scripts/app_identity.py
+engine-js/*	cd web/app && npm test	web/app engine-ts engine-js viewer3d fixtures backend ios docs/prices docs/coverage docs/PROJECT-FILE-SPEC.md .claude/skills/app-store-connect/scripts/app_identity.py
+viewer3d/*	cd web/app && npm test	web/app engine-ts engine-js viewer3d fixtures backend ios docs/prices docs/coverage docs/PROJECT-FILE-SPEC.md .claude/skills/app-store-connect/scripts/app_identity.py
+fixtures/*	cd web/app && npm test	web/app engine-ts engine-js viewer3d fixtures backend ios docs/prices docs/coverage docs/PROJECT-FILE-SPEC.md .claude/skills/app-store-connect/scripts/app_identity.py
+backend/*	cd web/app && npm test	web/app engine-ts engine-js viewer3d fixtures backend ios docs/prices docs/coverage docs/PROJECT-FILE-SPEC.md .claude/skills/app-store-connect/scripts/app_identity.py
+ios/*	cd web/app && npm test	web/app engine-ts engine-js viewer3d fixtures backend ios docs/prices docs/coverage docs/PROJECT-FILE-SPEC.md .claude/skills/app-store-connect/scripts/app_identity.py
+docs/prices/*	cd web/app && npm test	web/app engine-ts engine-js viewer3d fixtures backend ios docs/prices docs/coverage docs/PROJECT-FILE-SPEC.md .claude/skills/app-store-connect/scripts/app_identity.py
+docs/coverage/*	cd web/app && npm test	web/app engine-ts engine-js viewer3d fixtures backend ios docs/prices docs/coverage docs/PROJECT-FILE-SPEC.md .claude/skills/app-store-connect/scripts/app_identity.py
+docs/PROJECT-FILE-SPEC.md	cd web/app && npm test	web/app engine-ts engine-js viewer3d fixtures backend ios docs/prices docs/coverage docs/PROJECT-FILE-SPEC.md .claude/skills/app-store-connect/scripts/app_identity.py
+.claude/skills/app-store-connect/scripts/app_identity.py	cd web/app && npm test	web/app engine-ts engine-js viewer3d fixtures backend ios docs/prices docs/coverage docs/PROJECT-FILE-SPEC.md .claude/skills/app-store-connect/scripts/app_identity.py
+web/app/*	cd web/app && npm run build	web/app engine-ts engine-js viewer3d fixtures
+engine-ts/*	cd web/app && npm run build	web/app engine-ts engine-js viewer3d fixtures
+engine-js/*	cd web/app && npm run build	web/app engine-ts engine-js viewer3d fixtures
+viewer3d/*	cd web/app && npm run build	web/app engine-ts engine-js viewer3d fixtures
+fixtures/*	cd web/app && npm run build	web/app engine-ts engine-js viewer3d fixtures
+# backend (the assistant pack test reads App.tsx and the UI glossary); also a gate for catalog / glass list / article / price sheet key changes
+backend/*	cd backend && npm test	backend engine-ts engine-js viewer3d fixtures tools/assistant web/app/src docs/prices docs/UI-ENGLISH-GLOSSARY.md
+engine-ts/*	cd backend && npm test	backend engine-ts engine-js viewer3d fixtures tools/assistant web/app/src docs/prices docs/UI-ENGLISH-GLOSSARY.md
+engine-js/*	cd backend && npm test	backend engine-ts engine-js viewer3d fixtures tools/assistant web/app/src docs/prices docs/UI-ENGLISH-GLOSSARY.md
+viewer3d/*	cd backend && npm test	backend engine-ts engine-js viewer3d fixtures tools/assistant web/app/src docs/prices docs/UI-ENGLISH-GLOSSARY.md
+fixtures/*	cd backend && npm test	backend engine-ts engine-js viewer3d fixtures tools/assistant web/app/src docs/prices docs/UI-ENGLISH-GLOSSARY.md
+tools/assistant/*	cd backend && npm test	backend engine-ts engine-js viewer3d fixtures tools/assistant web/app/src docs/prices docs/UI-ENGLISH-GLOSSARY.md
+web/app/src/*	cd backend && npm test	backend engine-ts engine-js viewer3d fixtures tools/assistant web/app/src docs/prices docs/UI-ENGLISH-GLOSSARY.md
+docs/prices/*	cd backend && npm test	backend engine-ts engine-js viewer3d fixtures tools/assistant web/app/src docs/prices docs/UI-ENGLISH-GLOSSARY.md
+docs/UI-ENGLISH-GLOSSARY.md	cd backend && npm test	backend engine-ts engine-js viewer3d fixtures tools/assistant web/app/src docs/prices docs/UI-ENGLISH-GLOSSARY.md
+backend/*	cd backend && npm run typecheck	backend engine-ts viewer3d fixtures tools/assistant
+engine-ts/*	cd backend && npm run typecheck	backend engine-ts viewer3d fixtures tools/assistant
+viewer3d/*	cd backend && npm run typecheck	backend engine-ts viewer3d fixtures tools/assistant
+fixtures/*	cd backend && npm run typecheck	backend engine-ts viewer3d fixtures tools/assistant
+tools/assistant/*	cd backend && npm run typecheck	backend engine-ts viewer3d fixtures tools/assistant
 # pm worker
 web/pm-worker/*	cd web/pm-worker && npm test && npm run typecheck	web/pm-worker
 # python tool suites (profile gate for catalog, levels, sections, joints, tools)
-tools/cad-import/*	for d in tools/cad-import tools/fp-nod tools/fp-str tools/fp-rules tools/fp-oracle; do tools/cad-import/.venv/bin/python -m unittest discover -s $d || exit 1; done	tools fixtures docs/evidence/2026-12-02-fp-xcheck docs/NEW-SYSTEM-CHECKLIST.md
-tools/fp-nod/*	for d in tools/cad-import tools/fp-nod tools/fp-str tools/fp-rules tools/fp-oracle; do tools/cad-import/.venv/bin/python -m unittest discover -s $d || exit 1; done	tools fixtures docs/evidence/2026-12-02-fp-xcheck docs/NEW-SYSTEM-CHECKLIST.md
-tools/fp-str/*	for d in tools/cad-import tools/fp-nod tools/fp-str tools/fp-rules tools/fp-oracle; do tools/cad-import/.venv/bin/python -m unittest discover -s $d || exit 1; done	tools fixtures docs/evidence/2026-12-02-fp-xcheck docs/NEW-SYSTEM-CHECKLIST.md
-fixtures/*	for d in tools/cad-import tools/fp-nod tools/fp-str tools/fp-rules tools/fp-oracle; do tools/cad-import/.venv/bin/python -m unittest discover -s $d || exit 1; done	tools fixtures docs/evidence/2026-12-02-fp-xcheck docs/NEW-SYSTEM-CHECKLIST.md
-tools/fp-rules/*	for d in tools/cad-import tools/fp-nod tools/fp-str tools/fp-rules tools/fp-oracle; do tools/cad-import/.venv/bin/python -m unittest discover -s $d || exit 1; done	tools fixtures docs/evidence/2026-12-02-fp-xcheck docs/NEW-SYSTEM-CHECKLIST.md
-tools/fp-oracle/*	for d in tools/cad-import tools/fp-nod tools/fp-str tools/fp-rules tools/fp-oracle; do tools/cad-import/.venv/bin/python -m unittest discover -s $d || exit 1; done	tools fixtures docs/evidence/2026-12-02-fp-xcheck docs/NEW-SYSTEM-CHECKLIST.md
-# TypeScript tool tests
-tools/fp-str/*	cd engine-ts && npx tsx --test ../tools/fp-str/*.test.ts ../tools/same-job/*.test.ts	tools engine-ts fixtures
-tools/same-job/*	cd engine-ts && npx tsx --test ../tools/fp-str/*.test.ts ../tools/same-job/*.test.ts	tools engine-ts fixtures
-engine-ts/src/fpjob/*	cd engine-ts && npx tsx --test ../tools/fp-str/*.test.ts ../tools/same-job/*.test.ts	tools engine-ts fixtures
+tools/*	for d in tools/cad-import tools/fp-nod tools/fp-str tools/fp-rules tools/fp-oracle; do tools/cad-import/.venv/bin/python -m unittest discover -s $d || exit 1; done	tools fixtures viewer3d docs/evidence/2026-12-02-fp-xcheck docs/NEW-SYSTEM-CHECKLIST.md web/app/src/releaseFlags.ts ios/Shared/Core/Editing/ReleaseFlags.swift
+fixtures/*	for d in tools/cad-import tools/fp-nod tools/fp-str tools/fp-rules tools/fp-oracle; do tools/cad-import/.venv/bin/python -m unittest discover -s $d || exit 1; done	tools fixtures viewer3d docs/evidence/2026-12-02-fp-xcheck docs/NEW-SYSTEM-CHECKLIST.md web/app/src/releaseFlags.ts ios/Shared/Core/Editing/ReleaseFlags.swift
+viewer3d/*	for d in tools/cad-import tools/fp-nod tools/fp-str tools/fp-rules tools/fp-oracle; do tools/cad-import/.venv/bin/python -m unittest discover -s $d || exit 1; done	tools fixtures viewer3d docs/evidence/2026-12-02-fp-xcheck docs/NEW-SYSTEM-CHECKLIST.md web/app/src/releaseFlags.ts ios/Shared/Core/Editing/ReleaseFlags.swift
+docs/evidence/2026-12-02-fp-xcheck/*	for d in tools/cad-import tools/fp-nod tools/fp-str tools/fp-rules tools/fp-oracle; do tools/cad-import/.venv/bin/python -m unittest discover -s $d || exit 1; done	tools fixtures viewer3d docs/evidence/2026-12-02-fp-xcheck docs/NEW-SYSTEM-CHECKLIST.md web/app/src/releaseFlags.ts ios/Shared/Core/Editing/ReleaseFlags.swift
+docs/NEW-SYSTEM-CHECKLIST.md	for d in tools/cad-import tools/fp-nod tools/fp-str tools/fp-rules tools/fp-oracle; do tools/cad-import/.venv/bin/python -m unittest discover -s $d || exit 1; done	tools fixtures viewer3d docs/evidence/2026-12-02-fp-xcheck docs/NEW-SYSTEM-CHECKLIST.md web/app/src/releaseFlags.ts ios/Shared/Core/Editing/ReleaseFlags.swift
+web/app/src/releaseFlags.ts	for d in tools/cad-import tools/fp-nod tools/fp-str tools/fp-rules tools/fp-oracle; do tools/cad-import/.venv/bin/python -m unittest discover -s $d || exit 1; done	tools fixtures viewer3d docs/evidence/2026-12-02-fp-xcheck docs/NEW-SYSTEM-CHECKLIST.md web/app/src/releaseFlags.ts ios/Shared/Core/Editing/ReleaseFlags.swift
+ios/Shared/Core/Editing/ReleaseFlags.swift	for d in tools/cad-import tools/fp-nod tools/fp-str tools/fp-rules tools/fp-oracle; do tools/cad-import/.venv/bin/python -m unittest discover -s $d || exit 1; done	tools fixtures viewer3d docs/evidence/2026-12-02-fp-xcheck docs/NEW-SYSTEM-CHECKLIST.md web/app/src/releaseFlags.ts ios/Shared/Core/Editing/ReleaseFlags.swift
+# TypeScript tool tests (import the engine and backend/src/costs)
+tools/*	cd engine-ts && npx tsx --test ../tools/fp-str/*.test.ts ../tools/same-job/*.test.ts	tools engine-ts viewer3d fixtures backend/src
+engine-ts/*	cd engine-ts && npx tsx --test ../tools/fp-str/*.test.ts ../tools/same-job/*.test.ts	tools engine-ts viewer3d fixtures backend/src
+viewer3d/*	cd engine-ts && npx tsx --test ../tools/fp-str/*.test.ts ../tools/same-job/*.test.ts	tools engine-ts viewer3d fixtures backend/src
+fixtures/*	cd engine-ts && npx tsx --test ../tools/fp-str/*.test.ts ../tools/same-job/*.test.ts	tools engine-ts viewer3d fixtures backend/src
+backend/src/*	cd engine-ts && npx tsx --test ../tools/fp-str/*.test.ts ../tools/same-job/*.test.ts	tools engine-ts viewer3d fixtures backend/src
 #
-# Not run by gates.sh, the brief names them (each needs input that is not in the repo, so no command here and never reused):
+# Not run by gates.sh, the brief names them (never reused):
+# - the iOS suite (xcodebuild; iOS frozen since 10/12): run it when a change touches ios/, engine-ts/src, engine-js, viewer3d
+#   or fixtures that an iOS build ships.
 # - upload replays (docs/evidence/2026-12-23-sf136-stage3/replay.mjs): served build, live backend, QA account. Run when a change
 #   touches web/app/src/{store,sync,syncDriver,syncMigrate,projectsApi,projectCache,sitePhotos}.ts, the project document
 #   (engine-ts/src), pictures, notes or upload code, or a new catalog level / stamp.
