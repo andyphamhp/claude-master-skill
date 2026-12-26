@@ -27,8 +27,9 @@
 # Output (26/12: three red commands cost a second run each, because the output was thrown away): every command that runs writes its
 #   output to <state>/gates-logs/<item>/<n>-<short name>.log (folder 700, file 600: a test may print anything), kept 7 days, the
 #   last 5 MB of each. A red command prints, after the one line, the failing test names found (with the line under each) and the
-#   log to read. The receipt gets, per command, "log", "load_start" / "load_end" (1 minute load; the wait for a heavy slot is
-#   between them) and "failed" (names only: no other output goes into a receipt). A log that cannot be written changes nothing.
+#   log to read. The receipt gets, per command, "log" (relative to <state>/gates-logs), "load_start" / "load_end" (1 minute load; the wait for a heavy slot is
+#   between them) and "failed" (names only: no other output goes into a receipt). A log that cannot be written changes nothing. "map" is
+#   relative to the repo when it lies inside it.
 # verify: the receipt is for the same tree as <hash>, every command passed, and it covers every rule the map gives for
 #   <base>...<hash> now. Prints a "reused: …" line per reused pass, then "gates verified <item> @<hash>" or one "FAIL …" line per problem (exit 1).
 skill=${0:A:h}
@@ -196,7 +197,7 @@ if [ $cmd = run ]; then
       report+=$'\n'"  red: $c"$'\n'"$(failures $log $names)"$'\n'"  log, last 60 lines: tail -n 60 $log"
     elif [ $rc -ne 0 ]; then report+=$'\n'"  red: $c (no log could be written)"
     fi
-    printf '%s\t%s\t\t%s\t%s\t%s\t%s\t%s\n' $rc $secs "$l0" "$l1" "$log" "$names" "$c" >> $rows
+    printf '%s\t%s\t\t%s\t%s\t%s\t%s\t%s\n' $rc $secs "$l0" "$l1" "${log#$logroot/}" "$names" "$c" >> $rows
     # a command that moved HEAD or changed the tree: nothing from here on is reused or kept
     { dirty || [ "$(git -C $repo rev-parse HEAD)" != $head ]; } && keep=0
     if [ $rc -ne 0 ]; then
@@ -226,6 +227,10 @@ for line in open(rows).read().splitlines():
         except OSError:
             pass
     cmds.append({"command": command, "exit": int(rc), "seconds": int(secs), **extra})
+# the receipt is committed to the repo: no path with the user's folders when the map is inside it
+repo = os.environ.get("GATES_REPO", ".")
+if gmap.startswith(repo + os.sep):
+    gmap = os.path.relpath(gmap, repo)
 base_sha = __import__("subprocess").run(["git", "-C", os.environ.get("GATES_REPO", "."), "merge-base", head, base], capture_output=True, text=True).stdout.strip() or base
 json.dump({"item": item, "head": head, "tree": tree, "base": base_sha, "map": gmap,
            "at": time.strftime("%Y-%m-%d %H:%M"), "commands": cmds}, open(path, "w"), indent=2)
