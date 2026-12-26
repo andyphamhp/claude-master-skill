@@ -84,6 +84,8 @@ related tests. Full suites: once, on the exact head that lands; again only when 
 evidence only. Two items share a landing only with no shared file, no shared rule, each reviewed by itself (a red shared run →
 test them apart). `gates.sh` reuses a pass when the command, node version and content are the same (its header says what content
 means; a third column in the gate map turns it on, `-` there = never, `--fresh` = run all). Doubt → it runs.
+**Red gate → read the log, do not rerun to see why.** `gates.sh run` prints the failing test names and the path of the command's
+log (`state/gates-logs/<item>/`, last 5 MB, 7 days, private); the receipt names it, with the load at start and end.
 **Browser walks and replays** belong in the gate map as commands with their own globs: the globs already run them only when a
 matching file changed (no other mechanism).
 **Tracking** (`state/perf/events.log`): heavy.sh writes project, item, kind, wait, run time, exit, workers and load; gates.sh each

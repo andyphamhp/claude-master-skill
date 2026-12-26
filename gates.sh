@@ -24,6 +24,11 @@
 # run: refuses a tree with uncommitted changes; runs every command whose glob matches a file changed in <base>...HEAD (each through
 #   heavy.sh unless --no-heavy); writes <out>/<item>.gates.json (head, tree, base, each command with its exit code and seconds).
 #   Prints "gates ok <item> @<head> (<n> commands[, <k> reused])" or "gates FAIL <item>: <command> exit <rc>" (exit 1).
+# Output (26/12: three red commands cost a second run each, because the output was thrown away): every command that runs writes its
+#   output to <state>/gates-logs/<item>/<n>-<short name>.log (folder 700, file 600: a test may print anything), kept 7 days, the
+#   last 5 MB of each. A red command prints, after the one line, the failing test names found (with the line under each) and the
+#   log to read. The receipt gets, per command, "log", "load_start" / "load_end" (1 minute load; the wait for a heavy slot is
+#   between them) and "failed" (names only: no other output goes into a receipt). A log that cannot be written changes nothing.
 # verify: the receipt is for the same tree as <hash>, every command passed, and it covers every rule the map gives for
 #   <base>...<hash> now. Prints a "reused: …" line per reused pass, then "gates verified <item> @<hash>" or one "FAIL …" line per problem (exit 1).
 skill=${0:A:h}
@@ -74,6 +79,56 @@ deps_of() {
   GATE_CMD=$1 awk -F'\t+' '!/^#/ && $2 == ENVIRON["GATE_CMD"] { if ($3 == "-") no = 1; else if ($3 == "") whole = 1; else d = d " " $3 }
     END { print (no ? "-" : whole ? "" : d) }' $map
 }
+load1() { sysctl -n vm.loadavg 2>/dev/null | awk '{ print $2 }'; }
+# a new, empty log for the command with short name $1: <n> counts up across runs, so a rerun never overwrites the red log.
+# Prints nothing when no log can be made, or when the folder is inside the repo and git would see it.
+new_log() {
+  local idir=$logroot/${item//\//_} f k last=0 i
+  { (umask 077; mkdir -p $idir) && chmod 700 $logroot $idir; } 2>/dev/null || return 0
+  [[ ${logroot:A} == ${repo:A}/* ]] && ! git -C $repo check-ignore -q ${idir:A}/x.log && return 0
+  for f in $idir/*.log(N); do k=${${f:t}%%-*}; [[ $k == <-> ]] && (( k > last )) && last=$k; done
+  for i in {1..20}; do
+    f=$idir/$((last + i))-$1.log
+    (umask 077; setopt noclobber; : > $f) 2>/dev/null && { print -r -- $f; return 0; }
+  done
+}
+# the failing test names in a log → <names file>, one per line; prints them, each with the line under it
+failures() {
+  python3 -I - "$1" "$2" <<'PY'
+import re, sys
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # a non-UTF-8 locale must not break the report
+ansi = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+with open(sys.argv[1], "rb") as f:
+    # a progress line rewritten with \r: each part is a line of its own
+    lines = [ansi.sub("", l).strip() for l in re.split(r"\r\n|\r|\n", f.read().decode("utf-8", "replace"))]
+# vitest "FAIL file > test", run.sh / unittest "FAIL ...", pytest "FAILED ...", node:test / Swift Testing marks, TAP, xcodebuild
+red = re.compile(r"^(FAIL\b|FAILED\b|[✘✖✗] |not ok )|^Test Case .* failed")
+if not any(red.search(l) for l in lines):
+    red = re.compile(r"^× ")
+found = {}
+for i, l in enumerate(lines):
+    if red.search(l) and l[:300] not in found:
+        under = lines[i + 1] if i + 1 < len(lines) else ""
+        found[l[:300]] = "" if red.search(under) else under[:200]
+for name, under in list(found.items())[:20]:
+    print("    " + name)
+    if under:
+        print("        " + under)
+if len(found) > 20:
+    print(f"    … {len(found) - 20} more")
+if not found:
+    print("    no failing test name found")
+# the receipt gets the name only: pytest and Swift Testing put the failed values on the same line
+def name_of(l):
+    if l.startswith("FAILED "):
+        return l.split(" - ")[0]
+    if l.startswith(("✘", "✖", "✗")):
+        return l.split(" recorded an issue")[0]
+    return l
+names = list(dict.fromkeys(name_of(n) for n in found))[:50]
+open(sys.argv[2], "w", encoding="utf-8").write("".join(n + "\n" for n in names))
+PY
+}
 dirty() { [ -n "$(git -C $repo status --porcelain --untracked-files=normal --ignore-submodules=none 2>/dev/null)" ]; }
 # the cache key of <command> with <deps> on $head; fails (= run) on any doubt
 key_of() {
@@ -113,23 +168,35 @@ if [ $cmd = run ]; then
   cache=${MASTER_STATE_DIR:-$skill/state}/gates-cache; mkdir -p $cache 2>/dev/null; rm -f $cache/*(N.mh+168) 2>/dev/null
   reuse=0; awk -F'\t+' '!/^#/ && NF >= 3 && $3 != "" { f = 1 } END { exit !f }' $map && reuse=1
   keep=1; git -C $repo ls-files -v 2>/dev/null | grep -q '^[a-zS]' && keep=0
-  rows=$(mktemp); rc_all=0; failed=""; reused_n=0
+  logroot=${MASTER_STATE_DIR:-$skill/state}/gates-logs
+  rm -f $logroot/*/*.log(N.mh+168) 2>/dev/null; rmdir $logroot/*(N/) 2>/dev/null
+  rows=$(mktemp); rc_all=0; failed=""; reused_n=0; report=""; tmpd=$(mktemp -d); n_cmd=0
   for c in ${(f)cmds}; do
     key=""; (( keep )) && { key=$(key_of "$c" "$(deps_of "$c")") || key=""; }
     if (( reuse && ! fresh )) && [ -n "$key" ] && [ -f $cache/$key ]; then
       IFS=$'\t' read -r when at from fhead secs < $cache/$key
       if [[ $when == <-> ]] && (( $(date +%s) - when >= 0 && $(date +%s) - when <= 7 * 86400 )); then
-        printf '0\t0\treused from %s @%s, %s\t%s\n' "$from" "$fhead" "$at" "$c" >> $rows
+        printf '0\t0\treused from %s @%s, %s\t\t\t\t\t%s\n' "$from" "$fhead" "$at" "$c" >> $rows
         (( reused_n += 1 ))
         d=$(perf_describe "$c"); perf_event gate-reused "${d#*$'\t'}" "${secs}s project=$project item=$item kind=${d%%$'\t'*}"
         continue
       fi
     fi
-    t0=$(date +%s)
-    if [ $heavy = 1 ]; then (cd $repo && MASTER_ITEM=$item $skill/heavy.sh zsh -c "$c") >/dev/null 2>&1; else (cd $repo && zsh -c "$c") >/dev/null 2>&1; fi
+    d=$(perf_describe "$c"); short=${${d#*$'\t'}//[^A-Za-z0-9._-]/-}; short=${short[1,40]:-job}
+    log=$(new_log $short); names=""; (( n_cmd += 1 ))
+    t0=$(date +%s); l0=$(load1)
+    if [ $heavy = 1 ]; then (cd $repo && MASTER_ITEM=$item $skill/heavy.sh zsh -c "$c") >${log:-/dev/null} 2>&1; else (cd $repo && zsh -c "$c") >${log:-/dev/null} 2>&1; fi
     rc=$?
-    secs=$(( $(date +%s) - t0 ))
-    printf '%s\t%s\t\t%s\n' $rc $secs "$c" >> $rows
+    secs=$(( $(date +%s) - t0 )); l1=$(load1)
+    if [ -n "$log" ] && [ $(wc -c < $log) -gt 5242880 ]; then
+      { (umask 077; tail -c 5242880 $log > $log.tail) && mv -f $log.tail $log; } 2>/dev/null || rm -f $log.tail
+    fi
+    if [ $rc -ne 0 ] && [ -n "$log" ]; then
+      names=$tmpd/$n_cmd
+      report+=$'\n'"  red: $c"$'\n'"$(failures $log $names)"$'\n'"  log, last 60 lines: tail -n 60 $log"
+    elif [ $rc -ne 0 ]; then report+=$'\n'"  red: $c (no log could be written)"
+    fi
+    printf '%s\t%s\t\t%s\t%s\t%s\t%s\t%s\n' $rc $secs "$l0" "$l1" "$log" "$names" "$c" >> $rows
     # a command that moved HEAD or changed the tree: nothing from here on is reused or kept
     { dirty || [ "$(git -C $repo rev-parse HEAD)" != $head ]; } && keep=0
     if [ $rc -ne 0 ]; then
@@ -146,17 +213,30 @@ import json, os, sys, time
 path, item, head, tree, base, gmap, rows = sys.argv[1:8]
 cmds = []
 for line in open(rows).read().splitlines():
-    rc, secs, reused, command = line.split("\t", 3)
-    cmds.append({"command": command, "exit": int(rc), "seconds": int(secs), **({"reused": reused} if reused else {})})
+    rc, secs, reused, l0, l1, log, names, command = line.split("\t", 7)
+    extra = {"reused": reused} if reused else {}
+    for key, v in (("load_start", l0), ("load_end", l1)):
+        if v:
+            extra[key] = float(v.replace(",", "."))
+    if log:
+        extra["log"] = log
+    if names and os.path.exists(names):
+        try:  # the names are a help: a bad file must never cost the receipt
+            extra["failed"] = open(names, encoding="utf-8", errors="replace").read().split("\n")[:-1]
+        except OSError:
+            pass
+    cmds.append({"command": command, "exit": int(rc), "seconds": int(secs), **extra})
 base_sha = __import__("subprocess").run(["git", "-C", os.environ.get("GATES_REPO", "."), "merge-base", head, base], capture_output=True, text=True).stdout.strip() or base
 json.dump({"item": item, "head": head, "tree": tree, "base": base_sha, "map": gmap,
            "at": time.strftime("%Y-%m-%d %H:%M"), "commands": cmds}, open(path, "w"), indent=2)
 EOF
-  rm -f $rows
+  rm -rf $rows ${tmpd:?}
   n=$(echo -n "$cmds" | grep -c .)
   note=""; (( reused_n )) && note=", $reused_n reused"
   [ $rc_all = 0 ] && { echo "gates ok $item @${head:0:8} ($n commands$note) → $out/$item.gates.json"; exit 0; }
-  echo "gates FAIL $item: $failed → $out/$item.gates.json"; exit 1
+  echo "gates FAIL $item: $failed → $out/$item.gates.json"
+  [ -n "$report" ] && print -r -- "${report#$'\n'}"
+  exit 1
 fi
 
 # verify

@@ -739,6 +739,58 @@ rm -rf "${cl:?}"
 check "reuse: gates writes gate-reused events" 'grep -q "	gate-reused	" $tmp/perf/events.log'
 rm -rf $kr $kb
 
+# gates.sh logs (26/12: three red gate commands cost a second run each, because their output was thrown away; one stayed unexplained).
+lr=$(mktemp -d); git -C $lr init -q -b main; lc() { git -C $lr add -A; git -C $lr -c user.email=t@t -c user.name=t commit -q -m "$1"; }
+echo a > $lr/README.md; lc base; git -C $lr checkout -q -b it; mkdir -p $lr/engine; echo 1 > $lr/engine/a.ts
+# the commands are scripts in the repo: the map stays one line each
+cat > $lr/red.sh <<'EOF'
+echo "noise before"
+printf ' \033[31m FAIL \033[39m test/sliding.test.ts > sliding > reads back S31 2B\n'
+echo "AssertionError: SECRET-ERROR-TEXT boom"
+echo "not ok 3 - tap name"
+exit 1
+EOF
+echo 'echo GREEN-OUTPUT' > $lr/green.sh
+echo "head -c 20000000 /dev/zero | tr '\\\\0' x; echo; echo FAIL big-end-mark; exit 1" > $lr/big.sh
+lc "it: work"
+lb=$(mktemp -d); lb=${lb:A}; lm=$lb/map.tsv; ls_=$(mktemp -d); logs=$ls_/gates-logs/it
+lg() { out=$(MASTER_STATE_DIR=$ls_ $skill/gates.sh run $lr it --map $lm --out $lb --no-heavy "$@" 2>&1); rc=$?; }
+rj() { python3 -I -c 'import json,sys; c=json.load(open(sys.argv[1]))["commands"][int(sys.argv[2])]; v=c.get(sys.argv[3]); print("" if v is None else v)' $lb/it.gates.json $1 $2; }
+printf 'engine/*\tzsh red.sh\n' > $lm; lg; rlog=$(rj 0 log)
+check "gates log: a red command keeps the old first line and exit 1" '[ $rc = 1 ] && [[ ${out%%$'"'"'\n'"'"'*} == "gates FAIL it: zsh red.sh exit 1 → $lb/it.gates.json" ]]'
+check "gates log: the failing test names and their error are printed, colours stripped" '[[ $out == *"test/sliding.test.ts > sliding > reads back S31 2B"* && $out == *"SECRET-ERROR-TEXT boom"* && $out == *"not ok 3 - tap name"* && $out != *$'"'"'\e'"'"'* ]]'
+check "gates log: the log path is printed for its last 60 lines" '[[ -n "$rlog" && $out == *"tail -n 60 $rlog"* ]]'
+check "gates log: the whole output is in the log, outside the repo" '[[ $rlog == $logs/1-*.log ]] && grep -q "noise before" $rlog && [ -z "$(git -C $lr status --porcelain)" ]'
+check "gates log: folder 700, log 600" '[ "$(ls -ld $logs | cut -c1-10)" = "drwx------" ] && [ "$(ls -ld $ls_/gates-logs | cut -c1-10)" = "drwx------" ] && [ "$(ls -l $rlog | cut -c1-10)" = "-rw-------" ]'
+check "gates log: receipt has log, load at start and end, failed names; no output text" '[[ "$(rj 0 load_start)" == <->(|.<->) && "$(rj 0 load_end)" == <->(|.<->) && "$(rj 0 failed)" == *"reads back S31 2B"* ]] && ! grep -q SECRET-ERROR-TEXT $lb/it.gates.json'
+lg; check "gates log: a second run does not overwrite the red log" '[ -f $rlog ] && [[ "$(rj 0 log)" != $rlog ]]'
+printf 'engine/*\tzsh green.sh\n' > $lm; lg; glog=$(rj 0 log)
+check "gates log: a green command: one line only, log and load kept" '[ $rc = 0 ] && [[ $out == "gates ok it @"*"(1 commands)"* && $out != *$'"'"'\n'"'"'* ]] && grep -q GREEN-OUTPUT $glog && [[ "$(rj 0 load_end)" == <->(|.<->) ]]'
+out=$($skill/gates.sh verify $lb/it.gates.json $lr $(git -C $lr rev-parse HEAD) --map $lm); check "gates log: verify reads the new receipt" '[[ $out == "gates verified it @"* ]]'
+printf 'engine/*\tzsh big.sh\n' > $lm; lg; blog=$(rj 0 log)
+check "gates log: 20 MB of output: at most the last 5 MB are kept" '[ $rc = 1 ] && [ $(wc -c < $blog) -le 5242880 ] && [ $(wc -c < $blog) -ge 5000000 ] && [ "$(tail -n 1 $blog)" = "FAIL big-end-mark" ] && [[ $out == *"FAIL big-end-mark"* ]]'
+touch -t 202001010000 $glog; printf 'engine/*\tzsh green.sh\tengine\n' > $lm; lg; check "gates log: a log older than 7 days is removed" '[ ! -e $glog ]'
+n=$(ls $logs | wc -l | tr -d " "); lg
+check "gates log: a reused command: no new log, no log or load in its entry" '[[ $out == *"1 reused"* ]] && [ $(ls $logs | wc -l) = $n ] && [ -z "$(rj 0 log)$(rj 0 load_start)" ]'
+printf 'engine/*\tzsh green.sh || npx vitest run\n' > $lm; lg --fresh; slog=$(rj 0 log)
+check "gates log: the log name has no space, so the printed tail line can be pasted" '[[ ${slog:t} == <->-*vitest*.log && $slog != *" "* ]]'
+cat > $lr/names.sh <<'EOF'
+echo "FAILED tests/t.py::test_a - AssertionError: assert 'SECRET-PYTEST' == 'x'"
+printf '\342\234\230 Test foo() recorded an issue at A.swift:3:5: Expectation failed: "SECRET-SWIFT"\n'
+printf 'FAIL t.ts > a\rSECRET-CR progress\n'
+printf 'running\rFAIL after-return\n'
+printf 'FAIL caf\303\251 test\n'
+exit 1
+EOF
+lc "it: names"; printf 'engine/*\tzsh names.sh\n' > $lm; lg; names="$(rj 0 failed)"
+check "gates log: the receipt gets test names only, not the output on the same line" '[[ $names == *"tests/t.py::test_a"* && $names == *"Test foo()"* && $names == *"FAIL t.ts > a"* && $names == *"FAIL after-return"* && $names == *"café test"* && $names != *SECRET* ]] && ! grep -q SECRET $lb/it.gates.json'
+check "gates log: the terminal keeps the whole red line" '[[ $out == *SECRET-PYTEST* && $out == *SECRET-SWIFT* ]]'
+rm -f $lb/it.gates.json; LC_ALL=en_US.ISO8859-1 lg
+check "gates log: a non-UTF-8 locale still gives exit 1, the receipt and the names" '[ $rc = 1 ] && [ -f $lb/it.gates.json ] && [[ $out == "gates FAIL it: "* && $out != *Traceback* && "$(rj 0 failed)" == *"FAIL after-return"* ]]'
+rm -rf $ls_/gates-logs; : > $ls_/gates-logs; printf 'engine/*\tzsh green.sh\n' > $lm; lg
+check "gates log: a log folder that cannot be made does not change the result" '[ $rc = 0 ] && [[ $out == "gates ok it @"* ]] && [ -z "$(rj 0 log)" ]'
+rm -rf $lr $lb $ls_
+
 # session-guard.sh: pkill / killall / git worktree remove are denied; kill <pid> and the words in text pass; garbage → silence.
 sg() { python3 -I -c 'import json,sys;print(json.dumps({"tool_name":"Bash","tool_input":{"command":sys.argv[1]}}))' "$1" | $skill/session-guard.sh; }
 check "guard denies pkill -f" '[[ "$(sg "pkill -f vitest")" == *"\"deny\""* ]]'
