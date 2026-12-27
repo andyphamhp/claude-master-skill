@@ -44,6 +44,7 @@ while [ $# -gt 0 ]; do
 done
 [ -z "$msg" ] || [ ${#paths} -eq 0 ] && { echo $usage; exit 2; }
 [ -d "$repo" ] || { echo "board-commit FAIL repo: no folder $repo"; exit 1; }
+scan=${0:A:h}/secret-scan.py   # before the cd: a relative path to this script would not resolve after it
 cd "$repo" || { echo "board-commit FAIL repo: cannot enter $repo"; exit 1; }
 git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo "board-commit FAIL repo: $repo is not a git checkout"; exit 1; }
 # the watch skips master's commits by their subject; the fixed word goes first
@@ -83,7 +84,6 @@ for p in "${paths[@]}"; do
 done
 nf=""; [ ${#gone} -gt 0 ] && nf="not found: ${(j:, :)gone}"
 # 27/12: no secret goes into history. Only the added lines are looked at, before anything is staged; values are never printed.
-scan=${0:A:h}/secret-scan.py
 hits=$(python3 -I $scan --message "$msg" 2>&1) && { [ ${#add} -eq 0 ] || hits=$(python3 -I $scan "${add[@]}" 2>&1); }
 rc=$?
 if [ $rc != 0 ]; then

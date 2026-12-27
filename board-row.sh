@@ -4,12 +4,13 @@
 # usage: board-row.sh <board> set <name> <cell2> … <cellN>    add or replace the Sessions row of <name>; "=" keeps a cell
 #        board-row.sh <board> del <name>                      remove that Sessions row
 #        board-row.sh <board> queue <priority> <item> <brief or what> <why it waits>   a Queued row with the time now
+#        board-row.sh <board> unqueue <item>                  remove the one Queued row whose Item cell is <item>
 #        board-row.sh <board> updated "<text>"                the "Updated:" line: the time now, then <text>
-# <name> is a row's first cell, or its part before " (". No row or two rows (del), two rows (set), a wrong number of cells,
+# <name> is a row's first cell, or, when no cell is exactly that, its part before " (". No row or two rows (del, unqueue), two rows (set), a wrong number of cells,
 # a table or line not found exactly once → "FAILED …", exit 1, nothing written. Commit with board-commit.sh.
-usage="usage: board-row.sh <board> set <name> <cells…> | del <name> | queue <priority> <item> <brief> <why> | updated <text>"
+usage="usage: board-row.sh <board> set <name> <cells…> | del <name> | queue <priority> <item> <brief> <why> | unqueue <item> | updated <text>"
 case "$2 $#" in
-  "set "<4->|"del 3"|"queue 6"|"updated 3") ;;
+  "set "<4->|"del 3"|"unqueue 3"|"queue 6"|"updated 3") ;;
   *) echo $usage; exit 2 ;;
 esac
 python3 -I - "$@" <<'PY'
@@ -56,10 +57,17 @@ elif cmd == "queue":
         fail("the Queued table has %d columns, not 5" % len(head))
     done = row(args + [stamp])
     lines.insert(end, done)
+elif cmd == "unqueue":
+    _, start, end = table(["Priority", "Item"])
+    hit = [i for i in range(start, end) if cells(lines[i])[1:2] == [args[0]]]
+    if len(hit) != 1:
+        fail("%d Queued rows have the item \"%s\"" % (len(hit), args[0]))
+    done = "removed " + lines.pop(hit[0])
 else:
     head, start, end = table(["Session"])
     key = args[0].split(" (")[0]
-    hit = [i for i in range(start, end) if args[0] == cells(lines[i])[0] or key == args[0] == cells(lines[i])[0].split(" (")[0]]
+    hit = [i for i in range(start, end) if args[0] == cells(lines[i])[0]]
+    hit = hit or [i for i in range(start, end) if key == args[0] == cells(lines[i])[0].split(" (")[0]]
     if len(hit) > 1 or (cmd == "del" and not hit):
         fail("%d Sessions rows match \"%s\"" % (len(hit), args[0]))
     if cmd == "del":

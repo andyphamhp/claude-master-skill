@@ -22,11 +22,11 @@ KINDS = [
     ("JWT", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{8,}")),
 ]
 URL = re.compile(r"[a-z][a-z0-9+.-]*://[^/\s:@\"'`]*:([^/\s@\"'`]+)@", re.I)
-# "Password: x", DB_PASSWORD=x, "api_key": "x", **Token**: `x`, "mật khẩu là x"
+# "Password: x", DB_PASSWORD=x, "api_key": "x", **Token**: `x`, "mật khẩu là x", "mật khẩu đăng nhập: x" (up to 3 words between)
 NAMED = re.compile(
     r"(?<![A-Za-z0-9])[\w-]*?(passwords?|passwd|pwd|(?<![\w-])pass(?![\w-])|(?<![\w-])mk(?![\w-])|mật khẩu|mat khau"
     r"|token|secret|api[ _-]?key|access[_-]?key)[\w-]*"
-    r"[\"'`*\]]*(?:\s*[:=]\s*|\s+là\s+)[\"'`*]*([^\s\"'`*|,;]+)", re.I)
+    r"[\"'`*\]]*(?:[ \t]+[^\W\d_]+){0,3}(\s*[:=]\s*|\s+là\s+)[\"'`*]*([^\s\"'`]+)", re.I)
 # a mask anywhere in the value, or a value that is wholly a placeholder; a real password may hold $ ( ) < > { } [ ]
 MASKED = re.compile(r"…|\.\.\.|x{4,}|X{4,}|•{3,}|redacted|masked|example", re.I)
 PLACEHOLDER = re.compile(r"^(?:\$\{|\$\(|\$[A-Za-z_]\w*$|[<{(\[]|[xX•*]+$)")
@@ -42,16 +42,21 @@ def code(value):
     return bool(CALL.match(value) and (value[-1] in "()[]{" or value.count("(") != value.count(")")))
 
 
-def real_value(name, value):
-    value = value.rstrip(".:!?")
+def real_value(name, separator, value):
+    password = name.lower().startswith(("pass", "pwd", "mk", "mật", "mat"))
+    # a password may hold , ; | *; a token or key ends there, and so does a minified list of assignments (mk=9.9,ab=1;…)
+    if not password or re.search(r"[,;][A-Za-z_$][\w$]*=", value):
+        value = re.split(r"[*|,;]", value)[0]
+    value = value.rstrip(".:!?,;|*")
     if len(value) < 6 or masked(value) or code(value):
         return False
     if "://" in value or value.startswith(("/", "./", "../", "~")):
         return False
-    if re.fullmatch(r"[A-Za-z_]\w*(\.[A-Za-z_]\w*)+", value):  # env.TOKEN, config.secretV2: code, not a value
+    # env.TOKEN, form.password2: code, not a value. "Mật khẩu: Nguyen.van2024" is a password written for a person
+    if (not password or "=" in separator) and re.fullmatch(r"[A-Za-z_]\w*(\.[A-Za-z_]\w*)+", value):
         return False
     if value.isdigit():  # "token: 150000" is a count; a password may be digits only
-        return name.lower().startswith(("pass", "pwd", "mk", "mật", "mat"))
+        return password
     letter = re.search(r"[^\W\d_]", value)
     return bool(letter and (re.search(r"\d", value) or re.search(r"[!@#%^&]", value)))
 
@@ -60,7 +65,7 @@ def kinds_in(line):
     found = [kind for kind, rx in KINDS if rx.search(line)]
     if any(not masked(m.group(1)) and len(m.group(1)) >= 4 for m in URL.finditer(line)):
         found.append("password in a URL")
-    if any(real_value(m.group(1), m.group(2)) for m in NAMED.finditer(line)):
+    if any(real_value(*m.groups()) for m in NAMED.finditer(line)):
         found.append("password / token / secret value")
     return found
 
@@ -81,7 +86,9 @@ def added(diff):
         elif line.startswith("diff --git "):
             header, path = True, None
         elif header and line.startswith("+++ "):
-            path = line[6:].rstrip("\t") if line.startswith('+++ b/') else None
+            if not line.startswith("+++ b/") and line != "+++ /dev/null":
+                sys.exit("secret-scan: git quotes a changed file's name, its lines cannot be read: rename the file")
+            path = line[6:].rstrip("\t") if line.startswith("+++ b/") else None
         elif line.startswith("@@ "):
             header, number = False, int(re.match(r"@@ -\S+ \+(\d+)", line).group(1))
         elif not header and line.startswith("+") and path:

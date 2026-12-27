@@ -147,7 +147,7 @@ folder, rest = (m.group(1), m.group(2)) if m else (".", command)
 def vitest_here():
     if re.search(r"\bvitest\b", rest):
         return True
-    if not re.match(r"npm (run )?test\b", rest):
+    if not re.match(r"(\w+=\S*\s+)*npm (run )?test\b", rest):
         return False
     try:
         with open(os.path.join(folder, "package.json"), encoding="utf-8") as f:
@@ -170,7 +170,7 @@ def plan(name):
     if v and plain and vitest_here():
         title = " ".join(v.group(2).split(" > ")) if v.group(2) else ""
         pick = f" -t {shlex.quote('^' + re.escape(title) + '$')}" if title else ""
-        sep = " --" if re.match(r"(\w+=\S*\s+)*npm ", rest) else ""
+        sep = " --" if re.match(r"(\w+=\S*\s+)*npm ", rest) and not re.search(r"\s--(\s|$)", rest) else ""
         return (f"{cd}{rest}{sep} {shlex.quote(v.group(1))}{pick}",
                 r"^\s*Tests\s+\d+ passed", r"^\s*(Tests\s+.*\d+ failed|FAIL\s)")
     u = re.match(r"^(?:FAIL|ERROR): (\w+) \(([\w.]+)\)", name)
@@ -213,7 +213,7 @@ def plan(name):
             before = w
         return (f"{cd}{kept} {shlex.quote(p.group(1))}", r"\b\d+ passed\b", r"\b\d+ (failed|error)")
     n = re.match(r"^✖ (.*?)(?: \([\d.]+ ?ms\))?$", name)
-    if n and re.search(r"(^|\s)--test(\s|$)", rest):
+    if n and plain and len(re.findall(r"(?<!\S)--test(?!\S)", rest)) == 1:
         title = n.group(1)
         picked = re.sub(r"(^|\s)--test(?=\s|$)", lambda x: x.group(0) + " " + shlex.quote("--test-name-pattern=^" + re.escape(title) + "$"), rest, count=1)
         t = re.escape(title)

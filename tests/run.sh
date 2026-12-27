@@ -555,17 +555,25 @@ check "board-commit: the value is never printed; nothing staged or committed" '[
 rm -f $bcA/new.md
 kinds_of() { printf '%s\n' "$1" > $bcA/probe.md; (cd $bcA && python3 -I $skill/secret-scan.py probe.md); }
 for l in "-----BEGIN OPENSSH PRIVATE ""KEY-----" "key sk-ant-api03-${fk}${fk}${fk}${fk}${fk}${fk}${fk}" "xoxb-""1234567890-abcdef" "AKIA""ABCDEFGHIJKLMNOP" \
-  "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.${fk}${fk}${fk}" "url https://admin:${fk}${fk}@example.com/x" "DB_PASSWORD=""12345678" "\"api_key\": \"${fk}${fk}x\"" "- **Password**: \`${fk}${fk}\`" "mk: ""0901234567" "Password: Abc""\$1234" "Mật khẩu: Abc(""123)9" "pass: ""12345678"; do
+  "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.${fk}${fk}${fk}" "url https://admin:${fk}${fk}@example.com/x" "DB_PASSWORD=""12345678" "\"api_key\": \"${fk}${fk}x\"" "- **Password**: \`${fk}${fk}\`" "mk: ""0901234567" "Password: Abc""\$1234" "Mật khẩu: Abc(""123)9" "pass: ""12345678" \
+  "Mật khẩu đăng nhập: ""Abc@1234" "mật khẩu mới: ""Abc@1234" "pass wifi: ""12345678" "Password for admin: ""Abc@1234" \
+  "Password: Abc,""12345" "pwd: Abc;""12345" "Mật khẩu: Nguyen.""van2024"; do
   out=$(kinds_of "$l"); rc=$?; check "secret-scan hits: ${l[1,14]}" '[ $rc = 1 ] && [[ $out == "probe.md:1 "* && $out != *${fk}${fk}* ]]'
 done
 for l in "Password: ******" "password: …" "token: read it from the env" "token = process.env.TOKEN_V2" "tokens: 150000" "tests pass: 665/665" "secret: <the value>" \
-  'PASSWORD=$DB_PASS1' "https://user:***@host/x" "the password line was masked by hand" "sk-short1" "api key: see 1Password" 'password: ${DB_PASS}' 'token=$(cat tok)' "password: z.string().min(8)" "password: (empty)"; do
+  'PASSWORD=$DB_PASS1' "https://user:***@host/x" "the password line was masked by hand" "sk-short1" "api key: see 1Password" 'password: ${DB_PASS}' 'token=$(cat tok)' "password: z.string().min(8)" "password: (empty)" \
+  "  password: z.string()," "password = form.password2" "token: auth.tokenV2," 'password: ${DB_PASS};' "Password: ******," "pass rate over all runs: 99.5%"; do
   out=$(kinds_of "$l"); rc=$?; check "secret-scan passes: $l" '[ $rc = 0 ] && [ -z "$out" ]'
 done
 mkdir -p $bcA/.claude/master; printf '# c\nprobe.md\t^DB_PASSWORD=\n' > $bcA/.claude/master/secret-allow.tsv
 kinds_of "DB_PASSWORD=""12345678" >/dev/null; check "secret-scan: an allow-list line passes its file and pattern only" '[ $? = 0 ] && ! kinds_of "PWD2 password=""12345678" >/dev/null'
 rm -rf "${bcA:?}/.claude" $bcA/probe.md
+printf 'DB_PASSWORD=%s\n' "12345678" > "$bcA/we\"ird.md"; out=$(cd $bcA && git add 'we"ird.md' && python3 -I $skill/secret-scan.py 'we"ird.md' 2>&1); rc=$?
+check "secret-scan: a file name git quotes is not skipped in silence (exit 2)" '[ $rc = 2 ] && [[ $out != *12345678* ]]'
+gA rm -qf --cached 'we"ird.md'; rm -f "$bcA/we\"ird.md"
 out=$($bc $bcA -m "board token ghp_${fk}${fk}${fk}${fk}${fk}${fk}${fk}" board.md); check "board-commit: a secret in the subject fails" '[[ $out == "board-commit FAIL secret: commit subject: "* && $out != *${fk}${fk}* ]]'
+out=$(cd $skill && ./board-commit.sh $bcA -m "board token ghp_${fk}${fk}${fk}${fk}${fk}${fk}${fk}" board.md 2>&1)
+check "board-commit: a relative path to the script still finds the scanner" '[[ $out == "board-commit FAIL secret: commit subject: "* ]]'
 gA checkout -q -- board.md
 # review: a rerun after a failed push used to say "nothing to commit" while the commit sat unpushed
 out=$($bc $bcA -m "board" board.md); rc=$?
@@ -860,6 +868,18 @@ printf 'engine/*\tnpx vitest run\n' > $lm; PATH=$lb/bin:$PATH lg --fresh
 check "gates rerun: vitest by file and title; a rerun that ran no test is not called green" '[[ $out == *"red again alone: FAIL  test/real.test.ts > s > a (1)"* && $out == *"green alone (load or order): FAIL  test/load.test.ts > s > b"* && $out == *"not run alone (the rerun did not show the test, exit 0): FAIL  test/gone.test.ts > s > c"* ]]'
 printf 'engine/*\tFOO=keep npx vitest run --project unit\n' > $lm; : > $lb/bin/calls; PATH=$lb/bin:$PATH lg --fresh
 check "gates rerun: keeps the command's options and environment; the title is matched whole" 'grep -qF "keep vitest run --project unit test/real.test.ts -t ^s\ a\ \(1\)$" $lb/bin/calls || { cat $lb/bin/calls; false; }'
+cat > $lb/bin/node <<'EOF'
+#!/bin/sh
+echo "node $*" >> "$(dirname "$0")/calls"
+echo "✖ na (1.0ms)"; exit 1
+EOF
+chmod +x $lb/bin/node
+printf 'engine/*\tnode --test a.mjs && node --test b.mjs\n' > $lm; : > $lb/bin/calls; PATH=$lb/bin:$PATH lg --fresh
+check "gates rerun: a chain of two node runs is not run again" '[[ $out == *"not run alone (no rule for this runner): ✖ na"* ]] && ! grep -q name-pattern $lb/bin/calls'
+printf '#!/bin/sh\necho "$FOO $*" >> "$(dirname "$0")/calls"\nprintf " FAIL  test/real.test.ts > s > a\\n"; exit 1\n' > $lb/bin/npm; chmod +x $lb/bin/npm
+printf '{"scripts":{"test":"vitest run"}}\n' > $lr/package.json; lc "it: package"
+printf 'engine/*\tFOO=keep npm test -- --project unit\n' > $lm; : > $lb/bin/calls; PATH=$lb/bin:$PATH lg --fresh
+check "gates rerun: npm behind an environment word, with one -- only" 'grep -qF "keep test -- --project unit test/real.test.ts -t ^s\ a$" $lb/bin/calls || { cat $lb/bin/calls; false; }'
 rm -rf $lr $lb $ls_
 
 # session-guard.sh: pkill / killall / git worktree remove are denied; kill <pid> and the words in text pass; garbage → silence.
@@ -1554,7 +1574,13 @@ $br $bf set "gamma (Mac, sonnet)" third "e|f" >/dev/null 2>&1
 check "board set: a new name is added at the end of Sessions, a pipe is escaped" 'grep -A1 "twin" $bf | tail -1 | grep -qF "| gamma (Mac, sonnet) | third | e\\|f |"'
 $br $bf del gamma >/dev/null 2>&1; check "board del: removes the row" '! grep -q gamma $bf'
 cp $bf $bd/before
-out=$($br $bf del beta 2>&1); rc=$?; check "board del: a name matching two rows → FAILED, nothing written" '[ $rc = 1 ] && [[ $out == FAILED* ]] && cmp -s $bf $bd/before'
+printf '| Session | Item |\n|---|---|\n| twin (Mac 1) | a |\n| twin (Mac 2) | b |\n' > $bd/twin.md; cp $bd/twin.md $bd/twin.before
+out=$($br $bd/twin.md del twin 2>&1); rc=$?; check "board del: a name matching two rows → FAILED, nothing written" '[ $rc = 1 ] && [[ $out == FAILED* ]] && cmp -s $bd/twin.md $bd/twin.before'
+cp $bf $bd/exact.md; $br $bd/exact.md del beta >/dev/null 2>&1
+check "board del: an exact first cell wins over a longer twin" '! grep -q "| beta | second" $bd/exact.md && grep -q "beta (Mac 2)" $bd/exact.md'
+cp $bf $bd/exact.md; $br $bd/exact.md unqueue old >/dev/null 2>&1; rc=$?
+check "board unqueue: removes that Queued row only" '[ $rc = 0 ] && ! grep -q "| P1 | old" $bd/exact.md && grep -qx "| P3 | stays |" $bd/exact.md && grep -q "| beta | second" $bd/exact.md'
+out=$($br $bf unqueue stays 2>&1); rc=$?; check "board unqueue: an item not in Queued → FAILED, nothing written" '[ $rc = 1 ] && [[ $out == FAILED* ]] && cmp -s $bf $bd/before'
 out=$($br $bf del nobody 2>&1); rc=$?; check "board del: a name matching no row → FAILED, nothing written" '[ $rc = 1 ] && [[ $out == FAILED* ]] && cmp -s $bf $bd/before'
 out=$($br $bf set alpha onlyone 2>&1); rc=$?; check "board set: the wrong number of cells → FAILED, nothing written" '[ $rc = 1 ] && cmp -s $bf $bd/before'
 printf '# Board\n\n## Sessions\n| Session | Item | Files held |\n|---|---|---|\n| short | first |\n| open | first | a.ts\n' > $bd/short.md; cp $bd/short.md $bd/short.before

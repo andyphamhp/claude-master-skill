@@ -347,7 +347,7 @@ Three tables, kept current every turn: **Sessions** (name · item · ledger id �
 (time · from · request · class · ledger id · priority · placed in) · **Waiting** (who · what · since · unblocks), plus **Queued**
 (priority · item · brief · why it waits · queued at). Remove finished rows after their release is recorded in the plan and status.
 Rows of Sessions and Queued are changed with
-`~/.claude/skills/master/board-row.sh`, never by an edit script of your own. No board file → create it with these tables. Keep it under ~150 lines: move finished rows to `<board>-archive.md`.
+`~/.claude/skills/master/board-row.sh` (`set`, `del`, `queue`, `unqueue`), never by an edit script of your own. No board file → create it with these tables. Keep it under ~150 lines: move finished rows to `<board>-archive.md`.
 
 ## Reference files (read when a script or a step points to them)
 
