@@ -27,7 +27,9 @@
 # Output (26/12: three red commands cost a second run each, because the output was thrown away): every command that runs writes its
 #   output to <state>/gates-logs/<item>/<n>-<short name>.log (folder 700, file 600: a test may print anything), kept 7 days, the
 #   last 5 MB of each. A red command prints, after the one line, the failing test names found (with the line under each) and the
-#   log to read. The receipt gets, per command, "log" (relative to <state>/gates-logs), "load_start" / "load_end" (1 minute load; the wait for a heavy slot is
+#   log to read. Each named test is then run once more alone (vitest, unittest, pytest, node --test; the first 5) and the
+#   line says "red again alone" or "green alone (load or order)", in the output, the log and the receipt ("alone"). The gate
+#   stays red either way. The receipt gets, per command, "log" (relative to <state>/gates-logs), "load_start" / "load_end" (1 minute load; the wait for a heavy slot is
 #   between them) and "failed" (names only: no other output goes into a receipt). A log that cannot be written changes nothing. "map" is
 #   relative to the repo when it lies inside it.
 # verify: the receipt is for the same tree as <hash>, every command passed, and it covers every rule the map gives for
@@ -103,7 +105,7 @@ with open(sys.argv[1], "rb") as f:
     # a progress line rewritten with \r: each part is a line of its own
     lines = [ansi.sub("", l).strip() for l in re.split(r"\r\n|\r|\n", f.read().decode("utf-8", "replace"))]
 # vitest "FAIL file > test", run.sh / unittest "FAIL ...", pytest "FAILED ...", node:test / Swift Testing marks, TAP, xcodebuild
-red = re.compile(r"^(FAIL\b|FAILED\b|[✘✖✗] |not ok )|^Test Case .* failed")
+red = re.compile(r"^(FAIL\b|FAILED\b|[✘✖✗] |not ok )|^Test Case .* failed|^ERROR: \w+ \([\w.]+\)")
 if not any(red.search(l) for l in lines):
     red = re.compile(r"^× ")
 found = {}
@@ -128,6 +130,112 @@ def name_of(l):
     return l
 names = list(dict.fromkeys(name_of(n) for n in found))[:50]
 open(sys.argv[2], "w", encoding="utf-8").write("".join(n + "\n" for n in names))
+PY
+}
+# Each named failing test once more, alone (27/12: a red suite cost a run by hand to tell a real failure from a busy machine).
+# <command> <names file> <log> <heavy 0|1>, run from the repo root. Prints one line per test and writes them to <names file>.alone
+# for the receipt. The gate stays red whatever it says. A verdict needs proof in the output that the test itself ran.
+alone() {
+  python3 -I - "$1" "$2" "$3" "$4" "$skill/heavy.sh" <<'PY'
+import json, os, re, shlex, subprocess, sys
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+command, names_file, log, heavy, heavy_sh = sys.argv[1:6]
+ansi = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+m = re.match(r"^\s*cd\s+(\S+)\s*&&\s*(.*)$", command)
+folder, rest = (m.group(1), m.group(2)) if m else (".", command)
+
+def vitest_here():
+    if re.search(r"\bvitest\b", rest):
+        return True
+    if not re.match(r"npm (run )?test\b", rest):
+        return False
+    try:
+        with open(os.path.join(folder, "package.json"), encoding="utf-8") as f:
+            return "vitest" in json.load(f)["scripts"]["test"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+def words(s):
+    try:
+        return shlex.split(s)
+    except ValueError:
+        return []
+
+def plan(name):
+    """(shell command, proof of green, proof of red) for one failing test, or None"""
+    cd = f"cd {shlex.quote(folder)} && " if folder != "." else ""
+    v = re.match(r"^FAIL\s+(?:\|[^|]*\|\s+)?(\S+\.[cm]?[jt]sx?)(?:\s+>\s+(.*)|\s+\[.*\])?$", name)
+    if v and vitest_here():
+        pick = f" -t {shlex.quote(re.escape(' '.join(v.group(2).split(' > '))))}" if v.group(2) else ""
+        return (f"{cd}npx --no-install vitest run {shlex.quote(v.group(1))}{pick}",
+                r"^\s*Tests\s+\d+ passed", r"^\s*(Tests\s+.*\d+ failed|FAIL\s)")
+    u = re.match(r"^(?:FAIL|ERROR): (\w+) \(([\w.]+)\)", name)
+    if u:
+        dotted = u.group(2) if u.group(2).endswith("." + u.group(1)) else u.group(2) + "." + u.group(1)
+        module = dotted.split(".")[0]
+        parts = words(rest)
+        runner = next((i for i, p in enumerate(parts) if p.endswith("run_tests.py")), None)
+        if runner is not None and runner > 0:
+            py, folders = parts[0], [p for p in parts[runner + 1:] if not p.startswith("-")]
+        elif "unittest" in parts and "-s" in parts[:-1]:
+            py, folders = parts[0], [parts[parts.index("-s") + 1]]
+        else:
+            return None
+        home = next((d for d in folders if os.path.isfile(os.path.join(folder, d, module + ".py"))), None)
+        if home is None:
+            return None
+        fresh = "CAD_TEST_FRESH=1 " if "--fresh" in parts else ""
+        return (f"{cd}{fresh}{shlex.quote(py)} -m unittest discover -v -s {shlex.quote(home)} -p {module}.py -k {shlex.quote(dotted)}",
+                r"^Ran [1-9]\d* tests?[^\n]*\n\s*OK\b(?! \(skipped)", r"^FAILED \(")
+    p = re.match(r"^FAILED (\S+::\S+)", name)
+    if p:
+        k = re.match(r"^(.*?\bpytest\b)", rest)
+        if not k:
+            return None
+        return (f"{cd}{k.group(1)} {shlex.quote(p.group(1))}", r"\b\d+ passed\b", r"\b\d+ (failed|error)")
+    n = re.match(r"^✖ (.*?)(?: \([\d.]+ ?ms\))?$", name)
+    if n and re.search(r"(^|\s)--test(\s|$)", rest):
+        title = n.group(1)
+        picked = re.sub(r"(^|\s)--test(?=\s|$)", lambda x: x.group(0) + " " + shlex.quote("--test-name-pattern=^" + re.escape(title) + "$"), rest, count=1)
+        t = re.escape(title)
+        return (cd + picked, rf"^\s*✔ {t}( \(|$)", rf"^\s*✖ {t}( \(|$)")
+    return None
+
+with open(names_file, encoding="utf-8") as f:
+    names = [n for n in f.read().split("\n") if n]
+# "FAILED: <file>" is run_tests.py's own summary of the tests already named
+tests = [n for n in names if n != "✖ failing tests:" and not re.match(r"FAILED \(", n)  # headings and totals, not tests
+         and not (n.startswith("FAILED: ") and any(x.startswith(("FAIL: ", "ERROR: ")) for x in names))]
+out, seen = [], set()
+for name in tests:
+    todo = plan(name)
+    if todo is None:
+        verdict = "not run alone (no rule for this runner)"
+    elif todo[0] in seen:
+        continue
+    elif len(seen) >= 5:
+        verdict = "not run alone (only the first 5 are)"
+    else:
+        cmd, green, red = todo
+        seen.add(cmd)
+        argv = ([heavy_sh] if heavy == "1" else []) + ["zsh", "-c", cmd]
+        r = subprocess.run(argv, capture_output=True, stdin=subprocess.DEVNULL)
+        text = ansi.sub("", (r.stdout + r.stderr).decode("utf-8", "replace"))
+        if r.returncode == 0 and re.search(green, text, re.M):
+            verdict = "green alone (load or order)"
+        elif r.returncode != 0 and re.search(red, text, re.M):
+            verdict = "red again alone"
+        else:
+            verdict = f"not run alone (the rerun did not show the test, exit {r.returncode})"
+        try:
+            with open(log, "a", encoding="utf-8") as f:
+                f.write(f"\n=== alone: {name} → {verdict}\n$ {cmd}\n{text[-100000:]}")
+        except OSError:
+            pass
+    out.append({"test": name, "alone": verdict})
+    print(f"    {verdict}: {name}")
+with open(names_file + ".alone", "w", encoding="utf-8") as f:
+    json.dump(out, f)
 PY
 }
 dirty() { [ -n "$(git -C $repo status --porcelain --untracked-files=normal --ignore-submodules=none 2>/dev/null)" ]; }
@@ -194,7 +302,10 @@ if [ $cmd = run ]; then
     fi
     if [ $rc -ne 0 ] && [ -n "$log" ]; then
       names=$tmpd/$n_cmd
-      report+=$'\n'"  red: $c"$'\n'"$(failures $log $names)"$'\n'"  log, last 60 lines: tail -n 60 $log"
+      report+=$'\n'"  red: $c"$'\n'"$(failures $log $names)"
+      again=""; [ -s $names ] && again=$(cd $repo && MASTER_ITEM=$item alone "$c" $names $log $heavy)
+      [ -n "$again" ] && report+=$'\n'"  the failing tests again, alone:"$'\n'"$again"
+      report+=$'\n'"  log, last 60 lines: tail -n 60 $log"
     elif [ $rc -ne 0 ]; then report+=$'\n'"  red: $c (no log could be written)"
     fi
     printf '%s\t%s\t\t%s\t%s\t%s\t%s\t%s\n' $rc $secs "$l0" "$l1" "${log#$logroot/}" "$names" "$c" >> $rows
@@ -225,6 +336,11 @@ for line in open(rows).read().splitlines():
         try:  # the names are a help: a bad file must never cost the receipt
             extra["failed"] = open(names, encoding="utf-8", errors="replace").read().split("\n")[:-1]
         except OSError:
+            pass
+    if names and os.path.exists(names + ".alone"):
+        try:
+            extra["alone"] = json.load(open(names + ".alone", encoding="utf-8"))
+        except (OSError, ValueError):
             pass
     cmds.append({"command": command, "exit": int(rc), "seconds": int(secs), **extra})
 # the receipt is committed to the repo: no path with the user's folders when the map is inside it

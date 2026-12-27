@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+# Created by Andy
+# Looks for secrets in the lines a commit would ADD, and never prints the value found (27/12: a client chat held a password
+# line that had to be masked by hand). Idea adapted from master-agent-app, MIT © Quang Tran Minh.
+#
+# usage: secret-scan.py <path>...            the added lines of these paths against HEAD, new files included (run in the repo)
+#        secret-scan.py --message <text>     one text (a commit subject)
+#        secret-scan.py --history <n>        the added lines of the last n commits of this repo (to measure false hits)
+# Prints one "<file>:<line> <kind>" per hit. exit 0 none, 1 hits, 2 could not look (the caller stops too).
+# .claude/master/secret-allow.tsv in the repo, for a false hit: "<file glob><TAB><regex the line matches>", # comments.
+import fnmatch
+import re
+import subprocess
+import sys
+
+KINDS = [
+    ("private key", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----")),
+    ("GitHub token", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})")),
+    ("sk- key", re.compile(r"\bsk-(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{20,}")),
+    ("Slack token", re.compile(r"\bxox[abposr]-[A-Za-z0-9-]{10,}")),
+    ("AWS key", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
+    ("JWT", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{8,}")),
+]
+URL = re.compile(r"[a-z][a-z0-9+.-]*://[^/\s:@\"'`]*:([^/\s@\"'`]+)@", re.I)
+# "Password: x", DB_PASSWORD=x, "api_key": "x", **Token**: `x`, "mật khẩu là x"
+NAMED = re.compile(
+    r"(?<![A-Za-z0-9])[\w-]*?(passwords?|passwd|pwd|(?<![\w-])pass(?![\w-])|(?<![\w-])mk(?![\w-])|mật khẩu|mat khau"
+    r"|token|secret|api[ _-]?key|access[_-]?key)[\w-]*"
+    r"[\"'`*\]]*(?:\s*[:=]\s*|\s+là\s+)[\"'`*]*([^\s\"'`*|,;]+)", re.I)
+MASKED = re.compile(r"…|\.\.\.|x{4,}|X{4,}|[<>{}$•()\[\]]|redacted|masked|example", re.I)
+
+
+def real_value(name, value):
+    value = value.rstrip(".:!?")
+    if len(value) < 6 or MASKED.search(value):
+        return False
+    if "://" in value or value.startswith(("/", "./", "../", "~")):
+        return False
+    if re.fullmatch(r"[A-Za-z_]\w*(\.[A-Za-z_]\w*)+", value):  # env.TOKEN, config.secretV2: code, not a value
+        return False
+    if value.isdigit():  # "token: 150000" is a count; a password may be digits only
+        return name.lower().startswith(("password", "passwd", "pwd", "mk", "mật", "mat"))
+    letter = re.search(r"[^\W\d_]", value)
+    return bool(letter and (re.search(r"\d", value) or re.search(r"[!@#%^&]", value)))
+
+
+def kinds_in(line):
+    found = [kind for kind, rx in KINDS if rx.search(line)]
+    if any(not MASKED.search(m.group(1)) and len(m.group(1)) >= 4 and set(m.group(1)) != {"*"} for m in URL.finditer(line)):
+        found.append("password in a URL")
+    if any(real_value(m.group(1), m.group(2)) for m in NAMED.finditer(line)):
+        found.append("password / token / secret value")
+    return found
+
+
+def git(*args):
+    r = subprocess.run(["git", "-c", "core.quotepath=false", *args], capture_output=True)
+    if r.returncode != 0:
+        sys.exit(f"git {args[0]}: {r.stderr.decode('utf-8', 'replace').strip()[:200]}")
+    return r.stdout.decode("utf-8", "replace")
+
+
+def added(diff):
+    """(commit, file, line number, text) of every added line of a -U0 diff; "commit " lines come from --history."""
+    commit, path, number, header = "", None, 0, False
+    for line in diff.split("\n"):
+        if line.startswith("commit "):
+            commit = line[7:] + ":"
+        elif line.startswith("diff --git "):
+            header, path = True, None
+        elif header and line.startswith("+++ "):
+            path = line[6:].rstrip("\t") if line.startswith('+++ b/') else None
+        elif line.startswith("@@ "):
+            header, number = False, int(re.match(r"@@ -\S+ \+(\d+)", line).group(1))
+        elif not header and line.startswith("+") and path:
+            yield commit, path, number, line[1:]
+            number += 1
+
+
+DIFF = ["-U0", "--no-color", "--no-renames", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"]
+
+
+def of_paths(paths):
+    head = "HEAD"
+    if subprocess.run(["git", "rev-parse", "-q", "--verify", "HEAD"], capture_output=True).returncode != 0:
+        head = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"  # the empty tree: a repo with no commit yet
+    yield from added(git("diff", *DIFF, head, "--", *paths))
+    top = git("rev-parse", "--show-toplevel").strip()
+    for name in git("ls-files", "--others", "--exclude-standard", "--full-name", "-z", "--", *paths).split("\0"):
+        if not name:
+            continue
+        with open(f"{top}/{name}", "rb") as f:
+            data = f.read()
+        if b"\0" in data[:8000]:
+            continue
+        for number, line in enumerate(data.decode("utf-8", "replace").split("\n"), 1):
+            yield "", name, number, line
+
+
+def allow_list():
+    top = git("rev-parse", "--show-toplevel").strip()
+    rules = []
+    try:
+        with open(f"{top}/.claude/master/secret-allow.tsv", encoding="utf-8") as f:
+            for row in f.read().split("\n"):
+                if row and not row.startswith("#") and "\t" in row:
+                    glob, pattern = row.split("\t", 1)
+                    rules.append((glob, re.compile(pattern)))
+    except FileNotFoundError:
+        pass
+    return rules
+
+
+def main(argv):
+    if not argv:
+        print("usage: secret-scan.py <path>... | --message <text> | --history <n>", file=sys.stderr)
+        return 2
+    if argv[0] == "--message":
+        kinds = kinds_in(argv[1])
+        for kind in kinds:
+            print(f"commit subject: {kind}")
+        return 1 if kinds else 0
+    if argv[0] == "--history":
+        lines = added(git("log", "-n", argv[1], "--no-merges", "--format=commit %h", "-p", *DIFF))
+    else:
+        lines = of_paths(argv)
+    allowed, hits = allow_list(), 0
+    for commit, path, number, text in lines:
+        if any(fnmatch.fnmatch(path, glob) and rx.search(text) for glob, rx in allowed):
+            continue
+        for kind in kinds_in(text):
+            print(f"{commit}{path}:{number} {kind}")
+            hits += 1
+    return 1 if hits else 0
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except SystemExit as e:
+        if isinstance(e.code, str):
+            print(e.code, file=sys.stderr)
+            sys.exit(2)
+        raise
+    except Exception as e:  # never a traceback: a message could carry the line
+        print(f"secret-scan error: {type(e).__name__}", file=sys.stderr)
+        sys.exit(2)

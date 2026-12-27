@@ -355,4 +355,5 @@ ref/sessions.md (open, limits, heavy jobs, locks, close / sweep / worktrees) · 
 ref/checkpoint.md (checkpoint format, compaction settings) · ref/metrics.md · ref/machine.md (machine health, iTerm freezes,
 running master in screen) · ref/scripts.md (every script; after changing one run `~/.claude/skills/master/tests/run.sh`) ·
 ref/history.md (the dated incidents behind the rules) · ref/log-review-2026-12-16.md (15–16/12 log review: problems, counts,
-fixed or left) · ref/log-review-2026-12-19.md (15–19/12: incident → fix → test, master-agent taken / left) · role/lead-site.md, role/lead.md, role/site.md (two machines).
+fixed or left) · ref/log-review-2026-12-19.md (15–19/12: incident → fix → test, master-agent taken / left) ·
+ref/log-review-2026-12-27.md (27/12: master's hand steps, master-agent-app taken / left) · role/lead-site.md, role/lead.md, role/site.md (two machines).

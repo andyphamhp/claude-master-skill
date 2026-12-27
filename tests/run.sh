@@ -546,6 +546,27 @@ printf 'board 5c\n' > $bcA/board.md; out=$($bc $bcA -m "board" board.md); rc=$?;
 check "board-commit: a husky hook does not block master's own commit (HUSKY=0)" '[ $rc = 0 ] && [[ $out == "board-commit ok "* ]]'
 printf 'board 6\n' > $bcA/board.md; out=$($bc $bcA -m "local" --no-push board.md)
 check "board-commit --no-push commits only" '[[ $out == "board-commit ok "*" committed, not pushed (1 files)" ]]'
+# secrets (27/12: a client chat held a password line, masked by hand). The fake values are put together here so this file holds none.
+fk=Zz9; sh0=$(git -C $bcA rev-parse HEAD)
+printf 'board 6\n- Mật khẩu: %s\n' "Abc@${fk}${fk}" > $bcA/board.md; printf 'token ghp_%s\n' "${fk}${fk}${fk}${fk}${fk}${fk}${fk}" > $bcA/new.md
+out=$($bc $bcA -m "board" board.md new.md); rc=$?
+check "board-commit: a secret in an added line or a new file → FAIL secret with file:line and kind" '[ $rc = 1 ] && [[ $out == "board-commit FAIL secret: "* && $out == *"board.md:2 password / token / secret value"* && $out == *"new.md:1 GitHub token"* ]]'
+check "board-commit: the value is never printed; nothing staged or committed" '[[ $out != *${fk}${fk}* ]] && gA diff --cached --quiet && [ $(git -C $bcA rev-parse HEAD) = $sh0 ]'
+rm -f $bcA/new.md
+kinds_of() { printf '%s\n' "$1" > $bcA/probe.md; (cd $bcA && python3 -I $skill/secret-scan.py probe.md); }
+for l in "-----BEGIN OPENSSH PRIVATE ""KEY-----" "key sk-ant-api03-${fk}${fk}${fk}${fk}${fk}${fk}${fk}" "xoxb-""1234567890-abcdef" "AKIA""ABCDEFGHIJKLMNOP" \
+  "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.${fk}${fk}${fk}" "url https://admin:${fk}${fk}@example.com/x" "DB_PASSWORD=""12345678" "\"api_key\": \"${fk}${fk}x\"" "- **Password**: \`${fk}${fk}\`" "mk: ""0901234567"; do
+  out=$(kinds_of "$l"); rc=$?; check "secret-scan hits: ${l[1,14]}" '[ $rc = 1 ] && [[ $out == "probe.md:1 "* && $out != *${fk}${fk}* ]]'
+done
+for l in "Password: ******" "password: …" "token: read it from the env" "token = process.env.TOKEN_V2" "tokens: 150000" "tests pass: 665/665" "secret: <the value>" \
+  'PASSWORD=$DB_PASS1' "https://user:***@host/x" "the password line was masked by hand" "sk-short1" "api key: see 1Password"; do
+  out=$(kinds_of "$l"); rc=$?; check "secret-scan passes: $l" '[ $rc = 0 ] && [ -z "$out" ]'
+done
+mkdir -p $bcA/.claude/master; printf '# c\nprobe.md\t^DB_PASSWORD=\n' > $bcA/.claude/master/secret-allow.tsv
+kinds_of "DB_PASSWORD=""12345678" >/dev/null; check "secret-scan: an allow-list line passes its file and pattern only" '[ $? = 0 ] && ! kinds_of "PWD2 password=""12345678" >/dev/null'
+rm -rf "${bcA:?}/.claude" $bcA/probe.md
+out=$($bc $bcA -m "board token ghp_${fk}${fk}${fk}${fk}${fk}${fk}${fk}" board.md); check "board-commit: a secret in the subject fails" '[[ $out == "board-commit FAIL secret: commit subject: "* && $out != *${fk}${fk}* ]]'
+gA checkout -q -- board.md
 # review: a rerun after a failed push used to say "nothing to commit" while the commit sat unpushed
 out=$($bc $bcA -m "board" board.md); rc=$?
 check "board-commit: rerun with nothing new pushes master's earlier unpushed commit" '[ $rc = 0 ] && [[ $out == "board-commit ok "*" pushed (0 files, 1 earlier master commit(s))" ]] && [ "$(git -C $bare rev-parse main)" = "$(git -C $bcA rev-parse HEAD)" ]'
@@ -799,6 +820,42 @@ out=$($skill/gates.sh verify $lb/it.gates.json $lr $(git -C $lr rev-parse HEAD) 
 python3 -I -c 'import json,sys; p,m,l=sys.argv[1:4]; r=json.load(open(p)); r["map"]=m; r["commands"][0]["log"]=l; json.dump(r,open(p,"w"))' $lb/it.gates.json $lr/.claude/master/gate-map.tsv $ls_/gates-logs/it/1-old.log
 out=$($skill/gates.sh verify $lb/it.gates.json $lr $(git -C $lr rev-parse HEAD) --map $lr/.claude/master/gate-map.tsv); check "gates receipt: verify still reads an old one with absolute paths" '[[ $out == "gates verified it @"* ]]'
 lg; check "gates receipt: a map outside the repo keeps its full path" '[[ "$(rj_top map)" == $lm ]]'
+# a red suite: each named test runs once more alone (27/12: telling a real failure from a busy machine took a run by hand)
+mkdir -p $lr/tools/x
+cat > $lr/tools/x/test_a.py <<EOF
+import os, unittest
+class T(unittest.TestCase):
+    def test_red(self): self.fail("SECRET-UNIT")
+    def test_flaky(self):
+        seen = os.path.exists("$lb/flaky-seen"); open("$lb/flaky-seen", "w").close(); self.assertTrue(seen)
+    def test_ok(self): pass
+EOF
+cat > $lr/run_tests.py <<'EOF'
+import subprocess, sys
+r = subprocess.run([sys.executable, "-B", "-m", "unittest", "discover", "-v", "-s", sys.argv[1]])
+if r.returncode: print("FAILED: tools/x/test_a.py")
+sys.exit(r.returncode)
+EOF
+lc "it: unit tests"; printf 'engine/*\tpython3 run_tests.py tools/x\n' > $lm; rm -f $lb/flaky-seen; lg; alog=$ls_/gates-logs/$(rj 0 log)
+check "gates rerun: a real failure says red again alone, a first-run-only one green alone" '[[ $out == *"red again alone: FAIL: test_red (test_a.T"* && $out == *"green alone (load or order): FAIL: test_flaky (test_a.T"* && $out != *"alone (no rule"* ]]'
+check "gates rerun: the gate stays red; the runner summary line is not rerun" '[ $rc = 1 ] && [[ ${out%%$'"'"'\n'"'"'*} == "gates FAIL it: "* && $out != *"alone: FAILED: "* ]]'
+check "gates rerun: verdicts in the log and the receipt, no output text in the receipt" 'grep -q "=== alone: FAIL: test_red (test_a.T.*→ red again alone" $alog && grep -q "→ green alone" $alog && [[ "$(rj 0 alone)" == *"red again alone"*"test_red"* || "$(rj 0 alone)" == *"test_red"*"red again alone"* ]] && ! grep -q SECRET-UNIT $lb/it.gates.json'
+printf 'engine/*\tzsh names.sh\n' > $lm; lg
+check "gates rerun: an unknown runner is said to be not run alone" '[ $rc = 1 ] && [[ $out == *"not run alone (no rule for this runner): FAIL after-return"* && $out != *"red again"* && $out != *"green alone"* ]]'
+# vitest, with a stand-in npx: a -t that matches nothing exits 0, which is no proof of green
+mkdir -p $lb/bin
+cat > $lb/bin/npx <<'EOF'
+#!/bin/sh
+case "$*" in
+  *"run test/real.test.ts -t"*) echo "      Tests  1 failed | 3 skipped (4)"; exit 1;;
+  *"run test/load.test.ts -t"*) echo "      Tests  1 passed | 3 skipped (4)"; exit 0;;
+  *"run test/gone.test.ts -t"*) echo "      Tests  4 skipped (4)"; exit 0;;
+esac
+printf ' FAIL  test/real.test.ts > s > a (1)\n FAIL  test/load.test.ts > s > b\n FAIL  test/gone.test.ts > s > c\n'
+exit 1
+EOF
+chmod +x $lb/bin/npx; printf 'engine/*\tnpx vitest run\n' > $lm; PATH=$lb/bin:$PATH lg --fresh
+check "gates rerun: vitest by file and title; a rerun that ran no test is not called green" '[[ $out == *"red again alone: FAIL  test/real.test.ts > s > a (1)"* && $out == *"green alone (load or order): FAIL  test/load.test.ts > s > b"* && $out == *"not run alone (the rerun did not show the test, exit 0): FAIL  test/gone.test.ts > s > c"* ]]'
 rm -rf $lr $lb $ls_
 
 # session-guard.sh: pkill / killall / git worktree remove are denied; kill <pid> and the words in text pass; garbage → silence.

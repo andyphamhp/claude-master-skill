@@ -13,6 +13,8 @@
 #   -m          the subject. It always starts with "Master" (the watch's default skip): one that does not gets "Master: " in front.
 #   --prefix P  another fixed prefix instead of "Master: " (a profile whose watch skips another word)
 #   --no-push   commit only (a repo without a remote)
+# Before anything is staged, secret-scan.py reads the ADDED lines of the paths and the subject: a key, token or password →
+# "FAIL secret: <file>:<line> <kind>" (never the value), nothing staged or committed.
 # Steps: add the paths → commit only them → `git pull --rebase --autostash` → push (the autostash puts other changes in the
 # checkout back unstaged: they stay in the working tree and are never part of master's commit). A push refused because origin moved
 # (another machine pushed in between) pulls and pushes again; a git lock (index.lock, "cannot lock ref") is waited out and
@@ -80,6 +82,16 @@ for p in "${paths[@]}"; do
   else gone+=("$p"); fi
 done
 nf=""; [ ${#gone} -gt 0 ] && nf="not found: ${(j:, :)gone}"
+# 27/12: no secret goes into history. Only the added lines are looked at, before anything is staged; values are never printed.
+scan=${0:A:h}/secret-scan.py
+hits=$(python3 -I $scan --message "$msg" 2>&1) && { [ ${#add} -eq 0 ] || hits=$(python3 -I $scan "${add[@]}" 2>&1); }
+rc=$?
+if [ $rc != 0 ]; then
+  found=(${(f)hits})
+  echo "board-commit FAIL secret: ${(j:; :)found[1,5]}$([ ${#found} -gt 5 ] && echo " (+$(( ${#found} - 5 )) more)")"
+  [ $rc = 1 ] && echo "  nothing staged or committed; mask the value, or for a false hit add a line to .claude/master/secret-allow.tsv"
+  exit 1
+fi
 [ ${#add} -gt 0 ] && { g add -A -- "${add[@]}" || fail add; }
 n=0
 if [ ${#keep} -eq 0 ] || git diff --cached --quiet -- "${keep[@]}" 2>/dev/null; then
