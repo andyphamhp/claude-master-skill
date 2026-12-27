@@ -555,11 +555,11 @@ check "board-commit: the value is never printed; nothing staged or committed" '[
 rm -f $bcA/new.md
 kinds_of() { printf '%s\n' "$1" > $bcA/probe.md; (cd $bcA && python3 -I $skill/secret-scan.py probe.md); }
 for l in "-----BEGIN OPENSSH PRIVATE ""KEY-----" "key sk-ant-api03-${fk}${fk}${fk}${fk}${fk}${fk}${fk}" "xoxb-""1234567890-abcdef" "AKIA""ABCDEFGHIJKLMNOP" \
-  "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.${fk}${fk}${fk}" "url https://admin:${fk}${fk}@example.com/x" "DB_PASSWORD=""12345678" "\"api_key\": \"${fk}${fk}x\"" "- **Password**: \`${fk}${fk}\`" "mk: ""0901234567"; do
+  "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.${fk}${fk}${fk}" "url https://admin:${fk}${fk}@example.com/x" "DB_PASSWORD=""12345678" "\"api_key\": \"${fk}${fk}x\"" "- **Password**: \`${fk}${fk}\`" "mk: ""0901234567" "Password: Abc""\$1234" "Mật khẩu: Abc(""123)9" "pass: ""12345678"; do
   out=$(kinds_of "$l"); rc=$?; check "secret-scan hits: ${l[1,14]}" '[ $rc = 1 ] && [[ $out == "probe.md:1 "* && $out != *${fk}${fk}* ]]'
 done
 for l in "Password: ******" "password: …" "token: read it from the env" "token = process.env.TOKEN_V2" "tokens: 150000" "tests pass: 665/665" "secret: <the value>" \
-  'PASSWORD=$DB_PASS1' "https://user:***@host/x" "the password line was masked by hand" "sk-short1" "api key: see 1Password"; do
+  'PASSWORD=$DB_PASS1' "https://user:***@host/x" "the password line was masked by hand" "sk-short1" "api key: see 1Password" 'password: ${DB_PASS}' 'token=$(cat tok)' "password: z.string().min(8)" "password: (empty)"; do
   out=$(kinds_of "$l"); rc=$?; check "secret-scan passes: $l" '[ $rc = 0 ] && [ -z "$out" ]'
 done
 mkdir -p $bcA/.claude/master; printf '# c\nprobe.md\t^DB_PASSWORD=\n' > $bcA/.claude/master/secret-allow.tsv
@@ -854,8 +854,12 @@ esac
 printf ' FAIL  test/real.test.ts > s > a (1)\n FAIL  test/load.test.ts > s > b\n FAIL  test/gone.test.ts > s > c\n'
 exit 1
 EOF
-chmod +x $lb/bin/npx; printf 'engine/*\tnpx vitest run\n' > $lm; PATH=$lb/bin:$PATH lg --fresh
+chmod +x $lb/bin/npx
+sed -i '' 's|^case "\$\*" in|echo "$FOO $*" >> "$(dirname "$0")/calls"\ncase "$*" in|; s|\*"run test/\([a-z]*\)\.test\.ts -t"\*)|*"run "*"test/\1.test.ts -t"*)|' $lb/bin/npx
+printf 'engine/*\tnpx vitest run\n' > $lm; PATH=$lb/bin:$PATH lg --fresh
 check "gates rerun: vitest by file and title; a rerun that ran no test is not called green" '[[ $out == *"red again alone: FAIL  test/real.test.ts > s > a (1)"* && $out == *"green alone (load or order): FAIL  test/load.test.ts > s > b"* && $out == *"not run alone (the rerun did not show the test, exit 0): FAIL  test/gone.test.ts > s > c"* ]]'
+printf 'engine/*\tFOO=keep npx vitest run --project unit\n' > $lm; : > $lb/bin/calls; PATH=$lb/bin:$PATH lg --fresh
+check "gates rerun: keeps the command's options and environment; the title is matched whole" 'grep -qF "keep vitest run --project unit test/real.test.ts -t ^s\ a\ \(1\)$" $lb/bin/calls || { cat $lb/bin/calls; false; }'
 rm -rf $lr $lb $ls_
 
 # session-guard.sh: pkill / killall / git worktree remove are denied; kill <pid> and the words in text pass; garbage → silence.
@@ -1553,6 +1557,11 @@ cp $bf $bd/before
 out=$($br $bf del beta 2>&1); rc=$?; check "board del: a name matching two rows → FAILED, nothing written" '[ $rc = 1 ] && [[ $out == FAILED* ]] && cmp -s $bf $bd/before'
 out=$($br $bf del nobody 2>&1); rc=$?; check "board del: a name matching no row → FAILED, nothing written" '[ $rc = 1 ] && [[ $out == FAILED* ]] && cmp -s $bf $bd/before'
 out=$($br $bf set alpha onlyone 2>&1); rc=$?; check "board set: the wrong number of cells → FAILED, nothing written" '[ $rc = 1 ] && cmp -s $bf $bd/before'
+printf '# Board\n\n## Sessions\n| Session | Item | Files held |\n|---|---|---|\n| short | first |\n| open | first | a.ts\n' > $bd/short.md; cp $bd/short.md $bd/short.before
+for n in short open; do
+  out=$($br $bd/short.md set $n = x 2>&1); rc=$?
+  check "board set: '=' on a $n row that lacks a cell or its closing bar → FAILED, nothing written" '[ $rc = 1 ] && [[ $out == FAILED* ]] && cmp -s $bd/short.md $bd/short.before'
+done
 out=$($br $bf queue P2 new-item "docs/briefs/n.md" "after alpha" 2>&1); rc=$?
 check "board queue: a row with the clock's time at the end of Queued" '[ $rc = 0 ] && grep -A1 "| P1 | old" $bf | tail -1 | grep -qE "^\| P2 \| new-item \| docs/briefs/n.md \| after alpha \| [0-9]{2}/[0-9]{2} [0-9]{2}:[0-9]{2} \|$"'
 $br $bf updated "(live: web abc)" >/dev/null 2>&1
@@ -1593,7 +1602,7 @@ out=$(icl item-a probe-master); rc=$?; check "item-close: another master's sessi
 : > $tmp/session-masters.log
 rm ${iw:?}/tools/.venv; mkdir $iw/tools/.venv; echo real > $iw/tools/.venv/f
 out=$(icl item-a probe-master); rc=$?
-check "item-close: a link that is a real folder is kept and said" '[[ $out == *"tools/.venv is not a link"* ]] && [ -f $iw/tools/.venv/f ] || [ ! -e $iw ]'
+check "item-close: a link that is a real folder is said" '[[ $out == *"tools/.venv is not a link"* ]]'
 check "item-close: links removed, fast-forwarded, worktree removed, the main checkout's own kept" '[ $rc = 0 ] && [[ $out == *"removed $iw"* ]] && [ ! -e $iw ] && [ -f $ir/tools/work/keep ] && [ -d $ir/tools/.venv ]'
 iop item-b sonnet docs/briefs/a.md probe-master >/dev/null; iwb=$id_/repo-wt/item-b
 echo dirty >> $iwb/tools/t
@@ -1601,6 +1610,20 @@ out=$(icl item-b probe-master); rc=$?; check "item-close: a changed worktree is 
 printf '#!/bin/zsh\nprint -r -- "$1 (pid 1) did not exit"; exit 1\n' > $stub/close-item
 iop item-c sonnet docs/briefs/a.md probe-master >/dev/null; iwc=$id_/repo-wt/item-c
 out=$(icl item-c probe-master); rc=$?; check "item-close: a session that did not exit → nothing removed" '[ $rc = 1 ] && [ -L $iwc/tools/work ]'
+printf '#!/bin/zsh\nprint -r -- "closed $1"\n' > $stub/close-item
+iop item-d sonnet docs/briefs/a.md probe-master >/dev/null; iwd=$id_/repo-wt/item-d
+rm ${iwd:?}/tools/work; mkdir $iwd/tools/work; echo mine > $iwd/tools/work/f
+out=$(icl item-d probe-master); rc=$?
+check "item-close: a real folder where a link was, with work in it, is kept" '[ $rc = 3 ] && [[ $out == *"tools/work is not a link"* ]] && [ -f $iwd/tools/work/f ]'
+printf '#!/bin/zsh\nprint -r -- "QUEUED $1 (session limit)"; exit 3\n' > $stub/open-item
+out=$(iop item-e sonnet docs/briefs/a.md probe-master); rc=$?; iwe=$id_/repo-wt/item-e
+check "item-open: QUEUED → exit 3 and the command that opens the session later" '[ $rc = 3 ] && [[ $out == *"QUEUED item-e"*"$stub/open-item item-e sonnet $iwe/docs/briefs/a.md $iwe probe-master"* ]]'
+out=$(iop item-e sonnet docs/briefs/a.md probe-master); rc=$?
+check "item-open: run again on its worktree → says that command" '[ $rc = 1 ] && [[ $out == *"$stub/open-item item-e sonnet $iwe/docs/briefs/a.md $iwe probe-master"* ]]'
+printf '#!/bin/zsh\nprint -r -- "opened $*"\n' > $stub/open-item
+printf 'tools/work\ntools/.venv/\n' > $ir/.gitignore; git -C $ir add -A; igc "ignore as a folder"; git -C $ir push -q origin main
+out=$(iop item-f sonnet docs/briefs/a.md probe-master); rc=$?; iwf=$id_/repo-wt/item-f
+check "item-open: a link .gitignore does not cover is excluded; the worktree is clean" '[ $rc = 0 ] && [[ $out == *"added /tools/.venv"* ]] && [ -L $iwf/tools/.venv ] && [ -z "$(git -C $iwf status --porcelain)" ]'
 rm -rf ${id_:?}
 
 # watch.sh --ack: the running watch takes what is there now as seen, and keeps running.

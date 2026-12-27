@@ -70,6 +70,8 @@ else:
         new = list(args)
         if hit:
             old = cells(lines[hit[0]])
+            if "=" in new and (len(old) != len(head) or not lines[hit[0]].rstrip().endswith("|")):
+                fail("the row \"%s\" does not have the header's %d cells: give every cell, no \"=\"" % (args[0], len(head)))
             old += [""] * (len(head) - len(old))
             if new[0] == key:
                 new[0] = old[0]

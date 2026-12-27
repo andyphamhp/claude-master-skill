@@ -27,26 +27,38 @@ NAMED = re.compile(
     r"(?<![A-Za-z0-9])[\w-]*?(passwords?|passwd|pwd|(?<![\w-])pass(?![\w-])|(?<![\w-])mk(?![\w-])|mật khẩu|mat khau"
     r"|token|secret|api[ _-]?key|access[_-]?key)[\w-]*"
     r"[\"'`*\]]*(?:\s*[:=]\s*|\s+là\s+)[\"'`*]*([^\s\"'`*|,;]+)", re.I)
-MASKED = re.compile(r"…|\.\.\.|x{4,}|X{4,}|[<>{}$•()\[\]]|redacted|masked|example", re.I)
+# a mask anywhere in the value, or a value that is wholly a placeholder; a real password may hold $ ( ) < > { } [ ]
+MASKED = re.compile(r"…|\.\.\.|x{4,}|X{4,}|•{3,}|redacted|masked|example", re.I)
+PLACEHOLDER = re.compile(r"^(?:\$\{|\$\(|\$[A-Za-z_]\w*$|[<{(\[]|[xX•*]+$)")
+CALL = re.compile(r"^[A-Za-z_][\w.?]*[(\[]")
+
+
+def masked(value):
+    return bool(MASKED.search(value) or PLACEHOLDER.match(value))
+
+
+def code(value):
+    """a call or an index, cut where the line has a space, quote or comma: z.string().min(8), headers["""
+    return bool(CALL.match(value) and (value[-1] in "()[]{" or value.count("(") != value.count(")")))
 
 
 def real_value(name, value):
     value = value.rstrip(".:!?")
-    if len(value) < 6 or MASKED.search(value):
+    if len(value) < 6 or masked(value) or code(value):
         return False
     if "://" in value or value.startswith(("/", "./", "../", "~")):
         return False
     if re.fullmatch(r"[A-Za-z_]\w*(\.[A-Za-z_]\w*)+", value):  # env.TOKEN, config.secretV2: code, not a value
         return False
     if value.isdigit():  # "token: 150000" is a count; a password may be digits only
-        return name.lower().startswith(("password", "passwd", "pwd", "mk", "mật", "mat"))
+        return name.lower().startswith(("pass", "pwd", "mk", "mật", "mat"))
     letter = re.search(r"[^\W\d_]", value)
     return bool(letter and (re.search(r"\d", value) or re.search(r"[!@#%^&]", value)))
 
 
 def kinds_in(line):
     found = [kind for kind, rx in KINDS if rx.search(line)]
-    if any(not MASKED.search(m.group(1)) and len(m.group(1)) >= 4 and set(m.group(1)) != {"*"} for m in URL.finditer(line)):
+    if any(not masked(m.group(1)) and len(m.group(1)) >= 4 for m in URL.finditer(line)):
         found.append("password in a URL")
     if any(real_value(m.group(1), m.group(2)) for m in NAMED.finditer(line)):
         found.append("password / token / secret value")

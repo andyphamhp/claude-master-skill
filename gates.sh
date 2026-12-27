@@ -164,35 +164,54 @@ def words(s):
 def plan(name):
     """(shell command, proof of green, proof of red) for one failing test, or None"""
     cd = f"cd {shlex.quote(folder)} && " if folder != "." else ""
+    # the rerun keeps the command's own options and environment; a chain or a pipe cannot take more words
+    plain = not re.search(r"[;&|<>]", rest)
     v = re.match(r"^FAIL\s+(?:\|[^|]*\|\s+)?(\S+\.[cm]?[jt]sx?)(?:\s+>\s+(.*)|\s+\[.*\])?$", name)
-    if v and vitest_here():
-        pick = f" -t {shlex.quote(re.escape(' '.join(v.group(2).split(' > '))))}" if v.group(2) else ""
-        return (f"{cd}npx --no-install vitest run {shlex.quote(v.group(1))}{pick}",
+    if v and plain and vitest_here():
+        title = " ".join(v.group(2).split(" > ")) if v.group(2) else ""
+        pick = f" -t {shlex.quote('^' + re.escape(title) + '$')}" if title else ""
+        sep = " --" if re.match(r"(\w+=\S*\s+)*npm ", rest) else ""
+        return (f"{cd}{rest}{sep} {shlex.quote(v.group(1))}{pick}",
                 r"^\s*Tests\s+\d+ passed", r"^\s*(Tests\s+.*\d+ failed|FAIL\s)")
     u = re.match(r"^(?:FAIL|ERROR): (\w+) \(([\w.]+)\)", name)
     if u:
         dotted = u.group(2) if u.group(2).endswith("." + u.group(1)) else u.group(2) + "." + u.group(1)
         module = dotted.split(".")[0]
         parts = words(rest)
+        env = []
+        while parts and re.match(r"[A-Za-z_]\w*=", parts[0]):
+            env.append(parts.pop(0))
         runner = next((i for i, p in enumerate(parts) if p.endswith("run_tests.py")), None)
+        top = []
         if runner is not None and runner > 0:
             py, folders = parts[0], [p for p in parts[runner + 1:] if not p.startswith("-")]
         elif "unittest" in parts and "-s" in parts[:-1]:
             py, folders = parts[0], [parts[parts.index("-s") + 1]]
+            if "-t" in parts[:-1]:
+                top = ["-t", parts[parts.index("-t") + 1]]
         else:
             return None
         home = next((d for d in folders if os.path.isfile(os.path.join(folder, d, module + ".py"))), None)
         if home is None:
             return None
-        fresh = "CAD_TEST_FRESH=1 " if "--fresh" in parts else ""
-        return (f"{cd}{fresh}{shlex.quote(py)} -m unittest discover -v -s {shlex.quote(home)} -p {module}.py -k {shlex.quote(dotted)}",
-                r"^Ran [1-9]\d* tests?[^\n]*\n\s*OK\b(?! \(skipped)", r"^FAILED \(")
+        if "--fresh" in parts:
+            env.append("CAD_TEST_FRESH=1")
+        prefix = "".join(f"{k}={shlex.quote(x)} " for k, x in (e.split("=", 1) for e in env))
+        args = " ".join(shlex.quote(a) for a in top)
+        # -k matches part of a name: only a run of exactly one test says anything about this one
+        return (f"{cd}{prefix}{shlex.quote(py)} -m unittest discover -v -s {shlex.quote(home)} {args} -p {module}.py -k {shlex.quote(dotted)}",
+                r"^Ran 1 test [^\n]*\n\s*OK\b(?! \(skipped)", r"^Ran 1 test [^\n]*\n\s*FAILED \(")
     p = re.match(r"^FAILED (\S+::\S+)", name)
     if p:
-        k = re.match(r"^(.*?\bpytest\b)", rest)
-        if not k:
+        if not plain or not re.search(r"\bpytest\b", rest):
             return None
-        return (f"{cd}{k.group(1)} {shlex.quote(p.group(1))}", r"\b\d+ passed\b", r"\b\d+ (failed|error)")
+        # keep every option; take out the test paths the command names, or they all run again
+        kept, before, takes_path = rest, "", ("-c", "--rootdir", "--confcutdir", "--ignore", "--deselect", "-p")
+        for w in words(rest.split("pytest", 1)[1]):
+            if not w.startswith("-") and before not in takes_path and (w.endswith(".py") or "::" in w or os.path.isdir(os.path.join(folder, w))):
+                kept = re.sub(rf"\s+{re.escape(w)}(?=\s|$)", "", kept, count=1)
+            before = w
+        return (f"{cd}{kept} {shlex.quote(p.group(1))}", r"\b\d+ passed\b", r"\b\d+ (failed|error)")
     n = re.match(r"^✖ (.*?)(?: \([\d.]+ ?ms\))?$", name)
     if n and re.search(r"(^|\s)--test(\s|$)", rest):
         title = n.group(1)

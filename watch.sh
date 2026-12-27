@@ -334,8 +334,8 @@ while true; do
   if [ -f $st/ack-request ]; then
     # sent before or during that check: read once more, so everything that was there when it was sent is in
     o="$o"$'\n'"$(check)"
-    print -r -- "$o" | grep -E '^(COMMIT|SITE|DONE|ENDED) ' > $st/ack-new
-    o=$(print -r -- "$o" | grep -vE '^(COMMIT|SITE|DONE|ENDED) ' | grep .)
+    print -r -- "$o" | grep -E '^(COMMIT|DONE|ENDED) ' > $st/ack-new
+    o=$(print -r -- "$o" | grep -vE '^(COMMIT|DONE|ENDED) ' | grep .)
     rm -f $st/ack-request; mv $st/ack-new $st/ack-done
   fi
   [ -n "$o" ] && { emit "$o"; exit 0; }
