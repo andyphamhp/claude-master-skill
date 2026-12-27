@@ -28,6 +28,11 @@ test_pids() {  # live processes of this run: the environment marker (ps -e appen
     [[ $c == *"MASTER_TEST_RUN=$MASTER_TEST_RUN"* || $c =~ "probe-[A-Za-z0-9]*-$$( |\$)" ]] && echo $p
   done
 }
+screens_left() {  # screen sessions this run made: a probe name ending in -$$, or a launcher under $tmp in the daemon's command line
+  command screen -ls 2>/dev/null | awk '$1 ~ /^[0-9]+\./ {print $1}' | while read -r s; do   # (macOS shows no environment for screen)
+    [[ ${s#*.} == *-$$ || "$(ps -ww -o command= -p ${s%%.*} 2>/dev/null)" == *"$tmp/"* ]] && echo $s
+  done
+}
 cleanup_run() {
   local pids=(${(f)"$(test_pids)"}) s
   [ ${#pids} -gt 0 ] && { kill ${pids[@]} 2>/dev/null; sleep 1; kill -9 ${pids[@]} 2>/dev/null; }
@@ -761,7 +766,7 @@ printf 'commit x\nevidence: none (test)\n' > $kb/it.done.md; printf '# B\nFiles:
 out=$($skill/done-check.sh $kr it $(git -C $kr rev-parse HEAD) --briefs $kb --map $km 2>&1); check "reuse: done-check accepts and prints the reused line" '[[ $out == "done-check ok it @"*"reused from it @"* ]]'
 # the launcher keeps the master's Claude account (config dir): set → passed on after the CLAUDE* unset, not set → not invented
 cl=$(mktemp -d); mkdir $cl/bin; printf '#!/bin/sh\nexit 0\n' > $cl/bin/open; chmod +x $cl/bin/open
-cfg_open() { MASTER_STATE_DIR=$cl MASTER_OPEN=$cl/bin/open MASTER_START_WAIT=1 MASTER_SHARED_REPO=1 MASTER_PERF="90 50 4000" "$@" $skill/open-session.sh probe-cfg-$$ sonnet briefs/x.md $cl probe-master >/dev/null 2>&1; }
+cfg_open() { MASTER_STATE_DIR=$cl MASTER_SCREEN=/usr/bin/true MASTER_OPEN=$cl/bin/open MASTER_START_WAIT=1 MASTER_SHARED_REPO=1 MASTER_PERF="90 50 4000" "$@" $skill/open-session.sh probe-cfg-$$ sonnet briefs/x.md $cl probe-master >/dev/null 2>&1; }
 cfg_open env CLAUDE_CONFIG_DIR="$cl/acc two"
 check "launcher: CLAUDE_CONFIG_DIR is passed on after the unset" '[ "$(sed -n "/^unset -m/,\$p" $cl/launch-probe-cfg-$$.sh | grep -c "^export CLAUDE_CONFIG_DIR=")" = 1 ] && [ "$(eval "$(grep "^export CLAUDE_CONFIG_DIR=" $cl/launch-probe-cfg-$$.sh)"; print -r -- $CLAUDE_CONFIG_DIR)" = "$cl/acc two" ]'
 cfg_open env -u CLAUDE_CONFIG_DIR
@@ -1329,7 +1334,7 @@ printf '  Deny\n  Deliver\n\no\240\n  ? for shortcuts\n' > $tmp/screen-fixture
 rm -f $tmp/watch-prompt-mA/prompt-*; out=$($w prompt-mA --once); check "watch prompt: a quoted Deny/Deliver above an idle input box → no PROMPT" '[ -z "$out" ]'
 printf 'Do you trust the files in this folder?\n\n\xe2\x9d\xaf 1. Yes, I trust this folder\n  2. No, exit\n' > $tmp/screen-fixture
 rm -f $tmp/watch-prompt-mA/prompt-*; out=$($w prompt-mA --once); check "watch prompt: the numbered folder-trust dialog → PROMPT" '[ "$out" = "PROMPT $np folder-trust dialog (Yes, I trust this folder / No, exit)" ]'
-unset MASTER_SCREEN; kill $(ps -axo pid=,command= | awk -v n="claude -n $np" 'index($0,n) && !/awk/ {print $1}') 2>/dev/null
+export MASTER_SCREEN=$tmp/no-ui; kill $(ps -axo pid=,command= | awk -v n="claude -n $np" 'index($0,n) && !/awk/ {print $1}') 2>/dev/null
 : > $tmp/windows.log; rm -f $tmp/session-masters.log $tmp/screen-fixture; rm -rf $tmp/watch-prompt-m*
 
 # state left by an older watch.sh (no last-check) lists sessions of every master as live: the first run on new code is a fresh baseline
@@ -1684,6 +1689,11 @@ echo "c: hello" > $tmp/ack-ch; out=$($w probe-a --ack 2>&1)
 for i in {1..10}; do kill -0 $ap 2>/dev/null || break; sleep 1; done
 check "watch --ack never absorbs a channel message" '[[ $out != *hello* ]] && grep -q "CHANNEL 1 new: c: hello" $tmp/ack-out'
 kill $ap 2>/dev/null; rm -rf ${wr:?} ${wb:?} $tmp/ack-ch $tmp/slow-in
+
+# before the cleanup quits them: the suite itself leaves no screen session (open-session.sh under a stub screen makes none)
+sl=$(screens_left | tr '\n' ' ')
+check "no screen session of this test run is left (${sl:-none})" '[ -z "$sl" ]'
+for s in ${=sl}; do command screen -S $s -X quit >/dev/null 2>&1; done
 
 # last: nothing this run started is still alive (the cleanup kills it; a survivor of kill -9 means a guard is broken)
 n_left=$(test_pids | wc -l | tr -d ' '); [ $n_left -gt 0 ] && echo "cleanup: killing $n_left leftover test process(es)"
