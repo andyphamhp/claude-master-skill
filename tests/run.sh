@@ -37,6 +37,7 @@ cleanup_run() {
   done
 }
 trap 'cleanup_run; rm -rf $tmp' EXIT
+export MASTER_CLAUDE_BIN=/usr/bin/false
 export MASTER_STATE_DIR=$tmp MASTER_NO_ORPHANS=1
 export MASTER_NO_TERMINAL_SWEEP=1   # never close real Terminal windows from a test
 export MASTER_WATCH_CLAUDE_RE='run\.sh'   # watch.sh: the test run stands in for the claude that owns a watch
@@ -143,7 +144,7 @@ check "description has no second ': ' (YAML)" '[[ $desc != *": "* ]]'
 # the skill is SKILL.md (core) + ref/ (rare detail) + role/ (lead / site protocol): every path quoted in any of them exists
 docs=($skill/SKILL.md $skill/ref/*.md(N) $skill/role/*.md(N))
 for p in ${(u)${(f)"$(grep -ohE '~/\.claude/skills/master/[A-Za-z0-9_./-]+' $docs)"}}; do
-  f=${p/#\~/$HOME}; f=${f%.}
+  f=$skill/${p#'~/.claude/skills/master/'}; f=${f%.}   # in the tree under test: a new script is not in the live folder yet
   check "skill doc path exists: $p" '[ -e $f ]'
 done
 alltext=$(cat $docs)
@@ -1425,6 +1426,154 @@ echo "MASTER_HEAVY_WORKERS=4" > $tmp/machine.env
 MASTER_HEAVY_SLOTS=1 MASTER_HEAVY_RESERVE=schuco:1 MASTER_SHARED_REPO=1 MASTER_SCREEN=$stub/screen-env MASTER_START_WAIT=1 $skill/open-session.sh probe-ph-$$ sonnet /dev/null $rv/schuco probe-master >/dev/null 2>&1
 check "open-session drops inherited values the file does not set" '[ "$(cat $tmp/screen-env)" = "reserve= slots=" ]'
 rm -rf $tmp/machine.env $rv
+
+# usage.sh asks claude -p /usage (a stub here: the suite's default fails, so no test reaches the real one)
+ud=$(mktemp -d); iso() { TZ=UTC date -r $1 "+%Y-%m-%dT%H:%M:%S+00:00"; }; lr=$(($(date +%s)+3600))
+fake() {   # fake <version> <week %>
+  print -r -- '#!/bin/zsh
+[ "$1" = --version ] && { echo "'$1' (Claude Code)"; exit 0; }
+echo "$* key=$ANTHROPIC_API_KEY" >> '$ud'/calls
+echo '"'"'{"type":"system"}'"'"'
+echo '"'"'{"type":"assistant","message":{"usage_report":{"account":"x@y.z","rate_limits":{"limits":[{"kind":"weekly_all","percent":'$2',"resets_at":"'$(iso $lr)'"},{"kind":"weekly_scoped","percent":4,"resets_at":"'$(iso $lr)'"},{"kind":"session","percent":7,"resets_at":"'$(iso $lr)'"}]}}}}'"'" > $ud/claude; chmod +x $ud/claude; }
+u() { ANTHROPIC_API_KEY=test-key MASTER_CLAUDE_BIN=$ud/claude MASTER_STATE_DIR=$ud MASTER_STATUSLINE=$ud/none.json $skill/usage.sh "$@" 2>&1; }
+fake 2.1.358 94; out=$(u 98)
+check "usage: claude's own numbers" '[[ $out == "week 94% (resets $(date -r $lr "+%d/%m %H:%M")) · 5h 7% (resets "* && $out != *STOP* && $out != *old* && $out != *x@y* ]]'
+check "usage: asked without the API key, with no session kept" 'grep -q -- "-p /usage .*--no-session-persistence key=$" $ud/calls'
+fake 2.1.358 99; out=$(u 98); check "usage: an answer is kept for 5 minutes" '[[ $out == "week 94% "* ]] && [ $(wc -l < $ud/calls) = 1 ]'
+check "usage: the account is not kept" '! grep -rq "x@y" $ud/usage-*'
+rm -f $ud/usage-live.json; fake 2.1.358 99; out=$(u 98); check "usage: STOP from a fresh answer" '[[ $out == "week 99% "*" STOP" ]]'
+rm -f $ud/usage-live.json $ud/calls; fake 2.1.100 5; out=$(u)
+check "usage: an older claude is never sent the words; the kept value is old" '[ ! -f $ud/calls ] && [[ $out == "week 99% old "* ]]'
+rm -rf $ud
+
+# usage.sh: one reading per reset window; an idle session's older, lower number never replaces a higher one.
+ud=$(mktemp -d); sl=$ud/statusline.json; now=$(date +%s); r1=$((now+3600)); r2=$((now+7200))
+usl() { echo "{\"rate_limits\":{\"seven_day\":{\"used_percentage\":$1,\"resets_at\":$2}}}" > $sl; }
+u() { MASTER_STATE_DIR=$ud MASTER_STATUSLINE=$sl $skill/usage.sh "$@" 2>&1; }
+usl 93 $r1; out=$(u); check "usage: weekly use and the reset in local time" '[[ $out == "week 93% old (resets $(date -r $r1 "+%d/%m %H:%M"))" ]]'
+usl 88 $r1; out=$(u 98); check "usage: a lower number of the same reset is ignored, under the limit no STOP" '[[ $out == "week 93% old "* && $out != *STOP* ]]'
+usl 98 $r1; out=$(u 98); check "usage: STOP at the limit" '[[ $out == "week 98% old "*" STOP" ]]'
+usl 2 $r2; out=$(u 98); check "usage: a new reset time takes the lower value" '[[ $out == "week 2% old "* && $out != *STOP* ]]'
+usl 99 $r1; out=$(u 98); check "usage: a reading of an older window is ignored" '[[ $out == "week 2% old "* && $out != *STOP* ]]'
+echo "{\"rate_limits\":{\"seven_day\":{\"used_percentage\":2,\"resets_at\":$r2},\"five_hour\":{\"utilization\":99,\"resets_at\":$r1}}}" > $sl
+out=$(u 98); check "usage: 5-hour use shown; STOP is for the week only" '[[ $out == "week 2% old "*" · 5h 99% old "* && $out != *STOP* ]]'
+rm -f $ud/usage-*; usl 99 $((now-60)); out=$(u 98); check "usage: a window already reset never says STOP" '[[ $out == "week: reset passed"* && $out != *STOP* ]]'
+rm -f $sl $ud/usage-*; out=$(u); rc=$?; check "usage: no reading → FAILED, exit 1" '[ $rc = 1 ] && [[ $out == FAILED* ]]'
+out=$(u abc); rc=$?; check "usage: a bad limit → usage, exit 2" '[ $rc = 2 ] && [[ $out == usage:* ]]'
+rm -rf $ud
+
+# board-row.sh: one Sessions row by its name, one Queued row, the Updated line. Tables are found by their header.
+bd=$(mktemp -d); bf=$bd/board.md; br=$skill/board-row.sh
+cat > $bf <<'EOF'
+# Board
+
+Updated: 01/01 00:00 (old)
+
+## Sessions
+| Session | Item | Files held |
+|---|---|---|
+| alpha (Mac, opus) | first | a.ts |
+| beta | second | b.ts |
+| beta (Mac 2) | twin | c.ts |
+
+## Queued
+| Priority | Item | Brief | Why it waits | Queued at |
+|---|---|---|---|---|
+| P1 | old | x.md | busy | 01/01 00:00 |
+
+## Older
+| Prio | Item |
+|---|---|
+| P3 | stays |
+EOF
+cp $bf $bd/before
+out=$($br $bf set alpha = "a.ts, d.ts" 2>&1); rc=$?
+check "board set: replaces the row by name, '=' keeps a cell" '[ $rc = 0 ] && grep -qx "| alpha (Mac, opus) | first | a.ts, d.ts |" $bf'
+$br $bf set "gamma (Mac, sonnet)" third "e|f" >/dev/null 2>&1
+check "board set: a new name is added at the end of Sessions, a pipe is escaped" 'grep -A1 "twin" $bf | tail -1 | grep -qF "| gamma (Mac, sonnet) | third | e\\|f |"'
+$br $bf del gamma >/dev/null 2>&1; check "board del: removes the row" '! grep -q gamma $bf'
+cp $bf $bd/before
+out=$($br $bf del beta 2>&1); rc=$?; check "board del: a name matching two rows → FAILED, nothing written" '[ $rc = 1 ] && [[ $out == FAILED* ]] && cmp -s $bf $bd/before'
+out=$($br $bf del nobody 2>&1); rc=$?; check "board del: a name matching no row → FAILED, nothing written" '[ $rc = 1 ] && [[ $out == FAILED* ]] && cmp -s $bf $bd/before'
+out=$($br $bf set alpha onlyone 2>&1); rc=$?; check "board set: the wrong number of cells → FAILED, nothing written" '[ $rc = 1 ] && cmp -s $bf $bd/before'
+out=$($br $bf queue P2 new-item "docs/briefs/n.md" "after alpha" 2>&1); rc=$?
+check "board queue: a row with the clock's time at the end of Queued" '[ $rc = 0 ] && grep -A1 "| P1 | old" $bf | tail -1 | grep -qE "^\| P2 \| new-item \| docs/briefs/n.md \| after alpha \| [0-9]{2}/[0-9]{2} [0-9]{2}:[0-9]{2} \|$"'
+$br $bf updated "(live: web abc)" >/dev/null 2>&1
+check "board updated: the line with the clock's time" 'grep -qE "^Updated: [0-9]{2}/[0-9]{2} [0-9]{2}:[0-9]{2} \(live: web abc\)$" $bf'
+check "board: the other table is untouched" 'grep -qx "| P3 | stays |" $bf'
+printf '| Item |\n|---|\n' > $bd/none.md; out=$($br $bd/none.md del x 2>&1); rc=$?; check "board: no Sessions table → FAILED" '[ $rc = 1 ] && [[ $out == FAILED* ]]'
+out=$($br 2>&1); rc=$?; check "board-row no args → usage, exit 2" '[ $rc = 2 ] && [[ $out == usage:* ]]'
+rm -rf $bd
+
+# item-open.sh / item-close.sh: a worktree with its links and its session in one command, and back.
+id_=$(mktemp -d); id_=${id_:A}; ir=$id_/repo; iw=$id_/repo-wt/item-a; io=$skill/item-open.sh; ic=$skill/item-close.sh
+git init -q --bare -b main $id_/origin.git; git init -q -b main $ir
+igc() { git -C $ir -c user.email=t@t -c user.name=t commit -q -m "$1"; }
+mkdir -p $ir/.claude $ir/docs/briefs $ir/tools
+printf -- '- Worktree links: tools/work, tools/.venv\n' > $ir/.claude/master-profile.md
+printf 'tools/work\ntools/.venv\n' > $ir/.gitignore; echo brief > $ir/docs/briefs/a.md; echo t > $ir/tools/t
+git -C $ir add -A; igc base; git -C $ir remote add origin $id_/origin.git; git -C $ir push -q origin main
+printf '#!/bin/zsh\nprint -r -- "opened $*"\n' > $stub/open-item; printf '#!/bin/zsh\nprint -r -- "closed $1"\n' > $stub/close-item
+chmod +x $stub/open-item $stub/close-item
+iop() { (cd $ir && MASTER_OPEN_SESSION=$stub/open-item $io "$@" 2>&1); }
+icl() { (cd $ir && MASTER_CLOSE_SESSION=$stub/close-item $ic "$@" 2>&1); }
+out=$($io 2>&1); rc=$?; check "item-open no args → usage, exit 2" '[ $rc = 2 ] && [[ $out == usage:* ]]'
+out=$(iop item-a sonnet docs/briefs/a.md probe-master); rc=$?
+check "item-open: a missing link target → FAILED, no worktree" '[ $rc = 1 ] && [[ $out == FAILED* ]] && [ ! -e $iw ]'
+mkdir -p $ir/tools/work $ir/tools/.venv; echo data > $ir/tools/work/keep
+echo local > $ir/docs/briefs/new.md
+out=$(iop item-a sonnet docs/briefs/new.md probe-master); rc=$?
+check "item-open: a brief that is not in origin's main → FAILED, no worktree" '[ $rc = 1 ] && [[ $out == FAILED* ]] && [ ! -e $iw ]'
+out=$(iop item-a sonnet $ir/docs/briefs/a.md probe-master); rc=$?
+check "item-open: opens the session with the brief inside the worktree" '[ $rc = 0 ] && [ "$out" = "opened item-a sonnet $iw/docs/briefs/a.md $iw probe-master" ]'
+check "item-open: branch andy-<date>-<item> from origin's main" '[ "$(git -C $iw branch --show-current)" = andy-$(date +%Y-%m-%d)-item-a ]'
+check "item-open: links to the main checkout's own" '[ -L $iw/tools/work ] && [ "$(readlink $iw/tools/.venv)" = $ir/tools/.venv ]'
+out=$(iop item-a sonnet docs/briefs/a.md probe-master); rc=$?; check "item-open: an existing folder → FAILED" '[ $rc = 1 ] && [[ $out == FAILED* ]]'
+# the item lands: main moves on past the worktree's head
+echo more > $ir/tools/t; git -C $ir add -A; igc landed; git -C $ir push -q origin main
+echo "item-a other-master" > $tmp/session-masters.log
+out=$(icl item-a probe-master); rc=$?; check "item-close: another master's session → FAILED, nothing removed" '[ $rc = 1 ] && [[ $out == FAILED* ]] && [ -L $iw/tools/work ]'
+: > $tmp/session-masters.log
+rm ${iw:?}/tools/.venv; mkdir $iw/tools/.venv; echo real > $iw/tools/.venv/f
+out=$(icl item-a probe-master); rc=$?
+check "item-close: a link that is a real folder is kept and said" '[[ $out == *"tools/.venv is not a link"* ]] && [ -f $iw/tools/.venv/f ] || [ ! -e $iw ]'
+check "item-close: links removed, fast-forwarded, worktree removed, the main checkout's own kept" '[ $rc = 0 ] && [[ $out == *"removed $iw"* ]] && [ ! -e $iw ] && [ -f $ir/tools/work/keep ] && [ -d $ir/tools/.venv ]'
+iop item-b sonnet docs/briefs/a.md probe-master >/dev/null; iwb=$id_/repo-wt/item-b
+echo dirty >> $iwb/tools/t
+out=$(icl item-b probe-master); rc=$?; check "item-close: a changed worktree is kept" '[ $rc = 3 ] && [[ $out == *"kept $iwb"* ]] && [ -d $iwb ]'
+printf '#!/bin/zsh\nprint -r -- "$1 (pid 1) did not exit"; exit 1\n' > $stub/close-item
+iop item-c sonnet docs/briefs/a.md probe-master >/dev/null; iwc=$id_/repo-wt/item-c
+out=$(icl item-c probe-master); rc=$?; check "item-close: a session that did not exit → nothing removed" '[ $rc = 1 ] && [ -L $iwc/tools/work ]'
+rm -rf ${id_:?}
+
+# watch.sh --ack: the running watch takes what is there now as seen, and keeps running.
+wr=$(mktemp -d); git -C $wr init -q -b main; gcm() { git -C $wr -c user.email=t@t -c user.name=t commit -q --allow-empty -m "$1"; }
+wb=$(mktemp -d); gcm base
+out=$($w probe-a --ack 2>&1); rc=$?; check "watch --ack with no running watch → says so, exit 1" '[ $rc = 1 ] && [[ $out == "no running watch"* ]]'
+MASTER_WATCH_NO_SWEEP=1 $w probe-a --repo $wr --briefs $wb --every 30 > $tmp/ack-out 2>&1 & ap=$!; sleep 2
+gcm "R-5 item-z: handled"; touch $wb/item-z.done.md
+out=$($w probe-a --ack 2>&1); rc=$?
+check "watch --ack prints the commit and done file as seen, at once" '[ $rc = 0 ] && [[ $out == *"seen COMMIT ${wr:t} main "*" R-5 item-z: handled"* && $out == *"seen DONE ${wb:A}/item-z.done.md"* ]]'
+check "watch --ack leaves the watch running and silent" 'kill -0 $ap 2>/dev/null && [ ! -s $tmp/ack-out ]'
+out=$($w probe-a --ack 2>&1); check "watch --ack with nothing new says so" '[ "$out" = "seen nothing new" ]'
+gcm "R-6 item-z: after the ack"; kill -USR1 $ap 2>/dev/null
+for i in {1..10}; do kill -0 $ap 2>/dev/null || break; sleep 1; done
+check "watch: an event after the ack still wakes" '! kill -0 $ap 2>/dev/null && grep -q "R-6 item-z: after the ack" $tmp/ack-out && ! grep -q "R-5" $tmp/ack-out'
+kill $ap 2>/dev/null
+# the race: the commit and the ack land while a check is running (a slow df holds it open)
+mkdir -p $stub/slow; printf '#!/bin/zsh\n[ -f %s ] && { rm %s; : > %s; sleep 3; }\nexec /bin/df "$@"\n' $tmp/slow-on $tmp/slow-on $tmp/slow-in > $stub/slow/df; chmod +x $stub/slow/df
+PATH=$stub/slow:$PATH MASTER_WATCH_NO_SWEEP=1 $w probe-a --repo $wr --briefs $wb --every 1 > $tmp/ack-out 2>&1 & ap=$!; sleep 2
+: > $tmp/slow-on; for i in {1..50}; do [ -f $tmp/slow-in ] && break; sleep 0.1; done
+gcm "R-7 item-z: during a check"
+out=$($w probe-a --ack 2>&1); rc=$?
+check "watch --ack during a check: absorbed, not a wake" '[ $rc = 0 ] && [[ $out == *"R-7 item-z: during a check"* ]] && kill -0 $ap 2>/dev/null && [ ! -s $tmp/ack-out ]'
+kill $ap 2>/dev/null; wait $ap 2>/dev/null
+# a channel line is never absorbed: it wakes the watch even when an ack is waiting
+MASTER_WATCH_NO_SWEEP=1 $w probe-a --repo $wr --channel-cmd "cat $tmp/ack-ch 2>/dev/null; true" --channel-min 0 --every 30 > $tmp/ack-out 2>&1 & ap=$!; sleep 2
+echo "c: hello" > $tmp/ack-ch; out=$($w probe-a --ack 2>&1)
+for i in {1..10}; do kill -0 $ap 2>/dev/null || break; sleep 1; done
+check "watch --ack never absorbs a channel message" '[[ $out != *hello* ]] && grep -q "CHANNEL 1 new: c: hello" $tmp/ack-out'
+kill $ap 2>/dev/null; rm -rf ${wr:?} ${wb:?} $tmp/ack-ch $tmp/slow-in
 
 # last: nothing this run started is still alive (the cleanup kills it; a survivor of kill -9 means a guard is broken)
 n_left=$(test_pids | wc -l | tr -d ' '); [ $n_left -gt 0 ] && echo "cleanup: killing $n_left leftover test process(es)"

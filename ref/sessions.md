@@ -14,6 +14,14 @@ no "close window?" dialog; still `bypassPermissions`, still in `ListAgents`, sti
 
     ~/.claude/skills/master/open-session.sh <item> <model> <brief> <repo> <master id>
 
+An item with its own worktree, from the main checkout:
+
+    ~/.claude/skills/master/item-open.sh <item> <model> <brief> <master id> [--from <ref>]
+
+It makes `../<repo>-wt/<item>` on branch `andy-<date>-<item>` from origin's main (after a fetch), or from `<ref>`, links each
+path of the profile's `Worktree links` to the main checkout's own, and opens the session on the brief inside the worktree. It
+refuses before making anything: brief not in that commit, folder exists, link target missing.
+
 - `<item>` is the session name ([a-z0-9-], ≤ 24), `<model>` by the model rule, `<repo>` the folder it works in.
 - `<master id>` is master's own **`claude -n` name** (fixed: `<project>-lead`, `<project>-site`, or for a single-machine project
   `<project>-master`; never a `local_…` id or a title: those change when master restarts and the session's `done:` goes to a dead
@@ -108,6 +116,10 @@ Andy 03/12: "đảm bảo các session không bị xung đột với nhau". Thre
 A collision that happens anyway: stop the later session, tell Andy, record it on the board.
 
 ## §close — closing sessions, sweeping, worktrees
+- An item in its own worktree, from the main checkout: `~/.claude/skills/master/item-close.sh <item> <master id>`. In order:
+  close-session.sh; remove the profile's `Worktree links`, each only when it is a symlink (never by hand); fast-forward to
+  origin's main when the tree is clean and its HEAD is already in it; worktree-done.sh. It deletes nothing else and prints one
+  line for each step that did not go through. The single steps below are for other sessions.
 - A screen or iTerm session: `~/.claude/skills/master/close-session.sh <name>` (sends `/exit`, waits; a screen that will not exit is
   quit, an iTerm one is left and Andy told).
 - Then `close-session.sh --sweep --master <master>`: prints `swept <n>, orphans <m>`: ended screens / windows, plus orphaned

@@ -187,13 +187,15 @@ Keep it inside the length rule: drop empty lines; a quiet check is one line.
 Details and mechanics: ref/sessions.md (open-session.sh and heavy.sh print a pointer to it when they hit a rare case).
 
 - **Start a session:** write `<briefs dir>/<date>-<item>.md`, then
-  `~/.claude/skills/master/open-session.sh <item> <model> <brief> <repo> <master id>`. `<master id>` is master's own fixed
+  `~/.claude/skills/master/open-session.sh <item> <model> <brief> <repo> <master id>`; an item in its own worktree is one
+  command from the main checkout, brief committed and pushed first: `~/.claude/skills/master/item-open.sh <item> <model> <brief> <master id>`
+  (worktree, branch, the profile's `Worktree links`, the session). `<master id>` is master's own fixed
   `claude -n` name (`<project>-lead`, `<project>-site`, or `<project>-master` on a single machine), never a `local_…` id. The
   session runs in a detached `screen` (Andy looks with `screen -r <item>`), in bypassPermissions, with the session guard and the
   ~150k compaction window. The script prints one line: `opened …` / `QUEUED <item> (n/max running in <project>)` / `QUEUED <item>
   (machine busy: …)` / `QUEUED <item> (repo held by <other>)` / `FAILED …`. QUEUED → a row in the board's Queued table; FAILED →
-  `close-session.sh --sweep --master <master>` and tell Andy. Put the session on the board (Sessions: name, repo, files held) and
-  check it appears in `ListAgents`. Nested `start_session` only when Andy asks for it.
+  `close-session.sh --sweep --master <master>` and tell Andy. Put the session on the board (`board-row.sh <board> set <name> …`
+  or `queue …`, ref/scripts.md §board-row) and check it appears in `ListAgents`. Nested `start_session` only when Andy asks for it.
 - **Never use the Agent tool** (it runs hidden inside master): implementing AND reviewing (request, code, outward-message review)
   are session work. Reviews go through the profile's review runner when it has one (implementer sessions call it for their own code
   review too). How many agents a session uses is its own business.
@@ -216,20 +218,23 @@ Details and mechanics: ref/sessions.md (open-session.sh and heavy.sh print a poi
   unanswered, 60 while a session is in flight). It exits only when something changed and prints one line per event; that exit wakes
   master. Act on the lines, do the heartbeat work (notifications, board sessions, paused sessions, Queued rows, channel,
   `checkpoint.sh tick`), then, if the events of this wake were already handled, run the same command with `--rebaseline`, and start
-  the watch again in the same turn. `ALREADY <pid>` → a watch runs: end the turn. A wake that ends with `see …/ref/watch.md §X` →
+  the watch again in the same turn. Handled something while a watch runs (a done report by message, your own landing) →
+  `watch.sh <master> --ack`: it takes it as seen and does not wake for it. `ALREADY <pid>` → a watch runs: end the turn. A wake that ends with `see …/ref/watch.md §X` →
   read that section now. Nothing in flight or queued → stop the watch (TaskStop) and any check cron / wait loop you armed
   (power); start it again in the turn that starts the next session.
 - **Quota.** A session that reports "paused (usage limit)" stays open: mark it `PAUSED (usage limit)` on the board, keep its slot,
   do not close it or start a twin. On each heartbeat send every paused session one line: "Quota check: nếu đã có quota thì làm tiếp
   từ chỗ dừng; nếu chưa thì trả lời 'still paused' và dừng." Progress → clear the mark. If master itself hits the limit, it resumes
   after the reset from the board, plan and status files. Never ask Andy to restart anything for a quota pause; one digest line.
+  How much is used: `~/.claude/skills/master/usage.sh [stop %]` (never read the status-line file by hand).
 - **Brief** (`SendMessage` to a live session, or a new session). Every brief has: goal + ledger id + spec path; the request quoted
   verbatim next to your restated meaning; files the session may touch as ONE line `Files: <glob>, <glob>` (done-check.sh reads it)
   and what it must not touch; acceptance tests stated as numbers **with their source and units**; when the profile has a **gate
   map**, "run `~/.claude/skills/master/gates.sh run <worktree> <item> --map <gate map> --out <briefs dir>` on your final commit and
   report its line (run it again after a rebase that brings code; unchanged passes are reused)"; **test less, drop no gate**: while
   working only the named or related tests, the full suites once on the exact head that lands, again only when a merge brings code,
-  never on a commit of docs or evidence only; each review run also runs `perf-event.sh review <item>`; the gates from the profile (TDD red-first, type check, touched suites, review before merge, full suites by exit
+  never on a commit of docs or evidence only; a session that changes sheets or lists runs the whole baseline test before it sends
+  a hash, and explains every moved entry by a script; each review run also runs `perf-event.sh review <item>`; the gates from the profile (TDD red-first, type check, touched suites, review before merge, full suites by exit
   code through `heavy.sh` — never a worker count of its own —, evidence images, pre-deploy checks); "shut down every simulator you
   booted and stop your own servers / watchers / headless Chrome / test processes before reporting"; "push after each commit; land
   on main (rebase, fast-forward, push, never --force) before any deploy"; the profile's `QA key file` path when the item has a
@@ -275,9 +280,10 @@ Details and mechanics: ref/sessions.md (open-session.sh and heavy.sh print a poi
 - **Close what is finished, the same turn** (Andy 05/12: "nguyên tắc là các session rảnh thì cần phải đóng lại", "cần phải đóng các session khi xong việc chứ"). A session master
   opened lives only while it has work (research, read-only, prereq and landing sessions too). When a done report is accepted,
   nothing else is queued for that session, it holds no open question, Andy action or scheduled recheck, and its worktree is clean
-  (evidence copied out first): remove its board row, `close-session.sh <name>`, then
-  `~/.claude/skills/master/worktree-done.sh <its worktree>` (removes it only when nothing would be lost; `kept …` → copy out what
-  matters or name it in the digest), then start the top Queued row. Every master turn ends with no idle session of its own:
+  (evidence copied out first): `board-row.sh <board> del <name>`, then, from the main checkout,
+  `~/.claude/skills/master/item-close.sh <item> <master id>` (closes the session, removes the profile's links, brings the worktree
+  to main, removes it only when nothing would be lost; `kept …` / a printed line → copy out what matters or name it in the digest;
+  no worktree of its own → `close-session.sh <name>`), then start the top Queued row. Every master turn ends with no idle session of its own:
   `close-session.sh --sweep --master <master>` and a look at `screen -ls` / `ListAgents`. Sessions of other projects or Andy's own
   tabs: never close them; name the idle ones to Andy in one line.
 - **No report?** While a session is in flight, check every 20–30 min (not more): new commits carrying its ledger id, a new
@@ -340,7 +346,8 @@ improve a number. At the end of every master turn run the profile's publish comm
 Three tables, kept current every turn: **Sessions** (name · item · ledger id · files held · started · last proof) · **Intake queue**
 (time · from · request · class · ledger id · priority · placed in) · **Waiting** (who · what · since · unblocks), plus **Queued**
 (priority · item · brief · why it waits · queued at). Remove finished rows after their release is recorded in the plan and status.
-No board file → create it with these tables. Keep it under ~150 lines: move finished rows to `<board>-archive.md`.
+Rows of Sessions and Queued are changed with
+`~/.claude/skills/master/board-row.sh`, never by an edit script of your own. No board file → create it with these tables. Keep it under ~150 lines: move finished rows to `<board>-archive.md`.
 
 ## Reference files (read when a script or a step points to them)
 

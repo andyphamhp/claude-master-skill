@@ -9,7 +9,10 @@ All in `~/.claude/skills/master/`. They keep their state in `state/` (`windows.l
 | `profile.sh` | which profile to read; `--lint` (naming / launch rules); `--load` (role and the files to read at Step 0) |
 | `master` | Andy's one command: `master` [project] / `master --list`; name from the Machines row, screen `m-<project>`, re-attach if running |
 | `start-master.sh` | starts master: `claude -n <name> --autocompact 200k --settings master-settings.json` (ref/checkpoint.md §3) |
-| `watch.sh` | the silent heartbeat (ref/watch.md); `--rebaseline` absorbs events already handled |
+| `watch.sh` | the silent heartbeat (ref/watch.md); `--rebaseline` absorbs events already handled, `--ack` the same while a watch runs |
+| `item-open.sh` / `item-close.sh` | an item's worktree, profile links and session: start and end (ref/sessions.md §open, §close) |
+| `board-row.sh` | one row of the board's Sessions / Queued tables, and the `Updated:` line (§board-row) |
+| `usage.sh` | weekly and 5-hour use and reset times; `STOP` at or above the given limit |
 | `board-commit.sh` | master's commits: only the given paths, `Master: ` subject, pull --rebase + push with retries, one line, exit code |
 | `since.sh` | "what has been done since …": items landed on main, master's accept / deploy lines, board rows, open client files |
 | `worktree-done.sh` | removes a landed worktree only when nothing would be lost; `--sweep <repo>` for all |
@@ -33,6 +36,13 @@ After changing a script, a script command in SKILL.md or a file in `ref/` / `rol
 `ok <n>` or the failures and exits non-zero on any failure. The run cleans up every process it starts (open / osascript / screen are
 stubs; leftovers are killed by pid at the end and a survivor fails the run), so it never leaves sessions or windows behind.
 
+## board-row
+
+`board-row.sh <board> set <name> <cell2> … <cellN>` adds the Sessions row of that name or replaces it (`=` keeps a cell as it
+is); `del <name>` removes it; `queue <priority> <item> <brief or what> <why it waits>` adds a Queued row stamped with the clock;
+`updated "<text>"` rewrites the `Updated:` line. A name is the first cell, or its part before ` (`. Tables are found by their
+header. A name that matches no row (for `del`) or two rows prints `FAILED …` and nothing is written.
+
 ## ledger-add
 
 `ledger-add.sh <repo> --andy "<YYYY-MM-DD HH:MM:SS>"|- [--transcript F] --text "<verbatim>" --info "<class → action>"`, or
@@ -54,3 +64,4 @@ Profile keys (`- Key: \`value\`` lines in the project's master profile, read by 
 | `Channel self` | watch.sh `--channel-self` | a regex for the channel lines that are our own sends and reactions (never wake master) |
 | `Like command` | channel-like.sh | the command that likes messages; `{ids}` = the comma-separated ids |
 | `QA key file` | briefs (ref/sessions.md §open) | path only to the live QA account's key file; never print the key |
+| `Worktree links` | item-open.sh, item-close.sh | comma list of repo-relative paths a new worktree links to the main checkout's own |

@@ -30,6 +30,10 @@
 #   --every S          seconds between checks (default 60)
 #   --max-hours H      wake with TIMEOUT after H hours (default 12), so a forgotten watch never runs forever
 #   --once             one check, print, exit (tests; the first ever check only records the baseline)
+#   --ack              (watch.sh <master> --ack) tells the running watch that what is there now is handled: it prints the present
+#                      commits, done files and ended sessions as "seen <EVENT> …" lines (or "seen nothing new") and keeps running.
+#                      Channel, prompt, publish and disk lines are never absorbed: they wake it as usual. No running watch →
+#                      "no running watch for <master>", exit 1. An event that arrives after the ack wakes. (27/12: 25 restarts.)
 #   --rebaseline       one check that records the current state as seen, prints what it absorbed as "seen <EVENT> …" lines and
 #                      exits; the channel command is not run (its messages are never absorbed). Master runs it before starting the
 #                      watch at the end of a turn whose events it already handled: otherwise the restarted watch wakes it again for
@@ -58,7 +62,7 @@ usage="usage: watch.sh <master> [--repo DIR]... [--branch B] [--skip RE] [--brie
 m=$1
 [ -z "$m" ] && { echo $usage; exit 2; }
 shift
-repos=(); briefs=(); fetch=0; tick=0; every=60; maxh=12; once=0; rebase=0; branch=""; skip='^Master'
+repos=(); briefs=(); fetch=0; tick=0; every=60; maxh=12; once=0; rebase=0; ack=0; branch=""; skip='^Master'
 chcmd=""; chself=""; chmin=30; publog=""; pubstale=6
 while [ $# -gt 0 ]; do
   case $1 in
@@ -77,6 +81,7 @@ while [ $# -gt 0 ]; do
     --max-hours) [ $# -ge 2 ] || { echo $usage; exit 2; }; maxh=$2; shift 2 ;;
     --once) once=1; shift ;;
     --rebaseline) once=1; rebase=1; shift ;;
+    --ack) ack=1; shift ;;
     *) echo "watch: unknown argument $1"; exit 2 ;;
   esac
 done
@@ -95,6 +100,25 @@ has_claude_ancestor() {
   done
   return 1
 }
+# --ack: the running watch takes the present commits, done files and ended sessions as seen and goes on. The watch does the
+# reading itself (it knows its repos, and no second process touches its state); USR1 only cuts its sleep short. The `ackable`
+# file holds the pid of a watch that traps USR1: an older watch.sh would die of it.
+if [ $ack = 1 ]; then
+  op=$(cat $pidf 2>/dev/null)
+  none() { rm -f $st/ack-request $st/ack-done; echo "no running watch for $m${1:+ ($1)}"; exit 1; }
+  [ -n "$op" ] && kill -0 $op 2>/dev/null && ! older_than_boot $pidf && ps -o command= -p $op 2>/dev/null | grep -qE "watch\.sh $m( |\$)" || none
+  [ "$(cat $st/ackable 2>/dev/null)" = $op ] || none "watch $op is from an older watch.sh: use --rebaseline"
+  rm -f $st/ack-done; : > $st/ack-request
+  for i in {1..${MASTER_ACK_WAIT:-180}}; do
+    kill -USR1 $op 2>/dev/null
+    for j in {1..10}; do [ -f $st/ack-done ] && break 2; sleep 0.1; done
+    kill -0 $op 2>/dev/null || break
+  done
+  [ -f $st/ack-done ] || none "it ended or did not answer: read its output"
+  if [ -s $st/ack-done ]; then sed 's/^/seen /' $st/ack-done; else echo "seen nothing new"; fi
+  rm -f $st/ack-done; exit 0
+fi
+
 if [ $once = 0 ]; then
   op=$(cat $pidf 2>/dev/null)
   if [ -n "$op" ] && [ "$op" != $$ ] && kill -0 $op 2>/dev/null && ! older_than_boot $pidf; then
@@ -114,6 +138,8 @@ if [ $once = 0 ]; then
   trap '[ -n "$slp" ] && kill $slp 2>/dev/null; exit 143' TERM
   trap '[ -n "$slp" ] && kill $slp 2>/dev/null; exit 130' INT
   trap '[ -n "$slp" ] && kill $slp 2>/dev/null; exit 129' HUP
+  trap '[ -n "$slp" ] && kill $slp 2>/dev/null' USR1   # --ack
+  rm -f $st/ack-request $st/ack-done; echo $$ > $st/ackable
 fi
 
 key() { echo ${1//\//_}; }
@@ -304,7 +330,15 @@ while true; do
   if [ $fetch -gt 0 ] && [ $(( now - lastfetch )) -ge $(( fetch * 60 )) ]; then
     for r in $repos; do timeout 60 git -C $r fetch -q origin 2>/dev/null; done; lastfetch=$now
   fi
-  o=$(check) && { emit "$o"; exit 0; }
+  o=$(check)
+  if [ -f $st/ack-request ]; then
+    # sent before or during that check: read once more, so everything that was there when it was sent is in
+    o="$o"$'\n'"$(check)"
+    print -r -- "$o" | grep -E '^(COMMIT|SITE|DONE|ENDED) ' > $st/ack-new
+    o=$(print -r -- "$o" | grep -vE '^(COMMIT|SITE|DONE|ENDED) ' | grep .)
+    rm -f $st/ack-request; mv $st/ack-new $st/ack-done
+  fi
+  [ -n "$o" ] && { emit "$o"; exit 0; }
   if [ -n "$chcmd" ] && [ $(( now - lastchan )) -ge $(( chmin * 60 )) ]; then lastchan=$now; o=$(channel) && { emit "$o"; exit 0; }; fi
   if [ -z "$MASTER_WATCH_NO_SWEEP" ] && [ $(( now - lastsweep )) -ge ${MASTER_SWEEP_EVERY:-600} ]; then
     rm -f $dir/sweep-closed-$m

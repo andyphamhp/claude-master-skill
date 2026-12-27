@@ -25,6 +25,13 @@ SendMessage, a commit master already read), run the same command with `--rebasel
 what it absorbed as `seen <EVENT> …` lines and exits; the channel is never absorbed. A `seen` line that master had not handled is
 still news: handle it in that turn. (Review 08-12/12: ~96 master replies were "already handled in the previous turn".)
 
+## §ack
+`watch.sh <master> --ack` while a watch runs: the running watch takes the commits, done files and ended sessions of this moment as
+seen, keeps running, and `--ack` prints them as `seen <EVENT> …` lines (`seen nothing new` when none). Use it right after handling
+something that would otherwise wake you. A channel message is never absorbed, and an event that arrives after the ack still wakes.
+`no running watch for <master> (…)` (exit 1) → start the watch with `--rebaseline` first, as above. A `seen` line that master had
+not handled is still news.
+
 ## §ALREADY
 A second watch is refused (`ALREADY <pid>`): on `ALREADY`, master does NOT start another and does not treat it as an event; the
 running watch will wake it, so master just ends the turn. A stale pid file (older than the boot, a pid that is not a watch of this
