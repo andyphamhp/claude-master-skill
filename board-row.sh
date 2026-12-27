@@ -59,7 +59,8 @@ elif cmd == "queue":
     lines.insert(end, done)
 elif cmd == "unqueue":
     _, start, end = table(["Priority", "Item"])
-    hit = [i for i in range(start, end) if cells(lines[i])[1:2] == [args[0]]]
+    item = re.sub(r"(?<!\\)\|", r"\\|", args[0])   # as row() wrote it
+    hit = [i for i in range(start, end) if cells(lines[i])[1:2] == [item]]
     if len(hit) != 1:
         fail("%d Queued rows have the item \"%s\"" % (len(hit), args[0]))
     done = "removed " + lines.pop(hit[0])

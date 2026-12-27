@@ -557,12 +557,14 @@ kinds_of() { printf '%s\n' "$1" > $bcA/probe.md; (cd $bcA && python3 -I $skill/s
 for l in "-----BEGIN OPENSSH PRIVATE ""KEY-----" "key sk-ant-api03-${fk}${fk}${fk}${fk}${fk}${fk}${fk}" "xoxb-""1234567890-abcdef" "AKIA""ABCDEFGHIJKLMNOP" \
   "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.${fk}${fk}${fk}" "url https://admin:${fk}${fk}@example.com/x" "DB_PASSWORD=""12345678" "\"api_key\": \"${fk}${fk}x\"" "- **Password**: \`${fk}${fk}\`" "mk: ""0901234567" "Password: Abc""\$1234" "Mật khẩu: Abc(""123)9" "pass: ""12345678" \
   "Mật khẩu đăng nhập: ""Abc@1234" "mật khẩu mới: ""Abc@1234" "pass wifi: ""12345678" "Password for admin: ""Abc@1234" \
-  "Password: Abc,""12345" "pwd: Abc;""12345" "Mật khẩu: Nguyen.""van2024"; do
+  "Password: Abc,""12345" "pwd: Abc;""12345" "Mật khẩu: Nguyen.""van2024" \
+  "secret password: ""12345678" "api key and password: ""12345678" "secret password: Nguyen.""van2024" 'DB_PASSWORD=$DB_PASS1;API_'"TOKEN=abc12345x"; do
   out=$(kinds_of "$l"); rc=$?; check "secret-scan hits: ${l[1,14]}" '[ $rc = 1 ] && [[ $out == "probe.md:1 "* && $out != *${fk}${fk}* ]]'
 done
 for l in "Password: ******" "password: …" "token: read it from the env" "token = process.env.TOKEN_V2" "tokens: 150000" "tests pass: 665/665" "secret: <the value>" \
   'PASSWORD=$DB_PASS1' "https://user:***@host/x" "the password line was masked by hand" "sk-short1" "api key: see 1Password" 'password: ${DB_PASS}' 'token=$(cat tok)' "password: z.string().min(8)" "password: (empty)" \
-  "  password: z.string()," "password = form.password2" "token: auth.tokenV2," 'password: ${DB_PASS};' "Password: ******," "pass rate over all runs: 99.5%"; do
+  "  password: z.string()," "password = form.password2" "token: auth.tokenV2," 'password: ${DB_PASS};' "Password: ******," "pass rate over all runs: 99.5%" \
+  "gates pass at commit: 6c4cb7b" "mk=99.9,ab=99.9;return" "mk=a9(bb(),2),cc=dd.length2;x" "mk=(.9,ee=f(g=>g.width2))"; do
   out=$(kinds_of "$l"); rc=$?; check "secret-scan passes: $l" '[ $rc = 0 ] && [ -z "$out" ]'
 done
 mkdir -p $bcA/.claude/master; printf '# c\nprobe.md\t^DB_PASSWORD=\n' > $bcA/.claude/master/secret-allow.tsv
@@ -1580,6 +1582,8 @@ cp $bf $bd/exact.md; $br $bd/exact.md del beta >/dev/null 2>&1
 check "board del: an exact first cell wins over a longer twin" '! grep -q "| beta | second" $bd/exact.md && grep -q "beta (Mac 2)" $bd/exact.md'
 cp $bf $bd/exact.md; $br $bd/exact.md unqueue old >/dev/null 2>&1; rc=$?
 check "board unqueue: removes that Queued row only" '[ $rc = 0 ] && ! grep -q "| P1 | old" $bd/exact.md && grep -qx "| P3 | stays |" $bd/exact.md && grep -q "| beta | second" $bd/exact.md'
+cp $bf $bd/pipe.md; $br $bd/pipe.md queue P2 "a|b" x.md y >/dev/null 2>&1; $br $bd/pipe.md unqueue "a|b" >/dev/null 2>&1; rc=$?
+check "board unqueue: finds an item that holds a pipe" '[ $rc = 0 ] && cmp -s $bd/pipe.md $bf'
 out=$($br $bf unqueue stays 2>&1); rc=$?; check "board unqueue: an item not in Queued → FAILED, nothing written" '[ $rc = 1 ] && [[ $out == FAILED* ]] && cmp -s $bf $bd/before'
 out=$($br $bf del nobody 2>&1); rc=$?; check "board del: a name matching no row → FAILED, nothing written" '[ $rc = 1 ] && [[ $out == FAILED* ]] && cmp -s $bf $bd/before'
 out=$($br $bf set alpha onlyone 2>&1); rc=$?; check "board set: the wrong number of cells → FAILED, nothing written" '[ $rc = 1 ] && cmp -s $bf $bd/before'

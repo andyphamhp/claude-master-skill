@@ -41,8 +41,12 @@ stubs; leftovers are killed by pid at the end and a survivor fails the run), so 
 
 `board-row.sh <board> set <name> <cell2> … <cellN>` adds the Sessions row of that name or replaces it (`=` keeps a cell as it
 is); `del <name>` removes it; `queue <priority> <item> <brief or what> <why it waits>` adds a Queued row stamped with the clock;
-`updated "<text>"` rewrites the `Updated:` line. A name is the first cell, or its part before ` (`. Tables are found by their
-header. A name that matches no row (for `del`) or two rows prints `FAILED …` and nothing is written.
+`unqueue <item>` removes the one Queued row with that Item cell; `updated "<text>"` rewrites the `Updated:` line. A name is the
+first cell; only when no cell is exactly that, the part before ` (`. Tables are found by their header. A name that matches no row
+(for `del`, `unqueue`) or two rows prints `FAILED …` and nothing is written.
+
+The secret scan of `board-commit.sh` is an extra net, not a proof. Limits: it reads added lines one at a time, knows a password
+only by its label (at most 3 words between the label and `:`, `=` or `là`), and needs a digit or a symbol in the value.
 
 ## ledger-add
 

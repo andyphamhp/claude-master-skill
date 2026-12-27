@@ -26,7 +26,7 @@ URL = re.compile(r"[a-z][a-z0-9+.-]*://[^/\s:@\"'`]*:([^/\s@\"'`]+)@", re.I)
 NAMED = re.compile(
     r"(?<![A-Za-z0-9])[\w-]*?(passwords?|passwd|pwd|(?<![\w-])pass(?![\w-])|(?<![\w-])mk(?![\w-])|mật khẩu|mat khau"
     r"|token|secret|api[ _-]?key|access[_-]?key)[\w-]*"
-    r"[\"'`*\]]*(?:[ \t]+[^\W\d_]+){0,3}(\s*[:=]\s*|\s+là\s+)[\"'`*]*([^\s\"'`]+)", re.I)
+    r"[\"'`*\]]*((?:[ \t]+[^\W\d_]+){0,3})(\s*[:=]\s*|\s+là\s+)[\"'`*]*([^\s\"'`]+)", re.I)
 # a mask anywhere in the value, or a value that is wholly a placeholder; a real password may hold $ ( ) < > { } [ ]
 MASKED = re.compile(r"…|\.\.\.|x{4,}|X{4,}|•{3,}|redacted|masked|example", re.I)
 PLACEHOLDER = re.compile(r"^(?:\$\{|\$\(|\$[A-Za-z_]\w*$|[<{(\[]|[xX•*]+$)")
@@ -42,7 +42,7 @@ def code(value):
     return bool(CALL.match(value) and (value[-1] in "()[]{" or value.count("(") != value.count(")")))
 
 
-def real_value(name, separator, value):
+def real_value(name, words, separator, value):
     password = name.lower().startswith(("pass", "pwd", "mk", "mật", "mat"))
     # a password may hold , ; | *; a token or key ends there, and so does a minified list of assignments (mk=9.9,ab=1;…)
     if not password or re.search(r"[,;][A-Za-z_$][\w$]*=", value):
@@ -55,17 +55,30 @@ def real_value(name, separator, value):
     # env.TOKEN, form.password2: code, not a value. "Mật khẩu: Nguyen.van2024" is a password written for a person
     if (not password or "=" in separator) and re.fullmatch(r"[A-Za-z_]\w*(\.[A-Za-z_]\w*)+", value):
         return False
+    if words and re.fullmatch(r"(?=\d*[a-f])[0-9a-f]{7,40}", value):  # "gates pass at commit: 6c4cb7b"
+        return False
     if value.isdigit():  # "token: 150000" is a count; a password may be digits only
         return password
     letter = re.search(r"[^\W\d_]", value)
     return bool(letter and (re.search(r"\d", value) or re.search(r"[!@#%^&]", value)))
 
 
+def named_secret(line):
+    """every keyword is judged: not finditer, whose match takes the words and the value after it along
+    ("secret password: …", "PASSWORD=$X;API_TOKEN=…" hide the second keyword)"""
+    pos = 0
+    while m := NAMED.search(line, pos):
+        if real_value(*m.groups()):
+            return True
+        pos = m.end(1)
+    return False
+
+
 def kinds_in(line):
     found = [kind for kind, rx in KINDS if rx.search(line)]
     if any(not masked(m.group(1)) and len(m.group(1)) >= 4 for m in URL.finditer(line)):
         found.append("password in a URL")
-    if any(real_value(*m.groups()) for m in NAMED.finditer(line)):
+    if named_secret(line):
         found.append("password / token / secret value")
     return found
 
