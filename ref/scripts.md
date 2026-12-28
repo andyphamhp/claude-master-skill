@@ -8,7 +8,7 @@ All in `~/.claude/skills/master/`. They keep their state in `state/` (`windows.l
 |---|---|
 | `profile.sh` | which profile to read; `--lint` (naming / launch rules); `--load` (role and the files to read at Step 0) |
 | `master` | Andy's one command: `master` [project] / `master --list`; name from the Machines row, screen `m-<project>`, re-attach if running |
-| `start-master.sh` | starts master: `claude -n <name> --autocompact 200k --settings master-settings.json` (ref/checkpoint.md §3) |
+| `start-master.sh` | starts master: `claude -n <name> --autocompact 534k --settings master-settings.json` (ref/checkpoint.md §3) |
 | `watch.sh` | the silent heartbeat (ref/watch.md); `--rebaseline` absorbs events already handled, `--ack` the same while a watch runs |
 | `item-open.sh` / `item-close.sh` | an item's worktree, profile links and session: start and end (ref/sessions.md §open, §close) |
 | `board-row.sh` | one row of the board's Sessions / Queued tables, and the `Updated:` line (§board-row) |

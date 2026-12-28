@@ -9,7 +9,7 @@
 #   - the master name: this Mac's row of the profile's Machines table (first word of the Hostname cell); a table without
 #     this Mac → refuse; no table at all → "<project>-lead";
 #   - a screen named m-<project> already running → re-attach to it (nothing new is started);
-#   - else starts it in that screen through start-master.sh (compaction ~150k, Remote Control on) with "/master" as the
+#   - else starts it in that screen through start-master.sh (compaction ~400k, Remote Control on) with "/master" as the
 #     first prompt, so master runs Step 0 by itself.
 # Leave the screen with Ctrl-a d (master keeps running); `master` again brings it back.
 # MASTER_DRY=1 prints what it would run (tests). MASTER_HOST overrides the host (tests).

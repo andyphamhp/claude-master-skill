@@ -172,7 +172,7 @@ Keep it inside the length rule: drop empty lines; a quiet check is one line.
 
 - Andy starts master with one command: `master` in the project folder, or `master <project>` from anywhere (the `master`
   script, linked into ~/.local/bin). It reads the name from the profile's Machines row for this Mac, runs start-master.sh
-  (compaction ~150k; ref/checkpoint.md §3) in screen `m-<project>` with `/master` as the first prompt, or re-attaches
+  (compaction ~400k; ref/checkpoint.md §3) in screen `m-<project>` with `/master` as the first prompt, or re-attaches
   to that screen when it already runs. When you tell Andy how to (re)start master, give him only `master`.
 - No profile found (in full): tell Andy, offer to write one from the project's docs (README / CLAUDE.md / status files), and stop. Never
   guess a profile. Anything the profile marks `TODO (ask Andy)` stays unknown: ask Andy in the digest, do not guess.

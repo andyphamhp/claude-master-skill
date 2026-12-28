@@ -1090,8 +1090,8 @@ out=$(MASTER_CLAUDE_CMD="claude -n schuco-lead --remote-control" $skill/profile.
 check "profile --load: a claude without --autocompact → LINT compaction" '[[ $out == *"LINT compaction: this claude was not started with --autocompact"* ]]'
 out=$($skill/profile.sh --load $lp2); check "profile --load: with --autocompact → no LINT" '[[ $out != *LINT* ]]'
 rm -rf $lp2
-# start-master.sh / open-session.sh: master and its sessions compact near ~150k (review 08-12/12), the global settings untouched
-out=$(MASTER_DRY=1 $skill/start-master.sh probe-lead --remote-control); check "start-master: autocompact window + master settings, extra args kept" '[ "$out" = "claude -n probe-lead --autocompact 200k --settings $skill/master-settings.json --remote-control" ]'
+# start-master.sh: master compacts near ~400k (Andy 28/12); open-session.sh: sessions near ~150k (review 08-12/12), the global settings untouched
+out=$(MASTER_DRY=1 $skill/start-master.sh probe-lead --remote-control); check "start-master: autocompact window + master settings, extra args kept" '[ "$out" = "claude -n probe-lead --autocompact 534k --settings $skill/master-settings.json --remote-control" ]'
 out=$($skill/start-master.sh 2>&1); rc=$?; check "start-master no args → usage, exit 2" '[ $rc = 2 ] && [[ $out == usage:* ]]'
 # master: Andy's one command (12/12 "mở master thế này rất phức tạp")
 mws=$tmp/mws; mkdir -p $mws/Proj/.claude $mws/Solo/.claude

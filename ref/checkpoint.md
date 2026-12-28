@@ -43,12 +43,13 @@ arrives as plain text, so master never relies on typing. Instead:
 - **Compaction threshold for master and its sessions** (review 08-12/12: master averaged ~312k tokens of context per call, about
   923M cache-read tokens over 2,553 calls, because the global `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=60` fires near ~588k on a 1M
   window). Master is started with `~/.claude/skills/master/start-master.sh <master name> [claude args]`, which runs
-  `claude -n <name> --autocompact 200k --settings master-settings.json` (env `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=75`): compaction at
-  about 75 % of a 200k window ≈ 150k. `open-session.sh` starts implementer sessions the same way (`--autocompact 200k`,
+  `claude -n <name> --autocompact 534k --settings master-settings.json` (env `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=75`): compaction at
+  about 75 % of a 534k window ≈ 400k (Andy 28/12: "nâng compact auto lên 400k đi"; it was 200k ≈ 150k). `open-session.sh` starts
+  implementer sessions with a smaller window, ≈ 150k (`--autocompact 200k`,
   `session-settings.json` with the same env). Andy's global `~/.claude/settings.json` is not changed: it serves all his sessions.
   Why both: `--autocompact` sets the window absolutely and beats every settings file (documented); the percentage applies to that
   window, and a `--settings` env block ranks above the user settings that hold the global 60. If the percentage is not applied, the
-  global 60 gives ~120k; if neither is, compaction comes near the 200k window's own threshold: every case stays far under 588k.
+  global 60 gives ~320k for master and ~120k for a session.
 - SessionStart hook, matcher `compact` → `~/.claude/skills/master/on-compact.sh`: right after any compaction it prints the
   master's checkpoint into the new context (it knows the master by `state/master-pid-<name>`, written by `checkpoint.sh done` from
   `$CLAUDE_PID`; other sessions get nothing) and a "READ NOW" list: SKILL.md from its compaction mark, the role / metrics files
