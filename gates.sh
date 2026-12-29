@@ -238,7 +238,8 @@ for name in tests:
         cmd, green, red = todo
         seen.add(cmd)
         argv = ([heavy_sh] if heavy == "1" else []) + ["zsh", "-c", cmd]
-        r = subprocess.run(argv, capture_output=True, stdin=subprocess.DEVNULL)
+        # no __pycache__ in the gated repo: a Python that writes it beside the source (Homebrew) made every later run refuse the tree
+        r = subprocess.run(argv, capture_output=True, stdin=subprocess.DEVNULL, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
         text = ansi.sub("", (r.stdout + r.stderr).decode("utf-8", "replace"))
         if r.returncode == 0 and re.search(green, text, re.M):
             verdict = "green alone (load or order)"

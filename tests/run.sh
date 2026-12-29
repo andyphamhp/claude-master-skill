@@ -855,6 +855,11 @@ lc "it: unit tests"; printf 'engine/*\tpython3 run_tests.py tools/x\n' > $lm; rm
 check "gates rerun: a real failure says red again alone, a first-run-only one green alone" '[[ $out == *"red again alone: FAIL: test_red (test_a.T"* && $out == *"green alone (load or order): FAIL: test_flaky (test_a.T"* && $out != *"alone (no rule"* ]]'
 check "gates rerun: the gate stays red; the runner summary line is not rerun" '[ $rc = 1 ] && [[ ${out%%$'"'"'\n'"'"'*} == "gates FAIL it: "* && $out != *"alone: FAILED: "* ]]'
 check "gates rerun: verdicts in the log and the receipt, no output text in the receipt" 'grep -q "=== alone: FAIL: test_red (test_a.T.*→ red again alone" $alog && grep -q "→ green alone" $alog && [[ "$(rj 0 alone)" == *"red again alone"*"test_red"* || "$(rj 0 alone)" == *"test_red"*"red again alone"* ]] && ! grep -q SECRET-UNIT $lb/it.gates.json'
+# 29/12: a python3 that caches beside the source (Homebrew) left __pycache__ in the repo, and every later run refused "uncommitted changes"
+mkdir -p $lb/bin; printf '#!/bin/sh\nexec python3 -X pycache_prefix= "$@"\n' > $lb/bin/py; chmod +x $lb/bin/py
+printf 'engine/*\t%s run_tests.py tools/x\n' $lb/bin/py > $lm; rm -f $lb/flaky-seen; lg
+check "gates rerun: the rerun leaves the repo clean, also with a Python that writes its caches beside the source" '[[ $out == *"red again alone"* ]] && [ -z "$(git -C $lr status --porcelain)" ]'
+rm -rf $lr/tools/x/__pycache__
 printf 'engine/*\tzsh names.sh\n' > $lm; lg
 check "gates rerun: an unknown runner is said to be not run alone" '[ $rc = 1 ] && [[ $out == *"not run alone (no rule for this runner): FAIL after-return"* && $out != *"red again"* && $out != *"green alone"* ]]'
 # vitest, with a stand-in npx: a -t that matches nothing exits 0, which is no proof of green
