@@ -32,7 +32,7 @@
 #   stays red either way. The receipt gets, per command, "log" (relative to <state>/gates-logs), "load_start" / "load_end" (1 minute load; the wait for a heavy slot is
 #   between them) and "failed" (names only: no other output goes into a receipt). A log that cannot be written changes nothing. "map" is
 #   relative to the repo when it lies inside it.
-# verify: the receipt is for the same tree as <hash>, every command passed, and it covers every rule the map gives for
+# verify: the receipt is for the same tree as <hash> (or only reports no command reads changed since), every command passed, and it covers every rule the map gives for
 #   <base>...<hash> now. Prints a "reused: …" line per reused pass, then "gates verified <item> @<hash>" or one "FAIL …" line per problem (exit 1).
 skill=${0:A:h}
 usage="usage: gates.sh run <repo> <item> --map <file> [--base B] [--out DIR] [--no-heavy] [--fresh] | gates.sh verify <receipt> <repo> <hash> --map <file> [--base B]"
@@ -454,13 +454,35 @@ changed=$(git -C $repo -c core.quotePath=false diff --no-renames --name-only $ba
 [ -z "$changed" ] && [ -n "$rbase" ] && git -C $repo rev-parse -q --verify "$rbase^{commit}" >/dev/null && changed=$(git -C $repo -c core.quotePath=false diff --no-renames --name-only $rbase...$hash 2>/dev/null)
 [ -z "$changed" ] && { echo "FAIL no change against $base to verify: pass --base <main before the merge>"; exit 1; }
 nf=$(mktemp); needed "$changed" > $nf; trap 'rm -f $nf' EXIT
-python3 -I - $receipt "$tree" "$hash" $nf <<'EOF'
+# Reports committed after the gates (29/12): another tree still counts when only report files differ from the gated one AND the
+# map shows that no command reads them: no rule's glob matches, no deps entry holds them, and every command this change
+# needs names its deps (none = the whole tree, "-" = more than the files). Narrow on purpose: tests do read other files under
+# docs/ (evidence fixtures) that a deps column may miss. Prints the paths when that holds, else nothing.
+reports_since() {
+  local from=$1 list f glob command deps d
+  list=$(git -C $repo -c core.quotePath=false diff --no-renames --name-only $from $tree 2>/dev/null) || return
+  for f in ${(f)list}; do
+    [[ $f == docs/*.done.md || $f == docs/*.review*.md || $f == docs/*.gates.json || $f == docs/evidence/R2-INDEX.tsv ]] || return
+  done
+  while IFS=$'\t' read -r glob command deps; do
+    [[ -z $glob || $glob == \#* || -z $command ]] && continue
+    grep -q -x -F -e "$command" $nf && [[ -z $deps || $deps == - ]] && return
+    for f in ${(f)list}; do
+      [[ $glob != '*' && $f == ${~$(pat $glob)} ]] && return
+      for d in ${=deps}; do d=${d%/}; [[ $f == "$d" || $f == "$d"/* ]] && return; done
+    done
+  done < $map
+  print -r -- ${(j:, :)${(f)list}}
+}
+rtree=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("tree",""))' $receipt 2>/dev/null)
+reports=""; [ -n "$rtree" ] && [ "$rtree" != "$tree" ] && reports=$(reports_since $rtree)
+python3 -I - $receipt "$tree" "$hash" $nf "$reports" <<'EOF'
 import json, sys
-receipt, tree, hash_, nf = sys.argv[1:5]
+receipt, tree, hash_, nf, reports = sys.argv[1:6]
 r = json.load(open(receipt))
 need = open(nf).read().splitlines()
 bad = []
-if r.get("tree") != tree:
+if r.get("tree") != tree and not reports:
     bad.append(f"FAIL receipt is for another tree (head {r.get('head', '?')[:8]}), not {hash_[:8]}: run the gates again on this commit")
 ran = {c["command"]: c["exit"] for c in r.get("commands", [])}
 for c in ran:
@@ -471,6 +493,8 @@ for c in need:
         bad.append(f"FAIL gate not run: {c}")
 if bad:
     print("\n".join(bad)); sys.exit(1)
+if reports:
+    print(f"reports only since the gated head {r.get('head', '?')[:8]}: {reports}")
 for c in r.get("commands", []):
     if c.get("reused"):
         print(f"reused: {c['command']} — {c['reused']}")

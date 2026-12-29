@@ -1100,6 +1100,29 @@ rv "a runner file that says changes stays red, whatever its last chunk says" red
 rv "approval in running text is no verdict" red '# review\nThe first finding was APPROVED by nobody.\nverdict pending\n'
 rv "no verdict at all is red" red '# reviews\nFixed (test first).\n'
 rm -rf "${vr:?}" "${vb:?}"
+# gates verify, 29/12: the done file, the review, gates.json and R2-INDEX.tsv committed after the gates made the receipt red
+pr=$(mktemp -d); pb=$(mktemp -d); git -C $pr init -q -b main; pc() { git -C $pr add -A; git -C $pr -c user.email=t@t -c user.name=t commit -q -m "$1"; }
+mkdir -p $pr/src $pr/docs/prices $pr/docs/evidence; echo a > $pr/README.md; echo p > $pr/docs/prices/p.tsv; echo i > $pr/docs/evidence/R2-INDEX.tsv; pc base
+git -C $pr checkout -q -b it5; echo 1 > $pr/src/a.ts; pc "it5: work"; pg=$(git -C $pr rev-parse HEAD)
+printf 'src/*\ttrue web\tsrc docs/prices docs/briefs/read.done.md\ndocs/named/*\ttrue named\tsrc\n' > $pb/map.tsv
+$skill/gates.sh run $pr it5 --map $pb/map.tsv --out $pb --no-heavy > /dev/null
+pv() { out=$($skill/gates.sh verify $pb/it5.gates.json $pr $(git -C $pr rev-parse HEAD) --map ${1:-$pb/map.tsv} --base main 2>&1); rc=$?; }
+# <name> <ok|red> <path> ...: one commit on the gated head that writes these paths
+pt() { git -C $pr checkout -q -B t5 $pg; for f in "${@:3}"; do mkdir -p $pr/${f:h}; echo x >> $pr/$f; done; pc "it5: $1"; pv
+  if [ $2 = ok ]; then check "gates verify after the gates: $1" '[ $rc = 0 ] && [[ $out == *"reports only since the gated head"*"gates verified it5 @"* ]]'
+  else check "gates verify after the gates: $1" '[ $rc = 1 ] && [[ $out == *"another tree"* ]]'; fi; }
+pt "done file, review, gates.json and R2-INDEX.tsv pass" ok docs/briefs/it5.done.md docs/briefs/it5.run2.review.md docs/briefs/it5.gates.json docs/evidence/R2-INDEX.tsv
+pt "code is red" red docs/briefs/it5.done.md src/a.ts
+pt "another document is red" red docs/briefs/notes.md
+pt "an evidence file is red (a suite may read it)" red docs/evidence/x/a.dxf
+pt "a report name inside a folder a command reads is red" red docs/prices/x.done.md
+pt "a report a command names is red" red docs/briefs/read.done.md
+pt "a report a map rule matches is red" red docs/named/x.done.md
+git -C $pr checkout -q -B t5 $pg; mkdir -p $pr/docs/briefs; git -C $pr mv src/a.ts docs/briefs/a.done.md; pc "it5: moved"; pv
+check "gates verify after the gates: code moved to a report name is red" '[ $rc = 1 ] && [[ $out == *"another tree"* ]]'
+printf 'src/*\ttrue web\n' > $pb/whole.tsv; git -C $pr checkout -q -B t5 $pg; mkdir -p $pr/docs/briefs; echo x > $pr/docs/briefs/it5.done.md; pc "it5: done"; pv $pb/whole.tsv
+check "gates verify after the gates: a command with no deps column reads the whole tree, so red" '[ $rc = 1 ] && [[ $out == *"another tree"* ]]'
+rm -rf "${pr:?}" "${pb:?}"
 pf=$tmp/pm2.json; printf '{"bounces":[],"events":[{"at":"2026-12-05T05:05"}]}' > $pf; chmod 644 $pf
 out=$($skill/pmlog.sh add $pf events what=x); rc=$?; check "pmlog: a list the metrics do not read is refused" '[ $rc = 1 ] && [[ $out == "BAD events: no such list"* ]]'
 $skill/pmlog.sh add $pf bounces what=x >/dev/null; check "pmlog: the file keeps its mode" '[ "$(stat -f %Lp $pf)" = 644 ]'

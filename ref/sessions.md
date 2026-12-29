@@ -146,7 +146,7 @@ On a done report master runs
   `~/.claude/skills/master/done-check.sh <worktree> <item> <hash> --briefs <briefs dir>` (plus `--map <gate map>` when the profile has
   one) and reads its last line. It checks: every changed file is in the brief's `Files:` line; the newest review's last verdict says ok and
   nothing but docs changed after it (after the `head <hash>` the review names, or else after the review file's time); the gates receipt
-  is for this exact tree and covers every suite the map asks for; the done file has `evidence: <path>` lines (or `evidence: none
+  is for this exact tree (or only reports no command reads changed since: done file, review, gates.json, R2-INDEX.tsv) and covers every suite the map asks for; the done file has `evidence: <path>` lines (or `evidence: none
   (<why>)`) whose files exist; the worktree is clean; the done commit is on origin/<main> (it fetches origin first; FAIL when not landed or not pushed). Not scope: commits whose subject names another item (`TICKET-1 other-item:`, or `other-item:` / `other-item review N:` when that item has a brief) and the review cost log (`MASTER_SCOPE_IGNORE`, default `cost-log.jsonl`); the newest review is the highest run number; a bare evidence name after a comma is in the previous path's folder; a file outside `Files:` is named with its closest glob. `done-check ok` → accept; any `FAIL` → send the lines back and log a bounce.
   (01-06/12 schuco: 7 of 8 bounces were items accepted without a re-review or re-run after their last fix; about 11 broken mains came
   from suites not run, or not run on the code that landed.) The landing session runs `gates.sh verify` on the commit it pushes.
