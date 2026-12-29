@@ -1111,6 +1111,41 @@ rv "a fenced example does not turn a changes file green" red 'VERDICT: changes\n
 rv "**Verdict:** ok with a bold colon" ok '# review\n\n\n\n\n\n\n**Verdict:** ok\n'
 rv "an ok after a fenced block still counts" ok '# review\n```\nx\n```\n\nVERDICT: ok\n'
 rm -rf "${vr:?}" "${vb:?}"
+# second review of 30/12: only known forms of "ok" count, and a "no" may be followed by its reason. The function alone (fast).
+vt=$(mktemp -d); eval "$(sed -n '/^review_ok() /,/^. \$1; }$/p' $skill/done-check.sh)"
+# <ok|red> <text before> <case...>: the check names the cases that came out wrong
+vmany() { local want=$1 pre=$2 c got bad=(); shift 2
+  for c; do printf '%s\n' "${(g::)pre}${(g::)c}" > $vt/r.md; review_ok $vt/r.md && got=ok || got=red; [ $got = $want ] || bad+=("$c"); done
+  [ ${#bad} = 0 ] || print -r -- "  wrong: ${(j: | :)bad}"; vbad=${#bad}; }
+pad='# review\n\n\n\n\n\n'
+vmany red "${pad}VERDICT: ok\n\n" 'Changes needed: F1 is open' 'CHANGES NEEDED: fix F1.' 'CHANGES NEEDED (2 findings)' 'Not approved: F1' \
+  'NOT APPROVED - F1 open' 'Not ok to merge.' 'Do not merge: F1' 'Do not merge until F1 is fixed.' 'BLOCKED: rebase first' 'CHANGES: F1' 'REJECTED' \
+  '## Second pass: not ok' '## Second pass: rejected' '## Second pass: needs changes' '## Final verdict: rejected' 'Final verdict: rejected' \
+  'Final verdict: needs changes' 'Overall verdict: not ok' '1. Verdict: rejected' '+ Verdict: rejected' 'Round 2: rejected' 'Round 2: not ok' \
+  '## 2. The fixes (3686df5a0): not ok' 'Changes requested by the second pass.' 'The verdict is changes.' '| verdict | changes |' 'Verdict → changes' \
+  'Verdict:\nchanges' '## Verdict\nchanges' '## Verdict\n\nCHANGES NEEDED: F1' '## Pass 2 (was: APPROVED): changes' '```x``` note\nVerdict: rejected'
+check "done-check review: a later no is red, with or without its reason" '[ $vbad = 0 ]'
+vmany red "${pad}VERDICT: changes\n\n" 'Verdict: ok? No, F1 is open' 'Verdict: ok - not yet, F1 open' 'Verdict: ok to merge once F1 is fixed' \
+  'Verdict: ok to land once F1 is fixed' 'Verdict: ok, but do not merge' 'Verdict: ok, but F1 must be fixed first' 'Verdict: ok with changes' \
+  'Verdict: ok pending F1' 'Verdict: ok, assuming F1 is fixed' 'Verdict: ok subject to F1' 'Verdict: ok as soon as F1 is fixed' \
+  'Verdict: ok to merge, but only after F1' 'Verdict: ok to merge when CI is green' 'Verdict: ok until F1' 'Verdict: approved with changes' \
+  'Verdict: ok except F1' 'Verdict: ok for slice 1, slice 2 changes' 'Verdict: ok for A; changes for B' 'Verdict: ok (once F1 is fixed)' \
+  'Verdict: ok. Merge only once F1 is fixed.' '## Not yet: APPROVED' '## Second pass: ok once F1 is fixed' '~~~\n```\nVERDICT: ok\n~~~' \
+  '````\n```\nVERDICT: ok\n```\n````' '```\n<!-- job 1 · verdict ok -->\n```' '    VERDICT: ok' '<!--\nVERDICT: ok\n-->' '<!-- job 1 · verdict ok-with-changes -->'
+check "done-check review: a conditional, partial or quoted ok does not turn a changes file green" '[ $vbad = 0 ]'
+vmany red '' '# r\nExpected verdict ok; F1 is a blocker.' '# r\nThe first pass had verdict ok but this one found a bug.' '<!-- job 1 · verdict ok-with-changes -->'
+check "done-check review: an ok in the prose of the header is no verdict" '[ $vbad = 0 ]'
+vmany ok "${pad}VERDICT: changes\n\n" 'VERDICT: ok' 'APPROVED.' 'APPROVED!' '✅ APPROVED' '__APPROVED__' '`APPROVED`' 'Verdict: **ok**' 'VERDICT - ok' 'Verdict — ok' \
+  '## Verdict: ok to merge' '## Verdict\n\nok' '## Verdict\nAPPROVED' 'Final verdict: ok' '**Final verdict: ok to land**' '## Second pass: ok' \
+  '## Second pass: APPROVED (head abc)' 'Verdict: ok, no changes needed' 'Verdict: ok. No changes needed.' 'Verdict: ok (was changes needed)' \
+  'Verdict: ok (first pass said CHANGES)' 'Verdict: ok — nothing BLOCKED' 'Verdict: ok. If F3 bites later, file it.' 'Verdict: ok (after two rounds)' \
+  'Verdict: ok (after the fixes in abc)' 'Round 3: head b758e55ee, verdict ok. Open notes' '```x``` note\nVERDICT: ok' '## Run 1: not ok\n\n## Run 4 (after the evidence): ok'
+check "done-check review: a real approval turns it green" '[ $vbad = 0 ]'
+vmany ok "${pad}VERDICT: ok\n\n" 'Verdict history: changes, then ok' 'Verdicts of the earlier runs are below.' '- `verdict.ts`: fine' '- **`verdict.ts`:** known' \
+  'Verdict covers the code only.' '## No changes needed' 'No changes needed.' \
+  '# Earlier review, of c44cf83b5 (verdict then: not ok)' 'Re-review of f1b: fixed. First review (verdict then: changes needed); kept below.'
+check "done-check review: a line that only mentions a verdict is not a no" '[ $vbad = 0 ]'
+rm -rf "${vt:?}"
 # gates verify, 29/12: the done file, the review, gates.json and R2-INDEX.tsv committed after the gates made the receipt red
 pr=$(mktemp -d); pb=$(mktemp -d); git -C $pr init -q -b main; pc() { git -C $pr add -A; git -C $pr -c user.email=t@t -c user.name=t commit -q -m "$1"; }
 mkdir -p $pr/src $pr/docs/prices $pr/docs/evidence; echo a > $pr/README.md; echo p > $pr/docs/prices/p.tsv; echo i > $pr/docs/evidence/R2-INDEX.tsv; pc base

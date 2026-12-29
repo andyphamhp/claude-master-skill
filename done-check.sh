@@ -89,40 +89,87 @@ for line in sys.stdin:
 review_ok() { python3 -I -c '
 import re, sys
 lines = open(sys.argv[1], encoding="utf-8", errors="replace").read().splitlines()
-verdict, fence = None, False
-NO = r"(changes (needed|requested|required)|not approved|do not merge)"
-UNLESS = r"(?!(?: to merge)?[ ,;:(\[—–-]*(?:only |but )?(?:once|if|after|when|provided|unless|pending)\b)"
+# Only known forms of "ok" count; anything else said about a verdict is a no (30/12: a list of bad wordings was always short).
+NO = r"(changes (needed|requested|required)|needs changes|not approved|not ok|do not merge|rejected|blocked)"
+SEP = r"(?:\s*[:=→—–|]\s*|\s+-\s+|\s+is\s+|\s+)"
+OK = r"(?:ok|approved|safe to merge)(?![\w-])"
+# inside an accepted tail: words that make the ok conditional or partial
+COND = r"\b(once|if|when|provided|unless|pending|until|except|with|but|assuming|subject)\b"
+BADREST = (r"(?<!no )\bchanges (needed|requested|required)\b(?!\))|do not merge|not approved|not ok|must be fixed|\bbut\b"
+           r"|\b(once|when|after|until|unless)\b.*\b(fixed|fix|lands|green)\b")
+
+def tail_ok(t):
+    t = re.sub(r"^ to (merge|land)\b", "", t).strip()
+    m = re.match(r"\(([^()]*)\)(.*)$", t)
+    if m:
+        if re.match(r"(only|once|if|when|provided|unless|pending|until|except|with|but|assuming|subject)\b", m[1], re.I) or re.search(r"\b(is|are) fixed\b", m[1]):
+            return False
+        t = m[2].strip()
+    if not re.sub(r"[.! ]", "", t): return True
+    if t.startswith("·") or re.match(r"[.!]\s", t):
+        return not re.search(BADREST, t, re.I) or bool(re.fullmatch(r"[.!] no changes (needed|requested|required)[.! ]*", t, re.I))
+    m = re.match(r"(?:[,;]|[—–]|-\s)\s*(no |nothing |head [0-9a-f]+)(.*)$", t, re.I)
+    return bool(m) and not re.search(COND, m[2], re.I)
+
+verdict, fence, comment, pending = None, None, False, False
 for i, raw in enumerate(lines):
     l = raw.strip()
-    job = re.match(r"<!--\s*job\b.*\bverdict[ =:]+(\w+)", l)
-    if job:
+    f = re.match(r"(`{3,}(?=[^`]*$)|~{3,})", l)
+    if fence:
+        if f and f[1][0] == fence[0] and len(f[1]) >= len(fence) and l == f[1]: fence = None; continue
+    elif f: fence = f[1]; continue
+    job = re.match(r"<!--\s*job\b.*?\bverdict[ =:]+([^\s·>]+)", l)
+    if job and not fence:
         if job[1] != "ok":
             if i < 5: sys.exit(1)
             verdict = False
         else: verdict = True
         continue
-    if l.startswith(("```", "~~~")):
-        fence = not fence
-        continue
-    quoted = fence or l.startswith(">")
+    quoted = bool(fence) or comment or l.startswith(">") or raw.startswith(("    ", "\t"))
+    if not fence:
+        if "<!--" in l and "-->" not in l.split("<!--")[-1]: comment = True
+        elif "-->" in l: comment = False
     plain = re.sub(r"`[^`]*`", " ", l)
     flat = re.sub(r"[*_`]", "", l)
+    # an older pass quoted as history: "(verdict then: not ok)"
+    plain, flat = (re.sub(r"\(verdict then:[^()]*\)", " ", x) for x in (plain, flat))
+    if pending and flat:
+        pending = False
+        if not re.match(r"(final |overall )?verdict\b", flat, re.I): flat = "Verdict: " + flat; plain = "Verdict: " + plain
+    if not quoted and re.fullmatch(r"#{1,6}\s*(final |overall )?verdict\s*:?", flat, re.I) or (not quoted and re.fullmatch(r"(final |overall )?verdict\s*:", flat, re.I)):
+        pending = True
+        continue
     head = re.match(r"#{1,6}\s", l)
-    lead = re.match(r"[#>*\- ]*(verdict|round\b|head\b)", l, re.I)
+    s = re.sub(r"^(?:[#>\-+| ]|\d+[.)] )*", "", flat)
+    lead = re.match(r"(final |overall )?(verdict|round|head|pass|second|third|re-?review)\b", s, re.I)
     bare = re.fullmatch(r"[#>*\- ]*(APPROVED|CHANGES|BLOCKED)[*.: ]*", l)
-    own = re.match(r"[#>\- ]*verdict\b", flat, re.I)
-    if (re.search(r"verdict[ =:*]+(changes|blocked|not)\b", plain, re.I)
-            or re.fullmatch(r"[#>\- ]*" + NO + r"( yet)?[.:! ]*", flat, re.I)
-            or re.match(r"[#>\- ]*\*\*\s*do not merge", l, re.I)
-            or ((head or lead or bare) and (re.search(NO, plain, re.I) or re.search(r"\b(CHANGES|BLOCKED)\b", plain)))):
-        verdict = False
-    elif not quoted and (re.fullmatch(r"[#>*\- ]*APPROVED[*.]*", l) or (head and re.search(r": *\**APPROVED\**\.?$", l))
-            or (own and re.match(r"[#>\- ]*verdict[ =:]+(ok|approved|safe to merge)\b" + UNLESS, flat, re.I))
-            or (lead and re.search(r"\bverdict[ =:]+ok\b" + UNLESS, flat, re.I))
-            or (i < 5 and re.search(r"verdict[ =:]+ok\b" + UNLESS, l))):
-        verdict = True
-    elif own and not quoted:
-        verdict = False
+    good = bad = False
+    m = re.search(r"\bverdict\b" + SEP + OK, flat, re.I)
+    if m:
+        pre = re.sub(r"^(?:[#>\- ]|\d+[.)] )*", "", flat[:m.start()])
+        stated = re.fullmatch(r"(final |overall )?", pre, re.I) or (
+            (head or lead or i < 5) and re.search(r"[·:,;(|—–-]\s*$", pre)) or (head and not re.search(r"\b(not|no|expected)\b", pre, re.I))
+        if stated:
+            if tail_ok(flat[m.end():]): good = True
+            else: bad = True
+    a = re.match(r"(?:✅\s*)?APPROVED(?![\w-])", s)
+    if a and not re.sub(r"[.! ]", "", s[a.end():]): good = True
+    h = head and re.search(r": *(APPROVED|ok)(?![\w-])", flat)
+    if h:
+        if tail_ok(flat[h.end():]) and not re.search(r"\b(not|no)\b", flat[:h.start()], re.I): good = True
+        else: bad = True
+    if not good and (
+            re.search(r"verdict[ =:*]+(changes|blocked|not)\b", plain, re.I)
+            or re.search(r"\bverdict\b(\s*[:=→|]|\s+[—–-]\s|\s+is\s)", s if re.match(r"(final |overall )?verdict\b", s, re.I) else "", re.I)
+            or re.search(r"\bverdict (is )?(changes|blocked|not ok|rejected)\b|\| *verdict *\| *changes", flat, re.I)
+            or re.match(r"(not approved|changes (needed|requested|required)|not ok to (merge|land)|do not merge)\b", s, re.I)
+            or re.match(r"(BLOCKED|REJECTED)\b|CHANGES\s*(:|$)", s)
+            or ((head or lead) and re.search(r":\s*" + NO + r"\b", plain, re.I))
+            or ((head or lead or bare) and (re.search(r"\b(changes (needed|requested|required)|not approved|do not merge)\b", re.sub(r"\bno changes (needed|requested|required)", " ", plain, flags=re.I), re.I)
+                                             or re.search(r"\b(CHANGES|BLOCKED)\b", plain)))):
+        bad = True
+    if bad: verdict = False
+    elif good and not quoted: verdict = True
 sys.exit(0 if verdict else 1)
 ' $1; }
 
