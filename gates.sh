@@ -281,6 +281,62 @@ key_of() {
   print -r -- "v1"$'\n'"$gd"$'\n'"$command"$'\n'"$nv"$'\n'"$src" | shasum -a 256 | cut -c1-64
 }
 
+# is <command>'s pass in the cache? Sets key, and when / at / from / fhead / secs of that pass
+reusable() {
+  key=""; (( keep )) && { key=$(key_of "$1" "$(deps_of "$1")") || key=""; }
+  (( reuse && ! fresh )) && [ -n "$key" ] && [ -f $cache/$key ] || return 1
+  IFS=$'\t' read -r when at from fhead secs < $cache/$key
+  [[ $when == <-> ]] && (( $(date +%s) - when >= 0 && $(date +%s) - when <= 7 * 86400 ))
+}
+# one line per folder that has no node_modules although a command about to run needs it ("command<TAB>deps" rows in $1):
+# the folder a command cd's into (any dependency), or a folder of its third column (runtime dependencies: its source is imported)
+uninstalled() {
+  GATES_REPO=$repo python3 -I - $1 <<'PY'
+import json, os, re, shlex, sys
+repo = os.environ["GATES_REPO"]
+
+def pkg(folder):
+    try:
+        with open(os.path.join(repo, folder, "package.json"), encoding="utf-8") as f:
+            p = json.load(f)
+        return p if isinstance(p, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+def here(folder, name):
+    return os.path.exists(os.path.join(repo, folder, name))
+
+def installed(folder):
+    if here(folder, "node_modules"):
+        return True
+    while folder not in ("", "."):  # an npm workspace installs at its root
+        folder = os.path.dirname(folder) or "."
+        if pkg(folder).get("workspaces") and here(folder, "node_modules"):
+            return True
+    return False
+
+missing = {}
+for line in open(sys.argv[1], encoding="utf-8").read().splitlines():
+    command, _, deps = line.partition("\t")
+    if re.search(r"\b(npm (ci|install|i)|pnpm install|yarn install)\b", command):
+        continue
+    cds = [x.strip("'\"") for x in re.findall(r"(?:^|&&|\|\||;|\()\s*cd\s+([^\s;&|()]+)", command)]
+    if not cds and re.match(r"\s*(\w+=\S*\s+)*(npm|npx)\s", command):
+        cds = ["."]
+    both = ("dependencies", "devDependencies")
+    for folder, keys in [(d, both) for d in cds] + [(d, both[:1]) for d in deps.split()]:
+        folder = os.path.normpath(folder)
+        if folder.startswith(("/", "..", "~")) or "$" in folder:
+            continue
+        if any(pkg(folder).get(k) for k in keys) and not installed(folder):
+            missing.setdefault(folder, command)
+for folder, command in missing.items():
+    install = "npm ci" if here(folder, "package-lock.json") or here(folder, "npm-shrinkwrap.json") else "npm install"
+    where = os.path.normpath(os.path.join(repo, folder))
+    print(f"  {folder}: no node_modules (needed by: {command}) → cd {shlex.quote(where)} && {install}")
+PY
+}
+
 if [ $cmd = run ]; then
   [ ${#pos} -eq 2 ] || { echo $usage; exit 2; }
   repo=${pos[1]:A}; item=${pos[2]}; out=${out:-$repo}
@@ -300,16 +356,21 @@ if [ $cmd = run ]; then
   logroot=${MASTER_STATE_DIR:-$skill/state}/gates-logs
   rm -f $logroot/*/*.log(N.mh+168) 2>/dev/null; rmdir $logroot/*(N/) 2>/dev/null
   rows=$(mktemp); rc_all=0; failed=""; reused_n=0; report=""; tmpd=$(mktemp -d); n_cmd=0
+  # preflight: a suite that cannot run for want of node_modules stops the whole run now, not after the suites before it
+  for c in ${(f)cmds}; do reusable "$c" || printf '%s\t%s\n' "$c" "$(deps_of "$c")" >> $tmpd/todo; done
+  if [ -f $tmpd/todo ]; then
+    lacking=$(uninstalled $tmpd/todo)
+    if [ -n "$lacking" ]; then
+      rm -rf $rows ${tmpd:?}
+      echo "gates FAIL $item: node_modules missing; no command was run"; print -r -- "$lacking"; exit 1
+    fi
+  fi
   for c in ${(f)cmds}; do
-    key=""; (( keep )) && { key=$(key_of "$c" "$(deps_of "$c")") || key=""; }
-    if (( reuse && ! fresh )) && [ -n "$key" ] && [ -f $cache/$key ]; then
-      IFS=$'\t' read -r when at from fhead secs < $cache/$key
-      if [[ $when == <-> ]] && (( $(date +%s) - when >= 0 && $(date +%s) - when <= 7 * 86400 )); then
-        printf '0\t0\treused from %s @%s, %s\t\t\t\t\t%s\n' "$from" "$fhead" "$at" "$c" >> $rows
-        (( reused_n += 1 ))
-        d=$(perf_describe "$c"); perf_event gate-reused "${d#*$'\t'}" "${secs}s project=$project item=$item kind=${d%%$'\t'*}"
-        continue
-      fi
+    if reusable "$c"; then
+      printf '0\t0\treused from %s @%s, %s\t\t\t\t\t%s\n' "$from" "$fhead" "$at" "$c" >> $rows
+      (( reused_n += 1 ))
+      d=$(perf_describe "$c"); perf_event gate-reused "${d#*$'\t'}" "${secs}s project=$project item=$item kind=${d%%$'\t'*}"
+      continue
     fi
     d=$(perf_describe "$c"); short=${${d#*$'\t'}//[^A-Za-z0-9._-]/-}; short=${short[1,40]:-job}
     log=$(new_log $short); names=""; (( n_cmd += 1 ))

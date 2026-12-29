@@ -16,7 +16,7 @@ All in `~/.claude/skills/master/`. They keep their state in `state/` (`windows.l
 | `board-commit.sh` | master's commits: only the given paths, `Master: ` subject, pull --rebase + push with retries, one line, exit code; `secret-scan.py` first reads the added lines |
 | `since.sh` | "what has been done since …": items landed on main, master's accept / deploy lines, board rows, open client files |
 | `worktree-done.sh` | removes a landed worktree only when nothing would be lost; `--sweep <repo>` for all |
-| `gates.sh` | run / verify the gates receipt for an exact tree; reuses a pass on the same content (3rd map column; `--fresh`); output of each command in `state/gates-logs/`, failing names printed on red, each then run once alone ("red again alone" / "green alone"; the gate stays red) |
+| `gates.sh` | run / verify the gates receipt for an exact tree; stops before any suite when a folder one of them needs has no `node_modules` (prints the `npm ci` line); reuses a pass on the same content (3rd map column; `--fresh`); output of each command in `state/gates-logs/`, failing names printed on red, each then run once alone ("red again alone" / "green alone"; the gate stays red) |
 | `secret-scan.py` | keys, tokens, passwords in added lines: file:line and kind, never the value; false hit → `.claude/master/secret-allow.tsv` in the repo (`<file glob><TAB><regex>`); `--history <n>` counts hits in past commits |
 | `done-check.sh` | the paperwork check of a done report |
 | `pmlog.sh` | add / check rows of the metrics log (ref/metrics.md) |

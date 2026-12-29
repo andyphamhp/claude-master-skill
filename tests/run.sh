@@ -892,6 +892,32 @@ printf '#!/bin/sh\necho "$FOO $*" >> "$(dirname "$0")/calls"\nprintf " FAIL  tes
 printf '{"scripts":{"test":"vitest run"}}\n' > $lr/package.json; lc "it: package"
 printf 'engine/*\tFOO=keep npm test -- --project unit\n' > $lm; : > $lb/bin/calls; PATH=$lb/bin:$PATH lg --fresh
 check "gates rerun: npm behind an environment word, with one -- only" 'grep -qF "keep test -- --project unit test/real.test.ts -t ^s\ a$" $lb/bin/calls || { cat $lb/bin/calls; false; }'
+# preflight (29/12: three full runs lost because backend, tools/pm-metrics or engine-ts had no node_modules)
+mkdir -p $lr/pkg/sub $lr/lib $lr/tool $lr/ws/one
+printf '{"devDependencies":{"tsx":"1"}}\n' > $lr/pkg/package.json; echo '{}' > $lr/pkg/package-lock.json
+printf '{"dependencies":{"zod":"1"}}\n' > $lr/lib/package.json; echo '{}' > $lr/lib/package-lock.json
+printf '{"devDependencies":{"tsc":"1"}}\n' > $lr/tool/package.json
+echo '{}' > $lr/pkg/sub/package.json
+printf '{"workspaces":["one"]}\n' > $lr/ws/package.json; printf '{"devDependencies":{"tsc":"1"}}\n' > $lr/ws/one/package.json
+printf 'echo x >> "%s/ran"\n' $lb > $lr/mark.sh; lc "it: packages"
+printf 'engine/*\tzsh mark.sh\nengine/*\tcd pkg && zsh ../green.sh\n' > $lm; rm -f $lb/ran $lb/it.gates.json; lg --fresh
+check "gates preflight: no node_modules where a suite runs: stops before any command, exit 1" '[ $rc = 1 ] && [[ ${out%%$'"'"'\n'"'"'*} == "gates FAIL it: node_modules missing"* ]] && [ ! -e $lb/ran ] && [ ! -e $lb/it.gates.json ]'
+check "gates preflight: the line to type is given exactly" '[[ $out == *"cd ${lr:A}/pkg && npm ci"* ]]'
+mkdir -p $lr/pkg/node_modules; lg --fresh
+check "gates preflight: installed: the commands run" '[ $rc = 0 ] && [ -e $lb/ran ]'
+rmdir $lr/pkg/node_modules
+printf 'engine/*\tcd pkg/sub && zsh ../../green.sh\n' > $lm; lg --fresh
+check "gates preflight: a package with nothing to install needs no node_modules" '[ $rc = 0 ]'
+printf 'engine/*\tzsh green.sh\tengine lib tool\n' > $lm; lg --fresh
+check "gates preflight: a deps folder is needed for its dependencies, not for its dev tools" '[ $rc = 1 ] && [[ $out == *"cd ${lr:A}/lib && npm ci"* && $out != *"/tool && npm"* ]]'
+mkdir -p $lr/lib/node_modules; lg --fresh; rmdir $lr/lib/node_modules; lg
+check "gates preflight: a reused pass needs no node_modules" '[ $rc = 0 ] && [[ $out == *"1 reused"* ]]'
+printf 'engine/*\tcd ws/one && zsh ../../green.sh\n' > $lm; mkdir -p $lr/ws/node_modules; lg --fresh
+check "gates preflight: a workspace is installed at its root" '[ $rc = 0 ]'
+rmdir $lr/ws/node_modules; lg --fresh
+check "gates preflight: a folder with no lock file gets npm install" '[ $rc = 1 ] && [[ $out == *"cd ${lr:A}/ws/one && npm install"* ]]'
+printf 'engine/*\tcd pkg && echo npm ci && zsh ../green.sh\n' > $lm; lg --fresh
+check "gates preflight: a command that installs for itself is left to run" '[ $rc = 0 ]'
 rm -rf $lr $lb $ls_
 
 # session-guard.sh: pkill / killall / git worktree remove are denied; kill <pid> and the words in text pass; garbage → silence.
