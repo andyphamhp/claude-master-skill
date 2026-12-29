@@ -1101,6 +1101,15 @@ rv "NOT APPROVED is not APPROVED" red '# review\n## Pass 2: NOT APPROVED\n'
 rv "a runner file that says changes stays red, whatever its last chunk says" red '<!-- job 20261229-1 · verdict changes · $1 -->\nVERDICT: changes\nVERDICT: ok\n'
 rv "approval in running text is no verdict" red '# review\nThe first finding was APPROVED by nobody.\nverdict pending\n'
 rv "no verdict at all is red" red '# reviews\nFixed (test first).\n'
+# review of 30/12: a later "no" in other words, or a quoted / conditional "ok", must not leave the file green
+for l in 'CHANGES NEEDED' '**CHANGES NEEDED**' 'NOT APPROVED' 'CHANGES REQUESTED' 'Verdict: `changes`' 'Verdict: needs changes' \
+  'Verdict: do not merge' 'Verdict: rejected' 'VERDICT - changes' '## Second pass: changes required' '**Do not merge yet.** F1 is open.'; do
+  rv "a later '$l' is red" red "Verdict: ok\n\n## later\n$l\n"; done
+for l in '> Verdict: ok' 'Verdict: ok once F1 is fixed' 'Verdict: ok only if F1 is fixed' '**Verdict:** ok after the fix lands' 'APPROVED once F1 is fixed'; do
+  rv "'$l' does not turn a changes file green" red "VERDICT: changes\n\n$l\n"; done
+rv "a fenced example does not turn a changes file green" red 'VERDICT: changes\n\n```\nverdict: ok\nAPPROVED\n```\n'
+rv "**Verdict:** ok with a bold colon" ok '# review\n\n\n\n\n\n\n**Verdict:** ok\n'
+rv "an ok after a fenced block still counts" ok '# review\n```\nx\n```\n\nVERDICT: ok\n'
 rm -rf "${vr:?}" "${vb:?}"
 # gates verify, 29/12: the done file, the review, gates.json and R2-INDEX.tsv committed after the gates made the receipt red
 pr=$(mktemp -d); pb=$(mktemp -d); git -C $pr init -q -b main; pc() { git -C $pr add -A; git -C $pr -c user.email=t@t -c user.name=t commit -q -m "$1"; }
@@ -1124,6 +1133,9 @@ git -C $pr checkout -q -B t5 $pg; mkdir -p $pr/docs/briefs; git -C $pr mv src/a.
 check "gates verify after the gates: code moved to a report name is red" '[ $rc = 1 ] && [[ $out == *"another tree"* ]]'
 printf 'src/*\ttrue web\n' > $pb/whole.tsv; git -C $pr checkout -q -B t5 $pg; mkdir -p $pr/docs/briefs; echo x > $pr/docs/briefs/it5.done.md; pc "it5: done"; pv $pb/whole.tsv
 check "gates verify after the gates: a command with no deps column reads the whole tree, so red" '[ $rc = 1 ] && [[ $out == *"another tree"* ]]'
+printf 'src/*\ttrue web\tsrc\ndocs/named/*\ttrue named\tsrc\n*\ttrue last\tdocs/briefs' > $pb/nonl.tsv
+git -C $pr checkout -q -B t5 $pg; mkdir -p $pr/docs/briefs; echo x > $pr/docs/briefs/it5.done.md; pc "it5: done"; pv $pb/nonl.tsv
+check "gates verify after the gates: the map's last row counts without a final newline" '[ $rc = 1 ] && [[ $out == *"another tree"* ]]'
 rm -rf "${pr:?}" "${pb:?}"
 pf=$tmp/pm2.json; printf '{"bounces":[],"events":[{"at":"2026-12-05T05:05"}]}' > $pf; chmod 644 $pf
 out=$($skill/pmlog.sh add $pf events what=x); rc=$?; check "pmlog: a list the metrics do not read is refused" '[ $rc = 1 ] && [[ $out == "BAD events: no such list"* ]]'
@@ -1844,7 +1856,10 @@ printf 'screen /dev/%s %s\n' $ntl $nl > $tmp/windows.log; echo "$nl ns-mL" > $tm
 cp $tmp/launch-$nn.sh $tmp/launch-$nl.sh; touch -t $(date -v-6M +%Y%m%d%H%M.%S) $tmp/launch-$nl.sh
 MASTER_WATCH_NO_SWEEP=1 $w ns-mL --every 1 --max-hours 1 > $ns/loop & lp=$!; sleep 4
 check "watch not started: the loop wakes with a pointer to ref/watch.md" '! kill -0 $lp 2>/dev/null && grep -qx "NOT STARTED $nl" $ns/loop && grep -q "watch.md §NOT-STARTED" $ns/loop && grep -q "^## §NOT-STARTED" $skill/ref/watch.md'
-kill $lp 2>/dev/null; pkill -f "claude -n $nn"; pkill -f "claude -n $nl"; : > $tmp/windows.log; : > $tmp/session-masters.log; rm -rf "${ns:?}" $tmp/launch-$nn.sh $tmp/launch-$nl.sh
+kill $lp 2>/dev/null
+# the two fakes by their own pid, never by pattern
+for f in $nn $nl; do kill $(ps -axo pid=,command= | awk -v n="claude -n $f" '$2 == "claude" && index($0, n) {print $1}') 2>/dev/null; done
+: > $tmp/windows.log; : > $tmp/session-masters.log; rm -rf "${ns:?}" $tmp/launch-$nn.sh $tmp/launch-$nl.sh
 # watch NOT STARTED end
 
 # before the cleanup quits them: the suite itself leaves no screen session (open-session.sh under a stub screen makes none)

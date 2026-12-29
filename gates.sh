@@ -66,7 +66,7 @@ needed() {
   local changed=$1 glob command deps f seen=() root=0
   # a root file except *.md is an input of every command with a third column (as in key_of), and no folder glob names it
   for f in ${(f)changed}; do [[ $f == */* || $f == *.md ]] || root=1; done
-  while IFS=$'\t' read -r glob command deps; do
+  while IFS=$'\t' read -r glob command deps || [[ -n $glob ]]; do
     [[ -z $glob || $glob == \#* || -z $command ]] && continue
     (( ${seen[(Ie)$command]} )) && continue
     (( root )) && [ -n "$deps" ] && { seen+=("$command"); continue; }
@@ -464,7 +464,7 @@ reports_since() {
   for f in ${(f)list}; do
     [[ $f == docs/*.done.md || $f == docs/*.review*.md || $f == docs/*.walk.md || $f == docs/*.gates.json || $f == docs/evidence/R2-INDEX.tsv ]] || return
   done
-  while IFS=$'\t' read -r glob command deps; do
+  while IFS=$'\t' read -r glob command deps || [[ -n $glob ]]; do
     [[ -z $glob || $glob == \#* || -z $command ]] && continue
     grep -q -x -F -e "$command" $nf && [[ -z $deps || $deps == - ]] && return
     for f in ${(f)list}; do

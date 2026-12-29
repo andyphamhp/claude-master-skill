@@ -82,12 +82,16 @@ for line in sys.stdin:
         else: cur += ch
 '; }
 # Does the review say ok? The last verdict statement in the file decides (29/12: own-projects-4, "CHANGES NEEDED" then
-# "APPROVED", was "not verdict ok"). A runner file whose job header says changes or blocked stays red: its last chunk can
-# say ok while the whole says changes. Running text and table rows are no statement.
+# "APPROVED", was "not verdict ok"). Fails closed (review 30/12): a line that starts with "verdict" and is not a plain ok is
+# a no, a conditional ok ("ok once F1 is fixed") is a no, and an ok inside a quote or a fenced block says nothing. A runner
+# file whose job header says changes or blocked stays red: its last chunk can say ok while the whole says changes. Other
+# running text and table rows are no statement.
 review_ok() { python3 -I -c '
 import re, sys
 lines = open(sys.argv[1], encoding="utf-8", errors="replace").read().splitlines()
-verdict = None
+verdict, fence = None, False
+NO = r"(changes (needed|requested|required)|not approved|do not merge)"
+UNLESS = r"(?!(?: to merge)?[ ,;:(\[—–-]*(?:only |but )?(?:once|if|after|when|provided|unless|pending)\b)"
 for i, raw in enumerate(lines):
     l = raw.strip()
     job = re.match(r"<!--\s*job\b.*\bverdict[ =:]+(\w+)", l)
@@ -97,18 +101,28 @@ for i, raw in enumerate(lines):
             verdict = False
         else: verdict = True
         continue
+    if l.startswith(("```", "~~~")):
+        fence = not fence
+        continue
+    quoted = fence or l.startswith(">")
     plain = re.sub(r"`[^`]*`", " ", l)
+    flat = re.sub(r"[*_`]", "", l)
     head = re.match(r"#{1,6}\s", l)
     lead = re.match(r"[#>*\- ]*(verdict|round\b|head\b)", l, re.I)
     bare = re.fullmatch(r"[#>*\- ]*(APPROVED|CHANGES|BLOCKED)[*.: ]*", l)
-    if re.search(r"verdict[ =:*]+(changes|blocked|not)\b", plain, re.I) or ((head or lead or bare) and
-            (re.search(r"changes (needed|requested)|not approved", plain, re.I) or re.search(r"\b(CHANGES|BLOCKED)\b", plain))):
+    own = re.match(r"[#>\- ]*verdict\b", flat, re.I)
+    if (re.search(r"verdict[ =:*]+(changes|blocked|not)\b", plain, re.I)
+            or re.fullmatch(r"[#>\- ]*" + NO + r"( yet)?[.:! ]*", flat, re.I)
+            or re.match(r"[#>\- ]*\*\*\s*do not merge", l, re.I)
+            or ((head or lead or bare) and (re.search(NO, plain, re.I) or re.search(r"\b(CHANGES|BLOCKED)\b", plain)))):
         verdict = False
-    elif (re.fullmatch(r"[#>*\- ]*APPROVED[*.]*", l) or (head and re.search(r": *\**APPROVED\**\.?$", l))
-            or re.match(r"[#>*\- ]*verdict\**[ =:]+\**(ok|approved|safe to merge)\b", l, re.I)
-            or (lead and re.search(r"\bverdict[ =:]+\**ok\b", l, re.I))
-            or (i < 5 and re.search(r"verdict[ =:]+ok", l))):
+    elif not quoted and (re.fullmatch(r"[#>*\- ]*APPROVED[*.]*", l) or (head and re.search(r": *\**APPROVED\**\.?$", l))
+            or (own and re.match(r"[#>\- ]*verdict[ =:]+(ok|approved|safe to merge)\b" + UNLESS, flat, re.I))
+            or (lead and re.search(r"\bverdict[ =:]+ok\b" + UNLESS, flat, re.I))
+            or (i < 5 and re.search(r"verdict[ =:]+ok\b" + UNLESS, l))):
         verdict = True
+    elif own and not quoted:
+        verdict = False
 sys.exit(0 if verdict else 1)
 ' $1; }
 
