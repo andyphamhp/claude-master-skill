@@ -1074,6 +1074,32 @@ printf -- '- evidence: `ev/01.png`, README.md\n' > $fb/it3.done.md
 out=$($skill/done-check.sh $fr it3 HEAD --briefs $fb --base $frb 2>&1); rc=$?
 check "done-check: a bare name after a path is that folder's, not a same-named top file" '[ $rc = 1 ] && [[ $out == *"evidence missing: ev/README.md"* ]]'
 rm -rf "${fr:?}" "${fb:?}" "${fo:?}"
+# done-check, 29/12: a brace glob in Files: was split at its comma; a review whose later pass approved was "not verdict ok"
+vr=$(mktemp -d); vb=$(mktemp -d); git -C $vr init -q -b main; vc() { git -C $vr add -A; git -C $vr -c user.email=t@t -c user.name=t commit -q -m "$1"; }
+echo a > $vr/README.md; vc base; vbase=$(git -C $vr rev-parse HEAD)
+mkdir -p $vr/src/pages; echo 1 > $vr/src/a.ts; echo 1 > $vr/src/b.ts; echo 1 > $vr/src/pages/C.tsx; vc "it4: work"; vh=$(git -C $vr rev-parse HEAD)
+printf -- '- evidence: none (test)\n' > $vb/it4.done.md
+vd() { out=$($skill/done-check.sh $vr it4 $vh --briefs $vb --base $vbase 2>&1); rc=$?; }
+printf '# Brief\nFiles: `src/{a,b}.ts`, src/pages/{C, D}.tsx (and its tests)\n' > $vb/2026-12-29-it4.md
+printf 'verdict: ok\n' > $vb/it4.review.md; vd
+check "done-check: a brace glob in Files: is its alternatives, not two broken halves" '[[ $out == "done-check ok it4 @"* ]]'
+printf '# Brief\nFiles: src/{a,x}.ts, src/pages/**\n' > $vb/2026-12-29-it4.md; vd
+check "done-check: a file no alternative names is still outside Files" '[ $rc = 1 ] && [[ $out == *"outside the brief"*"src/b.ts"* && $out != *"Files: src/a.ts"* ]]'
+printf '# Brief\nFiles: src/**\n' > $vb/2026-12-29-it4.md
+# <name> <ok|red> <review text>
+rv() { printf -- "$3" > $vb/it4.review.md; vd; if [ $2 = ok ]; then check "done-check review: $1" '[[ $out == "done-check ok it4 @"* ]]'; else check "done-check review: $1" '[ $rc = 1 ] && [[ $out == *"it4.review.md is not verdict ok"* ]]'; fi; }
+rv "two passes, the last APPROVED (own-projects-4)" ok '# review\n\n## First pass, at `aaa`: CHANGES NEEDED\n| 1 | x | fixed |\n\n## Second pass, at `bbb`: APPROVED\nclosed.\n\n## After the second pass\nnotes\n\nAPPROVED\n'
+rv "a bare APPROVED line at the end" ok '# review\ntext\n\n**APPROVED**\n'
+rv "Verdict: ok to merge below the header" ok '# review\n\n\n\n\n\n\nVerdict: ok to merge\n'
+rv "the runner form" ok '<!-- job 20261229-1 · model opus · verdict ok · $1 -->\nbody\n\n\n\n\nVERDICT: ok\n'
+rv "CHANGES after an ok header is red" red 'verdict: ok\n\n## Second pass: CHANGES NEEDED\n- x\n'
+rv "CHANGES after APPROVED is red" red '## First pass: APPROVED\n\n## Second pass: CHANGES NEEDED\n'
+rv "a later VERDICT: changes is red" red 'verdict ok\n\n\n\n\n\nVERDICT: changes\n'
+rv "NOT APPROVED is not APPROVED" red '# review\n## Pass 2: NOT APPROVED\n'
+rv "a runner file that says changes stays red, whatever its last chunk says" red '<!-- job 20261229-1 · verdict changes · $1 -->\nVERDICT: changes\nVERDICT: ok\n'
+rv "approval in running text is no verdict" red '# review\nThe first finding was APPROVED by nobody.\nverdict pending\n'
+rv "no verdict at all is red" red '# reviews\nFixed (test first).\n'
+rm -rf "${vr:?}" "${vb:?}"
 pf=$tmp/pm2.json; printf '{"bounces":[],"events":[{"at":"2026-12-05T05:05"}]}' > $pf; chmod 644 $pf
 out=$($skill/pmlog.sh add $pf events what=x); rc=$?; check "pmlog: a list the metrics do not read is refused" '[ $rc = 1 ] && [[ $out == "BAD events: no such list"* ]]'
 $skill/pmlog.sh add $pf bounces what=x >/dev/null; check "pmlog: the file keeps its mode" '[ "$(stat -f %Lp $pf)" = 644 ]'

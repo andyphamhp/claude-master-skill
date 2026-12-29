@@ -13,9 +13,9 @@
 #      other sessions' and master's commits, 82 "outside Files" lines): in <base>..<hash> a "Master: …" commit never counts, and
 #      when some commits name <item> as a word, only those count. Without --base and with nothing new against main (the item
 #      landed), the base is the parent of the oldest commit naming <item> in the last 300 of <hash>.
-#   1. scope: every file changed in <base>...<hash> matches the brief's "Files:" line(s) (comma- or space-separated globs);
+#   1. scope: every file changed in <base>...<hash> matches the brief's "Files:" line(s) (comma- or space-separated globs; {a,b} is expanded);
 #      a brief without a "Files:" line fails (master writes one in every brief that changes code)
-#   2. review: the newest <item>.review*.md / <item>.run*.review.md says verdict ok (a docs-only change, *.md and docs/, needs
+#   2. review: the newest <item>.review*.md / <item>.run*.review.md says verdict ok in its last verdict statement (a docs-only change, *.md and docs/, needs
 #      none); nothing but docs (*.md, docs/) changed after
 #      it: after the "head <hash>" it names, or else after the review file's own time
 #   3. gates: with --map, the receipt verifies for <hash> (gates.sh verify); reused passes are printed under the ok line
@@ -63,6 +63,54 @@ closest() { local f=$1 g lit n bn=0 best=""
     (( n > bn )) && { bn=$n; best=$g; }; done
   print -r -- $best; }
 pat_ok() { [[ $1 != *[\(\)\<\>\|\#\~\^]* ]] && [[ ${#${1//[^\[]/}} == ${#${1//[^\]]/}} ]]; }
+# the globs of a brief's "Files:" lines, one per line. A comma or space inside {…} does not end a glob, and the braces are
+# expanded here (29/12: "src/{a,b}.ts" was split at its comma, so every file was "outside the brief").
+files_globs() { grep -E '^Files:' $1 | python3 -I -c '
+import re, sys
+def expand(t):
+    m = re.search(r"\{([^{}]*,[^{}]*)\}", t)
+    return [t] if not m else [g for a in m[1].split(",") for g in expand(t[:m.start()] + a + t[m.end():])]
+for line in sys.stdin:
+    line = re.sub(r"^Files:\s*", "", line).replace("`", " ")
+    whole, depth, cur = line.count("{") == line.count("}"), 0, ""
+    for ch in line + " ":
+        if whole and ch in "{}": depth = max(0, depth + (1 if ch == "{" else -1))
+        if depth and ch.isspace(): continue
+        if ch.isspace() or (ch == "," and not depth):
+            if cur: print(*expand(cur), sep="\n")
+            cur = ""
+        else: cur += ch
+'; }
+# Does the review say ok? The last verdict statement in the file decides (29/12: own-projects-4, "CHANGES NEEDED" then
+# "APPROVED", was "not verdict ok"). A runner file whose job header says changes or blocked stays red: its last chunk can
+# say ok while the whole says changes. Running text and table rows are no statement.
+review_ok() { python3 -I -c '
+import re, sys
+lines = open(sys.argv[1], encoding="utf-8", errors="replace").read().splitlines()
+verdict = None
+for i, raw in enumerate(lines):
+    l = raw.strip()
+    job = re.match(r"<!--\s*job\b.*\bverdict[ =:]+(\w+)", l)
+    if job:
+        if job[1] != "ok":
+            if i < 5: sys.exit(1)
+            verdict = False
+        else: verdict = True
+        continue
+    plain = re.sub(r"`[^`]*`", " ", l)
+    head = re.match(r"#{1,6}\s", l)
+    lead = re.match(r"[#>*\- ]*(verdict|round\b|head\b)", l, re.I)
+    bare = re.fullmatch(r"[#>*\- ]*(APPROVED|CHANGES|BLOCKED)[*.: ]*", l)
+    if re.search(r"verdict[ =:*]+(changes|blocked|not)\b", plain, re.I) or ((head or lead or bare) and
+            (re.search(r"changes (needed|requested)|not approved", plain, re.I) or re.search(r"\b(CHANGES|BLOCKED)\b", plain))):
+        verdict = False
+    elif (re.fullmatch(r"[#>*\- ]*APPROVED[*.]*", l) or (head and re.search(r": *\**APPROVED\**\.?$", l))
+            or re.match(r"[#>*\- ]*verdict\**[ =:]+\**(ok|approved|safe to merge)\b", l, re.I)
+            or (lead and re.search(r"\bverdict[ =:]+\**ok\b", l, re.I))
+            or (i < 5 and re.search(r"verdict[ =:]+ok", l))):
+        verdict = True
+sys.exit(0 if verdict else 1)
+' $1; }
 
 # 0. the item's own commits. A landed item (no --base, nothing against main) gets the base before its oldest named commit.
 re="(^|[^[:alnum:]_-])${item//./\\.}([^[:alnum:]_-]|\$)"
@@ -100,7 +148,7 @@ changed=$(print -r -- "$changed" | grep -v -E "$skipre")
 [ -z "$changed" ] && fails+=("FAIL no change against $base (the wrong base, or the item already landed: pass --base <main before the merge>)")
 if [ -z "$brief" ] || [ ! -f "$brief" ]; then fails+=("FAIL no brief for $item in $briefs")
 else
-  globs=(); orig=(); for g in ${=${(j: :)${(f)"$(grep -E '^Files:' $brief | sed -E 's/^Files:[[:space:]]*//; s/[`,]/ /g')"}}}; do
+  globs=(); orig=(); for g in ${(f)"$(files_globs $brief)"}; do
     pat_ok "$g" && { globs+=(${g//\*\*\//(*\/|)}); orig+=($g); }; done
   if [ ${#globs} -eq 0 ]; then fails+=("FAIL the brief ${brief:t} has no \"Files:\" line (the globs the session may change)")
   else
@@ -123,7 +171,7 @@ done
 code=0; for f in ${(f)changed}; do [[ $f == *.md || $f == docs/* ]] || { code=1; break; }; done
 if [ -z "$rv" ]; then [ $code = 1 ] && fails+=("FAIL no review file $item.review*.md")
 else
-  head -5 $rv | grep -q -E 'verdict[ =:]+ok' || fails+=("FAIL review ${rv:t} is not verdict ok")
+  review_ok $rv || fails+=("FAIL review ${rv:t} is not verdict ok")
   rhead=$(head -5 $rv | grep -o -E 'head[ =:]+[0-9a-f]{7,40}' | head -1 | grep -o -E '[0-9a-f]{7,40}$')
   # the branch's own commits after the review: after the "head <hash>" it names, else after its own time (a "YYYYMMDD-HHMMSS"
   # job stamp or "YYYY-MM-DD HH:MM" in its header, else the file's time), compared with each commit's AUTHOR time (a rebase

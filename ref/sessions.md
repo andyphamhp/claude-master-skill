@@ -144,7 +144,7 @@ A collision that happens anyway: stop the later session, tell Andy, record it on
 ## §done-check — checking a done report, the full rule
 On a done report master runs
   `~/.claude/skills/master/done-check.sh <worktree> <item> <hash> --briefs <briefs dir>` (plus `--map <gate map>` when the profile has
-  one) and reads its last line. It checks: every changed file is in the brief's `Files:` line; the newest review says verdict ok and
+  one) and reads its last line. It checks: every changed file is in the brief's `Files:` line; the newest review's last verdict says ok and
   nothing but docs changed after it (after the `head <hash>` the review names, or else after the review file's time); the gates receipt
   is for this exact tree and covers every suite the map asks for; the done file has `evidence: <path>` lines (or `evidence: none
   (<why>)`) whose files exist; the worktree is clean; the done commit is on origin/<main> (it fetches origin first; FAIL when not landed or not pushed). Not scope: commits whose subject names another item (`TICKET-1 other-item:`, or `other-item:` / `other-item review N:` when that item has a brief) and the review cost log (`MASTER_SCOPE_IGNORE`, default `cost-log.jsonl`); the newest review is the highest run number; a bare evidence name after a comma is in the previous path's folder; a file outside `Files:` is named with its closest glob. `done-check ok` → accept; any `FAIL` → send the lines back and log a bounce.
