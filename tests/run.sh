@@ -2045,6 +2045,11 @@ soon "lsof -a -p $y2 -d cwd -Fn | grep -q item-x"; sleep 0.3
 out=$(MASTER_SESSION_DIR=$lt lc probe-ln-$$)
 check "close: a Chrome helper is neither stopped on its own nor listed" 'alive $h1 && [[ $out != *"$h1"* ]]'
 check "close: a symlink out of temp or a repeated profile flag is not stopped" 'alive $y1 && alive $y2 && [[ $out == *"left running"*"$y1 "* && $out == *"$y2 "* ]]'
+ln -s $(command -v perl) $lw/bin/chrome_crashpad_handler
+(cd $lt && exec $lw/bin/chrome_crashpad_handler -e 'sleep 60') >/dev/null 2>&1 & cp1=$!; lpids+=($cp1)
+soon "lsof -a -p $cp1 -d cwd -Fn | grep -q item-x"; sleep 0.3
+out=$(MASTER_SESSION_DIR=$lt lc probe-ln-$$)
+check "close: Chrome's crash handler is not listed" 'alive $cp1 && [[ $out != *"$cp1 "* ]]'
 for p in $lpids; do alive $p && kill $p 2>/dev/null; done
 wait $lpids 2>/dev/null
 rm -rf "${lw:?}"

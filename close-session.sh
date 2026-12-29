@@ -97,6 +97,7 @@ leftovers() {   # <session-name>
     cmd=$(ps -o command= -p $p 2>/dev/null); [ -n "$cmd" ] || continue
     # a Chrome helper goes with its main process: never stopped or listed on its own
     [[ $cmd == *" --type="* ]] && chrome_bin $p && continue
+    [[ $(ps -o comm= -p $p 2>/dev/null) == *chrome_crashpad_handler ]] && continue   # no --type=; ends with its Chrome
     if [ -z "$live" ] && temp_chrome $p "$cmd"; then stop+=($p); else keep+=("$p ${cmd:0:60}"); fi
   done
   for p in $stop; do kill $p 2>/dev/null; done
