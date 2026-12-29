@@ -19,6 +19,8 @@ unset -m 'MASTER_*'; unset -m 'VITEST_*'; unset OMP_NUM_THREADS OPENBLAS_NUM_THR
 printf '#!/bin/zsh\nexit 1\n' > $tmp/no-ui; chmod +x $tmp/no-ui
 export MASTER_OPEN=$tmp/no-ui MASTER_OSASCRIPT=$tmp/no-ui MASTER_SCREEN=$tmp/no-ui
 export MASTER_TEST_RUN=$$-$RANDOM
+# open-session.sh refuses a folder Claude Code does not trust: here every temp folder is trusted (the trust tests name their own file)
+print -r -- '{"projects":{"/":{"hasTrustDialogAccepted":true}}}' > $tmp/trust.json; export MASTER_CLAUDE_JSON=$tmp/trust.json
 own_cmd=$(ps -o command= -p $$)
 test_pids() {  # live processes of this run: the environment marker (ps -e appends the environment) or a probe name ending in -$$
   ps -axeww -o pid=,command= 2>/dev/null | while read -r p c; do
@@ -1783,6 +1785,67 @@ echo "c: hello" > $tmp/ack-ch; out=$($w probe-a --ack 2>&1)
 for i in {1..10}; do kill -0 $ap 2>/dev/null || break; sleep 1; done
 check "watch --ack never absorbs a channel message" '[[ $out != *hello* ]] && grep -q "CHANNEL 1 new: c: hello" $tmp/ack-out'
 kill $ap 2>/dev/null; rm -rf ${wr:?} ${wb:?} $tmp/ack-ch $tmp/slow-in
+
+# open-session trust, 29/12: a folder Claude Code does not trust stops the session at the trust question (2 h 14 min dead)
+tr6=$(mktemp -d); tr6=${tr6:A}; mkdir -p $tr6/bin $tr6/yes/sub $tr6/no $tr6/st $tr6/cfg $tr6/home
+printf '#!/bin/zsh\nexit 0\n' > $tr6/bin/screen; printf '#!/bin/zsh\necho "$*" >> '$tr6'/screen-called\nexit 0\n' > $tr6/bin/screen-log; chmod +x $tr6/bin/*
+git init -q $tr6/main; git -C $tr6/main -c user.email=t@t -c user.name=t commit -q --allow-empty -m a; git -C $tr6/main worktree add -q $tr6/wt >/dev/null 2>&1
+printf '{"oauthAccount":{"emailAddress":"secret-marker"},"projects":{"%s":{"hasTrustDialogAccepted":true},"%s":{"hasTrustDialogAccepted":true},"%s":{"hasTrustDialogAccepted":false,"history":["secret-marker"]}}}\n' $tr6/yes $tr6/main $tr6/no > $tr6/trust.json
+cp $tr6/trust.json $tr6/trust.before
+open6() {  # <repo> [env args...] → $out $rc
+  local r=$1; shift
+  rm -f $tr6/st/launch-probe-tr-$$.sh $tr6/screen-called
+  out=$(env MASTER_STATE_DIR=$tr6/st MASTER_SHARED_REPO=1 MASTER_PERF="90 50 4000" MASTER_START_WAIT=1 MASTER_SCREEN=$tr6/bin/screen-log MASTER_CLAUDE_JSON=$tr6/trust.json env "$@" $skill/open-session.sh probe-tr-$$ sonnet /dev/null $r probe-master 2>&1); rc=$?
+}
+went() { [[ $out == *"did not start in screen"* ]] && [ -e $tr6/screen-called ] }      # past the check, up to the (stub) screen
+stopped() { [ $rc = 1 ] && [[ $out == "FAILED probe-tr-$$: "*"$1"*"Andy"* ]] && [ $(print -r -- $out | wc -l) -eq 1 ] && [ ! -e $tr6/screen-called ] && [ ! -e $tr6/st/launch-probe-tr-$$.sh ] }
+open6 $tr6/no;      check "trust: a folder with the flag false → one FAILED line naming it, nothing started" 'stopped $tr6/no'
+open6 $tr6/st;      check "trust: a folder with no flag → FAILED" 'stopped $tr6/st'
+check "trust: nothing else from the config is printed" '[[ $out != *secret-marker* ]]'
+open6 $tr6/yes;     check "trust: a trusted folder opens" 'went'
+open6 $tr6/yes/sub; check "trust: a folder under a trusted parent opens" 'went'
+open6 $tr6/wt;      check "trust: a worktree of a trusted repository opens" 'went'
+check "trust: the config is never written" 'cmp -s $tr6/trust.json $tr6/trust.before'
+open6 $tr6/yes MASTER_CLAUDE_JSON=$tr6/absent.json; check "trust: no config file → FAILED" 'stopped $tr6/yes'
+print -r -- '{broken secret-marker' > $tr6/bad.json
+open6 $tr6/yes MASTER_CLAUDE_JSON=$tr6/bad.json; check "trust: an unreadable config → FAILED, its text not printed" 'stopped $tr6/yes && [[ $out != *secret-marker* ]]'
+cp $tr6/trust.json $tr6/cfg/.claude.json; cp $tr6/trust.json $tr6/home/.claude.json
+open6 $tr6/yes -u MASTER_CLAUDE_JSON CLAUDE_CONFIG_DIR=$tr6/cfg; check "trust: read from CLAUDE_CONFIG_DIR/.claude.json" 'went'
+open6 $tr6/yes -u MASTER_CLAUDE_JSON -u CLAUDE_CONFIG_DIR HOME=$tr6/home; check "trust: read from ~/.claude.json" 'went'
+rm -rf "${tr6:?}"
+# open-session trust end
+
+# watch NOT STARTED, 30/12: a session with no transcript some minutes after it was opened wakes master once
+ns=$(mktemp -d); ns=${ns:A}; mkdir -p $ns/cfg/projects/-repo
+read nn nt <<< "$(fakes notstart-$$)"
+printf 'screen /dev/%s %s\n' $nt $nn > $tmp/windows.log; echo "$nn ns-mA" > $tmp/session-masters.log
+printf '#!/bin/zsh -l\nexport CLAUDE_CONFIG_DIR=%s\n' "${(q)ns}/cfg" > $tmp/launch-$nn.sh
+# an older transcript under the same name (the session opened before) does not count
+print -r -- '{"type":"custom-title","customTitle":"'$nn'"}' > $ns/cfg/projects/-repo/old.jsonl; touch -t 202601010000 $ns/cfg/projects/-repo/old.jsonl
+# another session's transcript that only quotes the name does not count either
+ago() { touch -t $(date -v-$1M +%Y%m%d%H%M.%S) $tmp/launch-$nn.sh }
+ago 2; print -r -- '{"type":"user","message":"{\"customTitle\":\"'$nn'\"}","customTitle":"master"}' > $ns/cfg/projects/-repo/other.jsonl
+out=$($w ns-mA --once); check "watch not started: 2 minutes after opening → silent" '[ -z "$out" ]'
+ago 6
+out=$($w ns-mA --once); check "watch not started: no transcript after 5 minutes → one NOT STARTED line" '[ "$out" = "NOT STARTED $nn" ]'
+out=$($w ns-mA --once); check "watch not started: said once" '[ -z "$out" ]'
+ago 7; out=$($w ns-mA --once); check "watch not started: opened again, dead again → said again" '[ "$out" = "NOT STARTED $nn" ]'
+ago 8; print -r -- '{"type":"custom-title","customTitle":"'$nn'"}' > $ns/cfg/projects/-repo/new.jsonl
+out=$($w ns-mA --once); check "watch not started: a transcript → silent" '[ -z "$out" ]'
+ago 9; rm $ns/cfg/projects/-repo/new.jsonl; ago 6; print -r -- '{"type":"agent-name","agentName":"'$nn'"}' > $ns/cfg/projects/-repo/new.jsonl
+out=$($w ns-mA --once); check "watch not started: the transcript may name it agentName" '[ -z "$out" ]'
+rm $ns/cfg/projects/-repo/new.jsonl
+out=$($w ns-mA --once); check "watch not started: seen once as started → never reported later" '[ -z "$out" ]'
+ago 6; out=$(MASTER_START_GRACE_MIN=10 $w ns-mA --once); check "watch not started: MASTER_START_GRACE_MIN" '[ -z "$out" ]'
+out=$($w ns-mB --once); check "watch not started: another master's session → silent" '[ -z "$out" ]'
+# a second fake session: the first one (sleep 60) may be over by now
+read nl ntl <<< "$(fakes notstart-loop-$$)"
+printf 'screen /dev/%s %s\n' $ntl $nl > $tmp/windows.log; echo "$nl ns-mL" > $tmp/session-masters.log
+cp $tmp/launch-$nn.sh $tmp/launch-$nl.sh; touch -t $(date -v-6M +%Y%m%d%H%M.%S) $tmp/launch-$nl.sh
+MASTER_WATCH_NO_SWEEP=1 $w ns-mL --every 1 --max-hours 1 > $ns/loop & lp=$!; sleep 4
+check "watch not started: the loop wakes with a pointer to ref/watch.md" '! kill -0 $lp 2>/dev/null && grep -qx "NOT STARTED $nl" $ns/loop && grep -q "watch.md §NOT-STARTED" $ns/loop && grep -q "^## §NOT-STARTED" $skill/ref/watch.md'
+kill $lp 2>/dev/null; pkill -f "claude -n $nn"; pkill -f "claude -n $nl"; : > $tmp/windows.log; : > $tmp/session-masters.log; rm -rf "${ns:?}" $tmp/launch-$nn.sh $tmp/launch-$nl.sh
+# watch NOT STARTED end
 
 # before the cleanup quits them: the suite itself leaves no screen session (open-session.sh under a stub screen makes none)
 sl=$(screens_left | tr '\n' ' ')

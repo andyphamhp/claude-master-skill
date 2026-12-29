@@ -44,6 +44,8 @@
 #   SITE <line>                                       a new site-status line (each one, oldest first)
 #   DONE <path>                                       a new done file
 #   ENDED <session>                                   a session THIS master opened (state/session-masters.log) has ended; other masters' never
+#   NOT STARTED <session>                             a session THIS master opened has written no transcript $MASTER_START_GRACE_MIN (5)
+#                      minutes after it was opened: it sits dead (a startup question), once per opening
 #   PROMPT <session> <question>                       a session THIS master opened sits on a permission prompt ("Do you want to
 #                      proceed?" …, the folder-trust or held-message dialog): once per prompt (a new one, or the same one after it cleared and came back, wakes again)
 #   CHANNEL <n> new: <first line>                     new messages on the project's channel
@@ -54,7 +56,7 @@
 #   SWEPT closed: <sessions> | SWEPT suspect: <pid age cwd>[; …]   close-session.sh --sweep (run here every 10 min) closed a session
 #                      of this master's, or lists a suspect process under one of this watch's --repo / --briefs dirs (new list only)
 #   TICK / TIMEOUT
-# In the loop (not --once / --rebaseline), a wake with a rare event (PROMPT, SWEPT, CHANNEL-ERROR, METRICS, DISK, TIMEOUT) ends with one
+# In the loop (not --once / --rebaseline), a wake with a rare event (NOT STARTED, PROMPT, SWEPT, CHANNEL-ERROR, METRICS, DISK, TIMEOUT) ends with one
 # more line, "see ~/.claude/skills/master/ref/watch.md §<EVENT> …": what to do for it lives there, not in SKILL.md.
 # Refuses a second watch for the same master: "ALREADY <pid>", exit 1. A pid file left by a dead watch (older than the last boot,
 # pid now another program, or a watch whose parent died: ppid 1, which is killed) never blocks a new one.
@@ -194,6 +196,22 @@ screen_prompt() {
   printf '%s\t%s\n' "$(print -r -- "$q" | LC_ALL=C sed 's/[^[:print:]]//g' | tr -s ' \t' ' ' | sed 's/^ *//' | cut -c1-120)" "$(print -r -- "$txt" | sed -n "$(( i > 3 ? i - 3 : 1 )),${i}p" | shasum | cut -c1-16)"
 }
 
+# A session open-session.sh called "opened" that writes no transcript sits dead (30/12: 2 h 14 min at the folder-trust question, the
+# watch silent). 99 % of 840 real openings had one within 89 s (04-30/12) → after $MASTER_START_GRACE_MIN (default 5) minutes it is
+# NOT STARTED. A transcript counts when it is newer than the launcher and names the session itself (customTitle / agentName).
+not_started() {  # <name> → true: report it now (once per opening; a settled opening is never looked up again)
+  local l=$dir/launch-$1.sh k=$st/start-$1 at cfg
+  [ -f $l ] || return 1
+  at=$(stat -f %m $l)
+  [[ "$(cat $k 2>/dev/null)" == "$at "* ]] && return 1
+  cfg=$(sed -n 's/^export CLAUDE_CONFIG_DIR=//p' $l | tail -1); cfg=${(Q)cfg}
+  if find ${cfg:-$HOME/.claude}/projects -mindepth 2 -maxdepth 2 -name '*.jsonl' -newer $l -exec grep -qE "\"(customTitle|agentName)\":\"$1\"" {} \; -print 2>/dev/null | grep -q .; then
+    echo "$at started" > $k; return 1
+  fi
+  [ $(( $(date +%s) - at )) -ge $(( ${MASTER_START_GRACE_MIN:-5} * 60 )) ] || return 1
+  echo "$at reported" > $k
+}
+
 check() {
   local out=() p r k old new ref h line f n subjects shown
   # a watch that was not running for a long while (its state is not rewritten any more) starts again from a fresh baseline:
@@ -247,6 +265,7 @@ check() {
       grep -qxF "$sname $m" $dir/session-masters.log 2>/dev/null || continue
       ps -t ${tty#/dev/} -o command= 2>/dev/null | grep -qE "claude -n $sname( |\$)" || continue
       new+="$sname"$'\n'
+      not_started $sname && out+=("NOT STARTED $sname")
       [ $wid = screen ] || continue
       p=$(screen_prompt $sname)
       if [ -n "$p" ]; then
@@ -318,7 +337,7 @@ channel() {
 # print a wake's lines; a rare event adds the pointer to its section of ref/watch.md
 emit() {
   print -r -- "$1"
-  local evs=(${(u)${(f)"$(print -r -- "$1" | awk '$1 ~ /^(PROMPT|SWEPT|CHANNEL-ERROR|METRICS|DISK|TIMEOUT)$/ {print "§" $1}')"}})
+  local evs=(${(u)${(f)"$(print -r -- "$1" | awk '$1 ~ /^(PROMPT|SWEPT|CHANNEL-ERROR|METRICS|DISK|TIMEOUT)$/ {print "§" $1} $1 == "NOT" && $2 == "STARTED" {print "§NOT-STARTED"}')"}})
   [ ${#evs} -gt 0 ] && echo "see ${MASTER_SKILL_REF:-~/.claude/skills/master/ref}/watch.md ${(j: :)evs}"
   return 0
 }

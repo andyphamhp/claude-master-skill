@@ -11,6 +11,7 @@
 #   4. registers "<window-id> <tty> <name>" in state/windows.log so close-session.sh / --sweep can find it (and "<name> <master-name>"
 #      in state/session-masters.log, which watch.sh reads so a watch reports only its own master's sessions),
 #      and "<name> <repo>" in state/repos.log for the one-session-per-repo check.
+# A folder Claude Code does not trust (nor a parent, nor the worktree's main repository) → FAILED, nothing is started.
 # Prints one line: "opened <name> (window <id>, <tty>)" or "FAILED <name>: …" (exit 1); a session that did not start adds a
 # second line pointing to ref/sessions.md §open, where the rare launch cases are described.
 name=$1; model=$2; brief=$3; repo=${4:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}; master=${5:-${MASTER_NAME:-master}}
@@ -107,6 +108,32 @@ if [ -z "$MASTER_SHARED_REPO" ] && [ -f $dir/repos.log ]; then
     [ "$hrepo" = "$repo" ] || continue
     pgrep -f "claude -n $hname( |\$)" >/dev/null && { perf_event queued $name "repo held by $hname"; echo "QUEUED $name (repo held by $hname)"; exit 3; }
   done < $dir/repos.log
+fi
+# Folder trust (30/12: a session opened in a folder Claude Code never trusted sat 2 h 14 min at the trust question, "opened").
+# Read ONLY projects.<folder>.hasTrustDialogAccepted: the folder, a parent, or for a git worktree the main repository (Claude
+# Code trusts a worktree of a trusted repo). Never written, never answered by script: Andy accepts it himself, once.
+# MASTER_CLAUDE_JSON names another config file (tests).
+cfg=${MASTER_CLAUDE_JSON:-${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json}
+common=$(git -C $repo rev-parse --path-format=absolute --git-common-dir 2>/dev/null); main=""; [ "${common:t}" = .git ] && main=${common:h}
+if ! python3 -I -c '
+import json, os, sys
+try:
+    projects = json.load(open(sys.argv[1]))["projects"]
+    trusted = {os.path.realpath(k) for k, v in projects.items() if v.get("hasTrustDialogAccepted") is True}
+except Exception:
+    sys.exit(1)
+for d in filter(None, sys.argv[2:]):
+    d = os.path.realpath(d)
+    while True:
+        if d in trusted:
+            sys.exit(0)
+        if d == os.path.dirname(d):
+            break
+        d = os.path.dirname(d)
+sys.exit(1)
+' $cfg $repo "$main" 2>/dev/null; then
+  perf_event failed $name "folder not trusted"
+  echo "FAILED $name: Claude Code does not trust $repo (the session would wait at the folder-trust question): Andy must run claude there and accept it himself, once"; exit 1
 fi
 launcher=$dir/launch-$name.sh
 cat > $launcher <<EOF

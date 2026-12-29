@@ -45,6 +45,12 @@ cleared). On `PROMPT` master captures the screen the same turn, handles the prom
 it and re-brief the session) and tells Andy in that same turn, never "đang làm". The watch never answers a prompt itself.
 `events.log` gets `prompt <session>` and `prompt-cleared <session> <n>s` (session and time only, never the question).
 
+## §NOT-STARTED
+`NOT STARTED <session>` (30/12: a session sat 2 h 14 min at the folder-trust question while open-session.sh had printed
+"opened" and the watch said nothing): no transcript `$MASTER_START_GRACE_MIN` (default 5) minutes after it was opened. Said once per
+opening. On it master looks at the screen the same turn (`screen -r <session>`, or a hardcopy), closes it with `close-session.sh` and
+opens it again when the cause is fixed. A trust question is Andy's to accept; no script answers it.
+
 ## §CHANNEL-ERROR
 `CHANNEL-ERROR rc=<n> …`: the channel command fails (once per distinct failure). Fix it or tell Andy once.
 

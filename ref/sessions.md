@@ -5,6 +5,11 @@ SKILL.md "Coordinating implementer sessions" holds the rules; this file holds th
 here when a launch fails; `heavy.sh` when no slot frees.
 
 ## §open — how a session starts
+Trust first (30/12): a folder Claude Code does not trust stops a new session at the folder-trust question, with no transcript.
+`open-session.sh` reads `hasTrustDialogAccepted` (only that key) for the folder, its parents and, for a git worktree, the main
+repository; none → `FAILED <name>: Claude Code does not trust <folder>…`. Andy runs `claude` there and accepts it himself, once;
+never set the flag or answer the question by script. A session that still writes no transcript → watch `NOT STARTED` (ref/watch.md).
+
 Andy 03/12: "dùng iterm để đỡ phải xin cấp quyền, các session vẫn phải giao tiếp được với nhau" (nested `start_session` sessions
 kept stopping on permission prompts Andy had to approve). Andy 04/12 15:03: "sau khi dùng hay có dấu hiệu quá tải máy, iterminal
 session hay bị đơ" (macOS reports showed iTerm's one main thread at 99 % CPU redrawing every Claude window, hangs on AppleScript and
