@@ -66,6 +66,14 @@ with nothing to lose; disposable build output such as dist-demo, .wrangler, Deri
 tell Andy one line: GB free before/after and the biggest folders left (`du -sh` of the repo's worktrees and the scratchpads of
 sessions that have ENDED, where their DerivedData sits). Never delete a live session's folder; never `rm` user data to make room.
 
+## §HEAVY-STUCK
+`HEAVY-STUCK heavy 2/2: <pid label>, …; <n> waiting, no job started or ended for <m> min, holders <c>% CPU` (30/12 04:19-05:38:
+two sessions ran `heavy.sh gates.sh run …`, nothing ran for 79 minutes and "2/2" looked like work). Every slot is held, a job
+waits, and the holders do next to nothing. Master, the same turn: find the sessions behind the pids in the line
+(`ps -o pid=,ppid=,command= -p <pid>`) and look at what each holder runs. A job that waits for something outside this Mac (an
+upload, a deploy) may be fine: leave it. A dead-locked one: tell its session to stop that one job by its own pid and to run the
+command again without the outer `heavy.sh`. Never kill by name or pattern.
+
 ## §SWEPT
 `SWEPT` comes only for this master's own things: the sweep closed one of its sessions, or a new suspect process sits under one of
 its `--repo` / `--briefs` dirs. Name suspects to Andy in one line (pid, age, folder); never kill a suspect by name.

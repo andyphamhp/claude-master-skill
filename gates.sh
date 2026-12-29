@@ -34,8 +34,10 @@
 #   relative to the repo when it lies inside it.
 # verify: the receipt is for the same tree as <hash> (or only reports no command reads changed since), every command passed, and it covers every rule the map gives for
 #   <base>...<hash> now. Prints a "reused: …" line per reused pass, then "gates verified <item> @<hash>" or one "FAIL …" line per problem (exit 1).
+# run is called directly, without heavy.sh in front (it stops with exit 2 when it runs under one).
 skill=${0:A:h}
 usage="usage: gates.sh run <repo> <item> --map <file> [--base B] [--out DIR] [--no-heavy] [--fresh] | gates.sh verify <receipt> <repo> <hash> --map <file> [--base B]"
+args=("$@")
 cmd=$1; shift 2>/dev/null
 case $cmd in run|verify) ;; *) echo $usage; exit 2 ;; esac
 pos=(); map=""; base=""; out=""; heavy=1; fresh=0
@@ -50,6 +52,12 @@ while [ $# -gt 0 ]; do
     *) pos+=($1); shift ;;
   esac
 done
+# run takes a heavy slot per command: under a heavy.sh that is alive, the slot it holds is one the commands may wait for
+# (30/12: two sessions did this, both slots were held, nothing ran for 79 min)
+hp=${MASTER_HEAVY_HELD%% *}; hs=${MASTER_HEAVY_HELD#* }
+if [ $cmd = run ] && (( heavy )) && [ -n "$hp" ] && [ "$(cat $hs/pid 2>/dev/null)" = "$hp" ] && kill -0 $hp 2>/dev/null; then
+  echo "gates: not under heavy.sh, it takes its own slot per command: run without heavy.sh → $skill/gates.sh ${(j: :)${(q-)args[@]}}"; exit 2
+fi
 [ -f "$map" ] || { echo "no gate map ${map:-(--map missing)}"; exit 2; }
 # the base must exist (08/12 review: a repo whose branch is master, with base main, gave an empty change list and "gates ok")
 base_of() {

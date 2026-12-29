@@ -11,9 +11,12 @@
 # slots − 1 (others never starve); unset or malformed → no reservation. A job's project = the folder name, lower case, of the main
 # checkout of its working directory (a worktree counts as its main checkout); $MASTER_PROJECT wins (scratch folders without git;
 # open-session.sh exports it). Waiters read the limits once, at start: a change of machine.env applies to jobs started after it.
-# A heavy.sh nested in another project's job runs under its parent's slot (one at a time) when the reservation would leave it
-# waiting for itself.
+# A heavy.sh nested in a job that holds a slot takes a free slot if it may, else runs under its parent's slot (one at a time): it
+# never waits for its own parent (30/12: nothing ran for 79 min, the reserved project's nested jobs waited for their parents).
+# Running it, not refusing: a suite that calls heavy.sh itself keeps working, and the machine limit holds, since the parent
+# waits while its nested job runs. The same for the xcode lock a parent holds (xcode-lock/nested).
 # The slot stays taken until that nested job has ended too, also when its parent ends first.
+# While a job waits for a slot it keeps wait-<pid> in the state folder (watch.sh reads it for HEAVY-STUCK).
 # An xcodebuild test of another project gives the xcode lock back while it has no slot (the reserved project is not queued behind
 # a waiter); one already RUNNING still holds the lock until it ends.
 # A job runs under `timeout -k 30 $MASTER_HEAVY_MAX_RUN` (default 5400 s): longer → killed, exit 124, one line on stderr.
@@ -102,9 +105,9 @@ take_nested() {
 xlock=""; cpgid=""; child=""
 # A slot whose nested job outlives this one stays: it is reaped (stale) once that job has ended too.
 cleanup() {
-  unlock_take
+  unlock_take; rm -f $dir/wait-$$
   [ -n "$mine" ] && { [ -d $mine/nested ] && ! stale $mine/nested || rm -rf $mine; }
-  [ -n "$xlock" ] && rm -rf $xlock; mine=""; xlock=""
+  [ -n "$xlock" ] && { [ -d $xlock/nested ] && ! stale $xlock/nested || rm -rf $xlock; }; mine=""; xlock=""
 }
 # INT / TERM / HUP: pass it on to the job's group, give it 30 s, then KILL; free the slot and exit like a signalled shell
 on_signal() {
@@ -130,25 +133,29 @@ waited=0; max=${MASTER_HEAVY_WAIT:-3600}; said=0
 # Found anywhere in the command line (`xcrun xcodebuild test`, `zsh -c "xcodebuild … test"`), not only as the command itself.
 xcode=0; [[ " $* " =~ 'xcodebuild[[:space:]].*(test|test-without-building|archive)[[:space:]]' ]] && xcode=1
 get_xlock() {
-  until mkdir $dir/xcode-lock 2>/dev/null; do
-    stale $dir/xcode-lock && reap $dir/xcode-lock && continue
+  local l=$dir/xcode-lock
+  # held by a job we run inside: take the lock nested in it, or we wait for our own parent
+  while [ -n "$MASTER_HEAVY_HELD" ] && [ "$(cat $l/pid 2>/dev/null)" = "${MASTER_HEAVY_HELD%% *}" ]; do l=$l/nested; done
+  until mkdir $l 2>/dev/null; do
+    stale $l && reap $l && continue
     [ $waited -ge $max ] && { echo "heavy: no xcode lock after ${max}s" >&2; exit 75; }
     sleep 5; waited=$((waited+5))
   done
-  echo $$ > $dir/xcode-lock/pid; xlock=$dir/xcode-lock
+  echo $$ > $l/pid; xlock=$l
 }
 proj=$(project_name)
 while true; do
   [ $xcode = 1 ] && [ -z "$xlock" ] && get_xlock
   take "$@" && break
-  if [ $keep -gt 0 ] && [ "$proj" != "$rproj" ]; then
-    take_nested && break
-    [ -n "$xlock" ] && { rm -rf $xlock; xlock=""; }
-  fi
+  take_nested && break
+  # another project's waiter does not keep the xcode lock: the reserved project is not queued behind it
+  [ $keep -gt 0 ] && [ "$proj" != "$rproj" ] && [ -n "$xlock" ] && { rm -rf $xlock; xlock=""; }
+  : > $dir/wait-$$
   [ $said = 0 ] && { echo "heavy: waiting for a slot ($($0 --status))" >&2; said=1; }
   [ $waited -ge $max ] && { echo "heavy: no slot after ${max}s ($($0 --status)); see ~/.claude/skills/master/ref/sessions.md §heavy" >&2; exit 75; }
   sleep 5; waited=$((waited+5))
 done
+rm -f $dir/wait-$$
 [ -n "$mine" ] && export MASTER_HEAVY_HELD="$$ $mine"
 # nice 10: the job yields CPU to the UI (WindowServer, iTerm, Claude TUIs) and to interactive work; it is not throttled when the Mac is idle.
 # Cap each job's worker fan-out (04/12 perf-log: with slots respected, Mac 2 still hit load 270 and a 166 s stall: every vitest run

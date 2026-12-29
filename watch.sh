@@ -55,8 +55,10 @@
 #                      $MASTER_DISK_MIN_GB (default 10): once per crossing, again only after it was 2 GB over (19/12: ENOSPC)
 #   SWEPT closed: <sessions> | SWEPT suspect: <pid age cwd>[; …]   close-session.sh --sweep (run here every 10 min) closed a session
 #                      of this master's, or lists a suspect process under one of this watch's --repo / --briefs dirs (new list only)
+#   HEAVY-STUCK <heavy.sh --status>; <n> waiting, …   every heavy slot is held, a job waits, no job started or ended for
+#                      $MASTER_HEAVY_STUCK_MIN (20) minutes and the holders use under $MASTER_HEAVY_IDLE_CPU (10) % CPU: once per stall
 #   TICK / TIMEOUT
-# In the loop (not --once / --rebaseline), a wake with a rare event (NOT STARTED, PROMPT, SWEPT, CHANNEL-ERROR, METRICS, DISK, TIMEOUT) ends with one
+# In the loop (not --once / --rebaseline), a wake with a rare event (NOT STARTED, PROMPT, SWEPT, CHANNEL-ERROR, METRICS, DISK, HEAVY-STUCK, TIMEOUT) ends with one
 # more line, "see ~/.claude/skills/master/ref/watch.md §<EVENT> …": what to do for it lives there, not in SKILL.md.
 # Refuses a second watch for the same master: "ALREADY <pid>", exit 1. A pid file left by a dead watch (older than the last boot,
 # pid now another program, or a watch whose parent died: ppid 1, which is killed) never blocks a new one.
@@ -87,6 +89,7 @@ while [ $# -gt 0 ]; do
     *) echo "watch: unknown argument $1"; exit 2 ;;
   esac
 done
+skill=${0:A:h}   # inside a zsh function $0 is the function's name
 dir=${MASTER_STATE_DIR:-${0:A:h}/state}; mkdir -p $dir
 source ${0:A:h}/perf-event.sh
 source ${0:A:h}/lib.sh
@@ -212,6 +215,32 @@ not_started() {  # <name> → true: report it now (once per opening; a settled o
   echo "$at reported" > $k
 }
 
+# Every heavy slot held, somebody waiting, and nothing moves (30/12 04:19-05:38: "2/2" looked like work for 79 min). A start or an
+# end rewrites a slot dir, so the newest slot / nested dir is the last one. CPU = the holders' processes, their groups and children.
+heavy_stuck() {
+  local h=$dir/heavy st_line w=0 f d newest=0 t now idle pids=() groups=() cpu
+  for f in $h/wait-*(N); do kill -0 ${f##*-} 2>/dev/null && (( w += 1 )); done
+  (( w )) || return 1
+  st_line=$($skill/heavy.sh --status 2>/dev/null)
+  [[ $st_line =~ '^heavy ([0-9]+)/([0-9]+)' ]] && (( match[1] >= match[2] )) || return 1
+  now=$(date +%s)
+  for d in $h/slot-*(N/) $h/slot-*/**/*(N/); do
+    t=$(stat -f %m $d 2>/dev/null); (( t > newest )) && newest=$t
+    [ -f $d/pid ] && pids+=($(<$d/pid)); [ -f $d/pgid ] && groups+=($(<$d/pgid))
+  done
+  idle=$(( (now - newest) / 60 ))
+  (( newest && idle >= ${MASTER_HEAVY_STUCK_MIN:-20} )) || return 1
+  cpu=$(LC_ALL=C ps -A -o pid=,ppid=,pgid=,%cpu= | LC_ALL=C awk -v P="$pids" -v G="$groups" '
+    BEGIN { n = split(P, a, " "); for (i = 1; i <= n; i++) p[a[i]] = 1; n = split(G, b, " "); for (i = 1; i <= n; i++) g[b[i]] = 1 }
+    { pp[$1] = $2; c[$1] = $4; if ($1 in p || $3 in g) in_[$1] = 1 }
+    END { do { more = 0; for (i in pp) if (!(i in in_) && pp[i] in in_) { in_[i] = 1; more = 1 } } while (more)
+          for (i in in_) s += c[i]; printf "%d", s }')
+  (( cpu < ${MASTER_HEAVY_IDLE_CPU:-10} )) || return 1
+  [ "$(cat $st/heavy-stuck 2>/dev/null)" = $newest ] && return 1
+  echo $newest > $st/heavy-stuck
+  REPLY="HEAVY-STUCK $st_line; $w waiting, no job started or ended for $idle min, holders $cpu% CPU"
+}
+
 check() {
   local out=() p r k old new ref h line f n subjects shown
   # a watch that was not running for a long while (its state is not rewritten any more) starts again from a fresh baseline:
@@ -311,6 +340,7 @@ check() {
   if [ -n "$mn" ] && [ ${mn%% *} -lt $min ]; then
     [ "$(cat $dk 2>/dev/null)" = low ] || out+=("DISK $(( ${mn%% *} / 1048576 )) GB free on ${mn#* }"); echo low > $dk
   elif [ -n "$mn" ] && [ ${mn%% *} -ge $(( min + 2097152 )) ]; then echo ok > $dk; fi
+  heavy_stuck && out+=("$REPLY")
   [ ${#out} -gt 0 ] && printf '%s\n' "${out[@]}"
   return $(( ${#out} == 0 ))
 }
@@ -337,7 +367,7 @@ channel() {
 # print a wake's lines; a rare event adds the pointer to its section of ref/watch.md
 emit() {
   print -r -- "$1"
-  local evs=(${(u)${(f)"$(print -r -- "$1" | awk '$1 ~ /^(PROMPT|SWEPT|CHANNEL-ERROR|METRICS|DISK|TIMEOUT)$/ {print "§" $1} $1 == "NOT" && $2 == "STARTED" {print "§NOT-STARTED"}')"}})
+  local evs=(${(u)${(f)"$(print -r -- "$1" | awk '$1 ~ /^(PROMPT|SWEPT|CHANNEL-ERROR|METRICS|DISK|TIMEOUT|HEAVY-STUCK)$/ {print "§" $1} $1 == "NOT" && $2 == "STARTED" {print "§NOT-STARTED"}')"}})
   [ ${#evs} -gt 0 ] && echo "see ${MASTER_SKILL_REF:-~/.claude/skills/master/ref}/watch.md ${(j: :)evs}"
   return 0
 }

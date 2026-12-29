@@ -16,7 +16,7 @@ All in `~/.claude/skills/master/`. They keep their state in `state/` (`windows.l
 | `board-commit.sh` | master's commits: only the given paths, `Master: ` subject, pull --rebase + push with retries, one line, exit code; `secret-scan.py` first reads the added lines |
 | `since.sh` | "what has been done since …": items landed on main, master's accept / deploy lines, board rows, open client files |
 | `worktree-done.sh` | removes a landed worktree only when nothing would be lost; `--sweep <repo>` for all |
-| `gates.sh` | run / verify the gates receipt for an exact tree; stops before any suite when a folder one of them needs has no `node_modules` (prints the `npm ci` line); reuses a pass on the same content (3rd map column; `--fresh`); `verify` also accepts a later head that differs only in reports no command reads (`docs/**` `*.done.md`, `*.review*.md`, `*.gates.json`, `docs/evidence/R2-INDEX.tsv`, outside every deps entry and map glob); output of each command in `state/gates-logs/`, failing names printed on red, each then run once alone ("red again alone" / "green alone"; the gate stays red) |
+| `gates.sh` | run / verify the gates receipt for an exact tree; called directly, without heavy.sh (exit 2 under a live one); stops before any suite when a folder one of them needs has no `node_modules` (prints the `npm ci` line); reuses a pass on the same content (3rd map column; `--fresh`); `verify` also accepts a later head that differs only in reports no command reads (`docs/**` `*.done.md`, `*.review*.md`, `*.gates.json`, `docs/evidence/R2-INDEX.tsv`, outside every deps entry and map glob); output of each command in `state/gates-logs/`, failing names printed on red, each then run once alone ("red again alone" / "green alone"; the gate stays red) |
 | `secret-scan.py` | keys, tokens, passwords in added lines: file:line and kind, never the value; false hit → `.claude/master/secret-allow.tsv` in the repo (`<file glob><TAB><regex>`); `--history <n>` counts hits in past commits |
 | `done-check.sh` | the paperwork check of a done report |
 | `pmlog.sh` | add / check rows of the metrics log (ref/metrics.md) |
@@ -24,7 +24,7 @@ All in `~/.claude/skills/master/`. They keep their state in `state/` (`windows.l
 | `session-guard.sh` / `.py` + `session-settings.json` | the implementer sessions' hook (no pkill / killall, no `git worktree remove` except a scratch one, no `rm` on a bare `$VAR`; in schuco also: no `security`, no forced push, push to main only by the named lander, live D1 only SELECT without a permit, never project 9f666de8) and their compaction env |
 | `master-settings.json` | master's own settings file (compaction env), loaded by start-master.sh |
 | `open-session.sh` / `close-session.sh` | start / close implementer sessions; `close-session.sh --sweep --master <master>` (ref/sessions.md) |
-| `heavy.sh` | heavy jobs through the machine's slots, worker fan-out capped (ref/sessions.md §heavy) |
+| `heavy.sh` | heavy jobs through the machine's slots, worker fan-out capped; a nested one never waits for its parent (ref/sessions.md §heavy) |
 | `checkpoint.sh` | tick / path / board / done (`done … site` for a site master) (ref/checkpoint.md) |
 | `on-compact.sh` | SessionStart hook (matcher compact): checkpoint, the rest of SKILL.md, the role files |
 | `perf-log.sh` / `perf-report.sh` / `perf-event.sh` | machine health (ref/machine.md) and what the tests cost (ref/sessions.md §heavy); perf-event.sh is the event helper, and `perf-event.sh landed\|review <item>` |

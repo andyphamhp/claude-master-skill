@@ -92,6 +92,12 @@ lock, so the kept slot does not let a second one run beside it.
 Exit 75 (no slot after an hour): the slots are held by something long; `heavy.sh --status` names it. Tell the session to wait, or
 ask the holder's session what it runs; never kill another session's job.
 
+**`gates.sh run` is called directly, without heavy.sh** (30/12: two sessions ran `heavy.sh gates.sh run …`, both slots were held
+by the outer jobs and nothing ran for 79 minutes). It takes a slot per command itself and stops with exit 2 under a live heavy.sh.
+**A heavy.sh inside a heavy.sh** (a suite that calls it) takes a free slot when it may, else runs under its parent's slot: it never
+waits for its own parent, and the machine limit holds because the parent only waits for it (the same for the xcode lock).
+`watch.sh` wakes the master with `HEAVY-STUCK` when every slot is held, a job waits and nothing moves (ref/watch.md §HEAVY-STUCK).
+
 **Fewer runs, same gates** (25/12: 393 test runs, 24 h of them, about 25 h of queue in one day). While working: the named or
 related tests. Full suites: once, on the exact head that lands; again only when a merge brings code; never on a commit of docs or
 evidence only. Two items share a landing only with no shared file, no shared rule, each reviewed by itself (a red shared run →

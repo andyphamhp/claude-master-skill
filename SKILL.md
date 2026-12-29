@@ -231,7 +231,7 @@ Details and mechanics: ref/sessions.md (open-session.sh and heavy.sh print a poi
   verbatim next to your restated meaning; files the session may touch as ONE line `Files: <glob>, <glob>` (done-check.sh reads it)
   and what it must not touch; acceptance tests stated as numbers **with their source and units**; when the profile has a **gate
   map**, "run `~/.claude/skills/master/gates.sh run <worktree> <item> --map <gate map> --out <briefs dir>` on your final commit and
-  report its line (run it again after a rebase that brings code; unchanged passes are reused)"; **test less, drop no gate**: while
+  report its line (call it directly, without heavy.sh: it takes its own slot per command; run it again after a rebase that brings code; unchanged passes are reused)"; **test less, drop no gate**: while
   working only the named or related tests, the full suites once on the exact head that lands, again only when a merge brings code,
   never on a commit of docs or evidence only; a session that changes sheets or lists runs the whole baseline test before it sends
   a hash, and explains every moved entry by a script; each review run also runs `perf-event.sh review <item>`; the gates from the profile (TDD red-first, type check, touched suites, review before merge, full suites by exit
