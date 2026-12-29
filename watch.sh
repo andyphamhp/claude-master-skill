@@ -218,8 +218,11 @@ not_started() {  # <name> → true: report it now (once per opening; a settled o
 # Every heavy slot held, somebody waiting, and nothing moves (30/12 04:19-05:38: "2/2" looked like work for 79 min). A start or an
 # end rewrites a slot dir, so the newest slot / nested dir is the last one. CPU = the holders' processes, their groups and children.
 heavy_stuck() {
-  local h=$dir/heavy st_line w=0 f d newest=0 t now idle pids=() groups=() cpu
-  for f in $h/wait-*(N); do kill -0 ${f##*-} 2>/dev/null && (( w += 1 )); done
+  local h=$dir/heavy st_line w=0 f d newest=0 t now idle pids=() groups=() cpu sim=0
+  # a mark left by kill -9 or a reboot (its pid now nothing, or another program) is no waiter: removed
+  for f in $h/wait-*(N); do
+    if [[ $(ps -o command= -p ${f##*-} 2>/dev/null) == *heavy.sh* ]]; then (( w += 1 )); else rm -f $f; fi
+  done
   (( w )) || return 1
   st_line=$($skill/heavy.sh --status 2>/dev/null)
   [[ $st_line =~ '^heavy ([0-9]+)/([0-9]+)' ]] && (( match[1] >= match[2] )) || return 1
@@ -230,7 +233,10 @@ heavy_stuck() {
   done
   idle=$(( (now - newest) / 60 ))
   (( newest && idle >= ${MASTER_HEAVY_STUCK_MIN:-20} )) || return 1
-  cpu=$(LC_ALL=C ps -A -o pid=,ppid=,pgid=,%cpu= | LC_ALL=C awk -v P="$pids" -v G="$groups" '
+  # simulator apps and test runners are children of launchd_sim, not of xcodebuild: counted while an xcodebuild test holds its lock
+  [ -d $h/xcode-lock ] && sim=1
+  cpu=$(LC_ALL=C ps -A -o pid=,ppid=,pgid=,%cpu=,command= | LC_ALL=C awk -v P="$pids" -v G="$groups" -v S=$sim '
+    S && $5 ~ /(^|\/)launchd_sim$/ { in_[$1] = 1 }
     BEGIN { n = split(P, a, " "); for (i = 1; i <= n; i++) p[a[i]] = 1; n = split(G, b, " "); for (i = 1; i <= n; i++) g[b[i]] = 1 }
     { pp[$1] = $2; c[$1] = $4; if ($1 in p || $3 in g) in_[$1] = 1 }
     END { do { more = 0; for (i in pp) if (!(i in in_) && pp[i] in in_) { in_[i] = 1; more = 1 } } while (more)

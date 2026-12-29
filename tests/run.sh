@@ -1913,12 +1913,27 @@ kill $na 2>/dev/null; wait $na 2>/dev/null
 nx=$nv/xcodebuild; printf '#!/bin/zsh\necho "$@"\n' > $nx; chmod +x $nx
 out=$(MASTER_HEAVY_SLOTS=1 nr Itek $nh zsh -c "$nh $nx test -scheme In; : xcodebuild test "); rc=$?
 check "heavy nest: a nested xcodebuild test does not wait for its parent's xcode lock" '[ $rc = 0 ] && [[ $out == *"test -scheme In"* ]] && [ ! -d $nv/state/heavy/xcode-lock ]'
+# poll until the condition holds (10 s at most): a fixed sleep is a race on a loaded Mac
+soon() { local i; for i in {1..100}; do eval "$1" 2>/dev/null && return 0; sleep 0.1; done; return 1; }
+# a top-level xcodebuild test that waits for a slot must not keep the xcode lock: the slot's holder may need it nested
+printf '#!/bin/zsh\nsleep 2\n%s %s test -scheme In\n' $nh $nx > $nv/inner.sh; chmod +x $nv/inner.sh
+(cd $nv/Itek && MASTER_STATE_DIR=$nv/state MASTER_HEAVY_SLOTS=1 MASTER_HEAVY_WAIT=12 exec $nh $nv/inner.sh > $nv/a.log 2>&1) & na=$!
+soon '[ -f $nv/state/heavy/slot-1/pid ]'
+out=$(cd $nv/Itek && MASTER_STATE_DIR=$nv/state MASTER_HEAVY_SLOTS=1 MASTER_HEAVY_WAIT=20 $nh $nx test -scheme Wait 2>&1); rc=$?
+wait $na; rca=$?
+check "heavy nest: a waiter without a slot does not keep the xcode lock from the holder's nested test" '[ $rca = 0 ] && grep -q "test -scheme In" $nv/a.log && [ $rc = 0 ] && [[ $out == *"test -scheme Wait"* ]]'
+# a grandchild: the lock belongs to its grandparent
+printf '#!/bin/zsh\n%s %s test -scheme Deep\n' $nh $nx > $nv/mid.sh; chmod +x $nv/mid.sh
+out=$(MASTER_HEAVY_SLOTS=1 nr Itek $nh zsh -c "$nh $nv/mid.sh; : xcodebuild test "); rc=$?
+check "heavy nest: a grandchild xcodebuild test does not wait for its grandparent's xcode lock" '[ $rc = 0 ] && [[ $out == *"test -scheme Deep"* ]] && [ ! -d $nv/state/heavy/xcode-lock ]'
 
 # gates.sh takes its own slot per command: under heavy.sh it stops at once with the command to run instead
 ng=$skill/gates.sh
 out=$(nr schuco $nh $ng run $nv/schuco it --map $nv/no-map --out $nv); rc=$?
-check "gates under heavy.sh: refused at once, one line with the direct command" '[ $rc = 2 ] && [[ $out != *$'\n'* ]] && [[ $out == *"without heavy.sh"*"$ng run $nv/schuco it --map $nv/no-map --out $nv"* ]]'
+hnl=$'\n'
+check "gates under heavy.sh: refused at once, one line with the direct command" '[ $rc = 2 ] && [[ $out != *"$hnl"* ]] && [[ $out == *"without heavy.sh"*"$ng run $nv/schuco it --map $nv/no-map --out $nv"* ]]'
 out=$(nr schuco $nh $ng run $nv/schuco it --map $nv/no-map --no-heavy); check "gates --no-heavy under heavy.sh: not refused (it takes no slot)" '[[ $out == "no gate map"* ]]'
+mkdir -p $nv/state/heavy/slot-1; echo 999999 > $nv/state/heavy/slot-1/pid
 out=$(nr schuco env MASTER_HEAVY_HELD="999999 $nv/state/heavy/slot-1" $ng run $nv/schuco it --map $nv/no-map); check "gates: a left-over MASTER_HEAVY_HELD of a dead job does not refuse" '[[ $out == "no gate map"* ]]'
 check "docs say gates.sh is called directly" 'grep -q "without heavy.sh" $skill/SKILL.md && grep -q "without heavy.sh" $skill/ref/sessions.md && grep -q "without heavy.sh" $skill/ref/scripts.md'
 
@@ -1926,22 +1941,37 @@ check "docs say gates.sh is called directly" 'grep -q "without heavy.sh" $skill/
 nw=$(mktemp -d); nw=${nw:A}
 nwatch() { MASTER_STATE_DIR=$nw MASTER_HEAVY_SLOTS=1 $skill/watch.sh ns-nest --once; }
 old() { local t=$(date -v-$1M +%Y%m%d%H%M.%S); touch -t $t $nw/heavy/slot-*(N/) }
-(cd $nv/Itek && MASTER_STATE_DIR=$nw MASTER_HEAVY_SLOTS=1 exec $nh sleep 60 >/dev/null 2>&1) & na=$!; sleep 1
+(cd $nv/Itek && MASTER_STATE_DIR=$nw MASTER_HEAVY_SLOTS=1 exec $nh sleep 60 >/dev/null 2>&1) & na=$!; soon '[ -f $nw/heavy/slot-1/pid ]'
 nwatch >/dev/null; old 25
 out=$(nwatch); check "watch heavy stuck: nobody waits → silent" '[[ $out != *HEAVY-STUCK* ]]'
-(cd $nv/Itek && MASTER_STATE_DIR=$nw MASTER_HEAVY_SLOTS=1 exec $nh true >/dev/null 2>&1) & nb=$!; sleep 1; old 5
+: > $nw/heavy/wait-$$
+out=$(nwatch); check "watch heavy stuck: a mark whose pid is no heavy.sh is no waiter, and is removed" '[[ $out != *HEAVY-STUCK* ]] && [ ! -e $nw/heavy/wait-$$ ]'
+(cd $nv/Itek && MASTER_STATE_DIR=$nw MASTER_HEAVY_SLOTS=1 exec $nh true >/dev/null 2>&1) & nb=$!; soon '[ -n "$(print -l $nw/heavy/wait-*(N))" ]'; old 5
 out=$(nwatch); check "watch heavy stuck: a job started 5 minutes ago → silent" '[[ $out != *HEAVY-STUCK* ]]'
 old 25; out=$(MASTER_HEAVY_SLOTS=2 MASTER_STATE_DIR=$nw $skill/watch.sh ns-nest --once); check "watch heavy stuck: a slot is free → silent" '[[ $out != *HEAVY-STUCK* ]]'
-out=$(nwatch); check "watch heavy stuck: all held, one waits, nothing for 25 min, idle → one line" '[[ $out == "HEAVY-STUCK heavy 1/1: "*"sleep 60"*"1 waiting"* ]] && [[ $out != *$'\n'* ]]'
+out=$(nwatch); check "watch heavy stuck: all held, one waits, nothing for 25 min, idle → one line" '[[ $out == "HEAVY-STUCK heavy 1/1: "*"sleep 60"*"1 waiting"* ]] && [[ $out != *"$hnl"* ]]'
 out=$(nwatch); check "watch heavy stuck: said once" '[[ $out != *HEAVY-STUCK* ]]'
 kill $na 2>/dev/null; wait $na 2>/dev/null; wait $nb 2>/dev/null
 check "heavy nest: no waiter mark is left behind" '[ -z "$(print -l $nw/heavy/wait-*(N))" ]'
 # the same, but the holder is working
 rm -rf $nw/heavy $nw/watch-ns-nest
-(cd $nv/Itek && MASTER_STATE_DIR=$nw MASTER_HEAVY_SLOTS=1 exec $nh timeout 20 zsh -c 'while :; do :; done' >/dev/null 2>&1) & na=$!; sleep 1
-(cd $nv/Itek && MASTER_STATE_DIR=$nw MASTER_HEAVY_SLOTS=1 exec $nh true >/dev/null 2>&1) & nb=$!; sleep 6
+(cd $nv/Itek && MASTER_STATE_DIR=$nw MASTER_HEAVY_SLOTS=1 exec $nh timeout 60 zsh -c 'while :; do :; done' >/dev/null 2>&1) & na=$!; soon '[ -f $nw/heavy/slot-1/pid ]'
+(cd $nv/Itek && MASTER_STATE_DIR=$nw MASTER_HEAVY_SLOTS=1 exec $nh true >/dev/null 2>&1) & nb=$!; soon '[ -n "$(print -l $nw/heavy/wait-*(N))" ]'; sleep 5
 nwatch >/dev/null; old 25; rm -f $nw/watch-ns-nest/heavy-stuck
 out=$(nwatch); check "watch heavy stuck: the holder uses CPU → silent" '[[ $out != *HEAVY-STUCK* ]]'
+out=$(MASTER_HEAVY_IDLE_CPU=100000 nwatch); check "watch heavy stuck: (control) the same state under a high CPU limit fires" '[[ $out == HEAVY-STUCK* ]]'
+kill $na 2>/dev/null; wait $na 2>/dev/null; wait $nb 2>/dev/null
+# the waiter waits for the xcode lock, not for a slot
+rm -rf $nw/heavy $nw/watch-ns-nest
+(cd $nv/Itek && MASTER_STATE_DIR=$nw MASTER_HEAVY_SLOTS=1 exec $nh zsh -c "sleep 60; : xcodebuild test " >/dev/null 2>&1) & na=$!; soon '[ -f $nw/heavy/slot-1/pid ]'
+(cd $nv/Itek && MASTER_STATE_DIR=$nw MASTER_HEAVY_SLOTS=1 exec $nh $nx test -scheme Q >/dev/null 2>&1) & nb=$!; soon '[ -n "$(print -l $nw/heavy/wait-*(N))" ]'
+nwatch >/dev/null; old 25; rm -f $nw/watch-ns-nest/heavy-stuck
+out=$(MASTER_HEAVY_IDLE_CPU=100000 nwatch); check "watch heavy stuck: a job that waits for the xcode lock counts as waiting" '[[ $out == HEAVY-STUCK*"1 waiting"* ]]'
+# simulator apps and test runners are children of launchd_sim, not of xcodebuild
+ln -s /usr/bin/yes $nv/launchd_sim; $nv/launchd_sim >/dev/null 2>&1 & ns=$!; sleep 5
+rm -f $nw/watch-ns-nest/heavy-stuck
+out=$(nwatch); check "watch heavy stuck: a busy simulator under a held xcode lock → silent" '[[ $out != *HEAVY-STUCK* ]]'
+kill $ns 2>/dev/null; wait $ns 2>/dev/null
 kill $na 2>/dev/null; wait $na 2>/dev/null; wait $nb 2>/dev/null
 check "watch heavy stuck: a rare event with its section in ref/watch.md" 'grep -q "^## §HEAVY-STUCK" $skill/ref/watch.md && grep -q "HEAVY-STUCK.*§\|METRICS|DISK|TIMEOUT|HEAVY-STUCK" $skill/watch.sh'
 rm -rf "${nv:?}" "${nw:?}"

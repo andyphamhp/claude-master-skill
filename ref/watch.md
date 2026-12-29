@@ -71,7 +71,7 @@ sessions that have ENDED, where their DerivedData sits). Never delete a live ses
 two sessions ran `heavy.sh gates.sh run …`, nothing ran for 79 minutes and "2/2" looked like work). Every slot is held, a job
 waits, and the holders do next to nothing. Master, the same turn: find the sessions behind the pids in the line
 (`ps -o pid=,ppid=,command= -p <pid>`) and look at what each holder runs. A job that waits for something outside this Mac (an
-upload, a deploy) may be fine: leave it. A dead-locked one: tell its session to stop that one job by its own pid and to run the
+upload, a deploy, a simulator test whose work runs elsewhere) may be fine: leave it. A dead-locked one: tell its session to stop that one job by its own pid and to run the
 command again without the outer `heavy.sh`. Never kill by name or pattern.
 
 ## §SWEPT
