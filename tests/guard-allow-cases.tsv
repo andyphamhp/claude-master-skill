@@ -1,0 +1,22 @@
+allow	/Users/a/Workplace/schuco-wt/eds-build-2	git push origin HEAD:main
+allow	/Users/a/Workplace/schuco-wt/eds-build-2/engine-ts	git push origin andy-x:refs/heads/main
+DENY	/Users/a/Workplace/schuco-wt/qt-face	git push origin HEAD:main
+DENY	/Users/a/Workplace/schuco-wt/qt-face	git push origin main
+DENY	/Users/a/Workplace/schuco-wt/eds-build-2	git push --force origin HEAD:main
+allow	/Users/a/Workplace/schuco-wt/qt-face	git push origin andy-2026-12-29-qt-face
+allow	/Users/a/Workplace/schuco-wt/qt-face	git push origin main-menu
+DENY	/tmp	cd /Users/a/Workplace/schuco-wt/qt-face && git push origin HEAD:main
+allow	/Users/a/Workplace/iTek	git push origin main
+allow	/Users/a/Workplace/schuco-wt/qt-face	npx wrangler d1 execute fenestra-db --remote --json --command "SELECT id, deleted_at, updated_at FROM projects WHERE id != '9f666de8'"
+DENY	/Users/a/Workplace/schuco-wt/qt-face	npx wrangler d1 execute fenestra-db --remote --command "SELECT json FROM projects WHERE id LIKE '9f666de8%'"
+DENY	/Users/a/Workplace/schuco-wt/qt-face	npx wrangler d1 execute fenestra-db --remote --command "UPDATE projects SET name='x'"
+DENY	/Users/a/Workplace/schuco-wt/qt-face	(set -a; . ~/k.env; set +a; npx wrangler d1 execute fenestra-db --remote --command 'DELETE FROM users')
+DENY	/Users/a/Workplace/schuco-wt/qt-face	npx wrangler d1 execute fenestra-db --remote --file x.sql
+DENY	/Users/a/Workplace/schuco-wt/qt-face	npx wrangler d1 execute fenestra-db --remote --command "$SQL"
+DENY	/Users/a/Workplace/schuco-wt/qt-face	npx wrangler d1 execute fenestra-db --remote --command "WITH a AS (SELECT 1) DELETE FROM users"
+DENY	/Users/a/Workplace/schuco-wt/qt-face	npx wrangler d1 migrations apply fenestra-db --remote
+allow	/Users/a/Workplace/schuco-wt/deploy-12	npx wrangler d1 migrations apply fenestra-db --remote
+allow	/Users/a/Workplace/schuco-wt/deploy-12	npx wrangler d1 execute fenestra-db --remote --command "INSERT INTO t VALUES (1)"
+allow	/Users/a/Workplace/schuco-wt/qt-face	npx wrangler d1 execute fenestra-db --local --file seed.sql
+allow	/Users/a/Workplace/schuco-wt/qt-face	git commit -m "d1 execute --remote UPDATE is blocked"
+allow	/Users/a/Workplace/schuco-wt/qt-face	tools/saved-count/run.sh .

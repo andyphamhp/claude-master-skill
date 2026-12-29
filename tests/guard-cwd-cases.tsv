@@ -1,0 +1,21 @@
+DENY	/Users/a/Workplace/schuco-wt/x	security create-keychain -p x t.keychain
+DENY	/Users/a/Workplace/schuco-wt/x	cd a && /usr/bin/security unlock-keychain
+DENY	/Users/a/Workplace/schuco-wt/x	sh -c "security list-keychains"
+DENY	/Users/a/Workplace/iTek	cd /Users/a/Workplace/schuco && security dump-keychain
+allow	/Users/a/Workplace/iTek	security find-identity -v
+allow	/Users/a/Workplace/schuco-wt/x	grep -rn security docs
+allow	/Users/a/Workplace/schuco-wt/x	npm run security-check
+allow	/Users/a/Workplace/schuco-wt/x	git commit -m "no security command"
+allow	/Users/a/Workplace/schuco-wt/x	cat docs/security.md
+DENY	/Users/a/Workplace/schuco-wt/x	git push --force
+DENY	/Users/a/Workplace/schuco-wt/x	git push --force-with-lease origin b
+DENY	/Users/a/Workplace/schuco-wt/x	git -C r push -f origin b
+DENY	/Users/a/Workplace/schuco-wt/x	git push origin +main
+DENY	/Users/a/Workplace/schuco-wt/x	git push -uf origin b
+DENY	/Users/a/Workplace/schuco-wt/x	git fetch; git push --force-with-lease=b:abc
+allow	/Users/a/Workplace/schuco-wt/x	git push -u origin andy-2026-12-29-qt-face
+allow	/Users/a/Workplace/schuco-wt/x	git push origin andy-f-g
+allow	/Users/a/Workplace/schuco-wt/x	git commit -m "x" && git push
+allow	/Users/a/Workplace/iTek	git push --force-with-lease origin b
+allow	/Users/a/Workplace/schuco-wt/x	git merge --ff-only x
+allow	/Users/a/Workplace/schuco-wt/x	git push origin feature+x

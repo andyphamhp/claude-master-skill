@@ -1,6 +1,6 @@
 # Created by Andy
 # The rules of session-guard.sh (kept apart so its quotes need no shell escaping). Prints the deny reason, or nothing.
-import json, re, sys
+import json, os, re, sys, time
 try:
     d = json.load(sys.stdin)
 except Exception:
@@ -66,6 +66,7 @@ def strip_heredocs(s):
         out.append(ch); i += 1
     return s if pending else "".join(out)
 c = strip_heredocs(c)
+raw = c   # with its quotes: the SQL of a database command stands in them
 # Code inside `sh -c "..."` counts; any other quoted text (a commit message, a grep pattern) does not.
 c = re.sub(r"""(-c\s+)(["'])(.*?)\2""", lambda m: m.group(1) + " ; " + m.group(3) + " ; ", c, flags=re.S)
 # cv: as the shell sees the words, double-quoted text kept (it expands $VAR), single-quoted text dropped
@@ -88,7 +89,46 @@ wt_targets = [m.group(1) for m in re.finditer(wt_rm + r"(?:\s+-\S+)*\s+([^\s;&|)
 # prompt that master declined (15-16/12: 10 PROMPT wakes, 4 declined, a done file lost with one).
 rm_var = any(re.search(r"\$(?:\{[A-Za-z_]\w*(?!\w)(?!:\?)|[A-Za-z_])", re.sub(r"\d*[<>]>?&?\s*\S+", "", m.group(1)))
              for m in re.finditer(start + r"(?:/bin/)?rm\b([^;&|\n]*)", cv, re.M))
-if killer:
+# Two rules of one project (29/12), only for a session working in it: other projects may need these commands.
+#   - keychain: a throwaway keychain test crashed securityd and locked every session out of GitHub for 90 min (29/12 10:22)
+#   - forced push: the rule was only prose in the briefs and three sessions tried --force-with-lease in one day (28/12)
+schuco = re.search(r"/schuco(?:-wt)?(?:/|$)", str(d.get("cwd") or "")) or re.search(r"/schuco(?:-wt)?(?:/|\s|$)", cv)
+keychain = re.search(start + r"(?:/usr/bin/)?security\b(?!\s*\(\))", c, re.M)
+push = [m.group(1) for m in re.finditer(start + r"git(?:\s+-\S+(?:\s+[^\s-]\S*)?)*\s+push\b([^;&|\n]*)", cv, re.M)]
+forced = any(re.search(r"(?:^|\s)(?:--force(?:-with-lease|-if-includes)?(?:=\S*)?|-[a-zA-Z]*f[a-zA-Z]*|--mirror|\+[^\s]+)(?=\s|$)", a) for a in push)
+#   - one lander: push to main only for the item master named (allow.sh land <item>); before, two sessions could race
+#   - live database: only SELECT, until master opens a permit for the item (allow.sh db-write); never the project left out by rule
+allow = os.environ.get("MASTER_ALLOW_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "state", "allow")
+item = re.search(r"/schuco-wt/([A-Za-z0-9.-]+)", str(d.get("cwd") or "") + " ") or re.search(r"/schuco-wt/([A-Za-z0-9.-]+)", cv)
+item = item.group(1) if item else ""
+def text(name):
+    try:
+        return open(os.path.join(allow, name)).read().strip()
+    except OSError:
+        return ""
+to_main = any(re.search(r"(?:^|\s)\+?(?:[^\s:]*:)?(?:refs/heads/)?main(?=\s|$)", a) for a in push)
+lander = text("lander")
+db = re.search(r"\bd1\s+(?:execute|migrations\s+apply)\b[^;|\n]*--remote\b", c)
+db_bad = ""
+if db:
+    sql = re.findall(r"""--command[=\s]+(?:"((?:\\.|[^"\\])*)"|'([^']*)'|(\S+))""", raw, re.S)
+    reads = bool(sql) and all(re.match(r"\s*(?:SELECT|WITH|EXPLAIN|PRAGMA\s+(?:table_info|table_list|index_list))\b", "".join(q), re.I) for q in sql) \
+        and not re.search(r"\b(?:INSERT|UPDATE|DELETE|REPLACE\s+INTO|DROP|ALTER|CREATE|TRUNCATE)\b", " ".join("".join(q) for q in sql), re.I) \
+        and not re.search(r"--file\b", c) and "migrations" not in db.group(0)
+    permit = text("db-write." + item).split(" ", 1)[0] if item else ""
+    if "9f666de8" in raw and not re.search(r"(?:!=|<>|NOT\s+(?:LIKE|IN))[^;]{0,40}9f666de8", raw, re.I):
+        db_bad = "Project 9f666de8 is left out by rule: do not read or write it." + none_ran
+    elif not reads and not (permit.isdigit() and int(permit) > time.time()):
+        db_bad = "The live database is read-only for sessions: write the SQL as --command \"SELECT ...\" . A write or a migration needs master's permit for this item (ask schuco-lead; partner data also needs Andy's own yes)." + none_ran
+if schuco and db_bad:
+    print(db_bad)
+elif schuco and to_main and (not item or item != lander):
+    print("Only one session lands at a time and it is " + (lander or "nobody") + " now. Push your own branch; ask schuco-lead for the landing." + none_ran)
+elif schuco and keychain:
+    print("No `security` command in this project: a keychain test crashed securityd on 29/12 and every session lost GitHub. Take a login from a 600 file under ~/Keys, or ask master." + none_ran)
+elif schuco and forced:
+    print("No forced push in this project. Merge origin/main into your branch and push without force; if the push is refused, fetch and merge again." + none_ran)
+elif killer:
     print("Do not use pkill / killall / pgrep | xargs kill: this Mac is shared and they killed other sessions processes three times (03-06/12). Kill only the exact pid of a process you started yourself (kill <pid>; your last background job: kill $!)." + none_ran)
 elif re.search(wt_rm, c, re.M) and not (wt_targets and all(scratch.search(t) and ".." not in t.split("/") and not re.search(r"[$`]", t) for t in wt_targets)):
     print("Do not remove worktrees yourself: git-ignored test inputs were lost that way (03/12). Report done; master removes the worktree after checking its ignored files. (A scratch worktree of your own under /private/tmp or the scratchpad may go: give its literal path.)" + none_ran)

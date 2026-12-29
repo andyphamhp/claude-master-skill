@@ -20,7 +20,8 @@ All in `~/.claude/skills/master/`. They keep their state in `state/` (`windows.l
 | `secret-scan.py` | keys, tokens, passwords in added lines: file:line and kind, never the value; false hit → `.claude/master/secret-allow.tsv` in the repo (`<file glob><TAB><regex>`); `--history <n>` counts hits in past commits |
 | `done-check.sh` | the paperwork check of a done report |
 | `pmlog.sh` | add / check rows of the metrics log (ref/metrics.md) |
-| `session-guard.sh` / `.py` + `session-settings.json` | the implementer sessions' hook (no pkill / killall, no `git worktree remove` except a scratch one, no `rm` on a bare `$VAR`) and their compaction env |
+| `allow.sh` | master only: names the one session that may push to main (`land`), opens a dated permit for a write to the live database (`db-write`); session-guard.py reads them in state/allow |
+| `session-guard.sh` / `.py` + `session-settings.json` | the implementer sessions' hook (no pkill / killall, no `git worktree remove` except a scratch one, no `rm` on a bare `$VAR`; in schuco also: no `security`, no forced push, push to main only by the named lander, live D1 only SELECT without a permit, never project 9f666de8) and their compaction env |
 | `master-settings.json` | master's own settings file (compaction env), loaded by start-master.sh |
 | `open-session.sh` / `close-session.sh` | start / close implementer sessions; `close-session.sh --sweep --master <master>` (ref/sessions.md) |
 | `heavy.sh` | heavy jobs through the machine's slots, worker fan-out capped (ref/sessions.md §heavy) |

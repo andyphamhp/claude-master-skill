@@ -1057,6 +1057,20 @@ while IFS=$'\t' read -r want gc; do
   gc=${gc//\\n/$'\n'}; got=$([ -n "$(sg "$gc")" ] && echo DENY || echo allow)
   check "guard: $want ${gc//$'\n'/\\n}" '[ $got = $want ]'
 done < $skill/tests/guard-cases.tsv
+sgc() { python3 -I -c 'import json,sys;print(json.dumps({"tool_name":"Bash","cwd":sys.argv[1],"tool_input":{"command":sys.argv[2]}}))' "$1" "$2" | $skill/session-guard.sh; }
+while IFS=$'\t' read -r want gd gc; do
+  got=$([ -n "$(sgc "$gd" "$gc")" ] && echo DENY || echo allow); check "guard in $gd: $want $gc" '[ $got = $want ]'
+done < $skill/tests/guard-cwd-cases.tsv
+# allow.sh: one lander, and a dated permit for a write to the live database
+export MASTER_ALLOW_DIR=$tmp/allow; $skill/allow.sh land eds-build-2 >/dev/null; $skill/allow.sh db-write deploy-12 60 "deploy brief" >/dev/null
+while IFS=$'\t' read -r want gd gc; do
+  got=$([ -n "$(sgc "$gd" "$gc")" ] && echo DENY || echo allow); check "guard with permits in ${gd:t}: $want $gc" '[ $got = $want ]'
+done < $skill/tests/guard-allow-cases.tsv
+out=$($skill/allow.sh land qt-face); check "allow: a second lander is refused" '[ $? = 1 ] && [[ "$out" == FAILED* ]]'
+$skill/allow.sh land --clear >/dev/null; check "allow: after --clear nobody may push to main" '[ -n "$(sgc /U/schuco-wt/eds-build-2 "git push origin HEAD:main")" ]'
+print "1 old" > $MASTER_ALLOW_DIR/db-write.deploy-12; check "allow: an expired permit does not count" '[ -n "$(sgc /U/schuco-wt/deploy-12 "npx wrangler d1 migrations apply x --remote")" ]'
+$skill/allow.sh list >/dev/null; check "allow: list drops expired permits" '[ ! -e $MASTER_ALLOW_DIR/db-write.deploy-12 ]'
+unset MASTER_ALLOW_DIR
 python3 -I -m py_compile $skill/session-guard.py 2>/dev/null; check "session-guard.py compiles" '[ $? = 0 ]'; rm -rf $skill/__pycache__
 
 # --- stability fixes (hook cap, stale pids, wake rules, heavy groups, locks, pruning) ---
