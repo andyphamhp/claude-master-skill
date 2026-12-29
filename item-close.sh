@@ -20,10 +20,12 @@ wt=${repo:h}/${repo:t}-wt/$item
 [ -d $wt ] && [ "$(project_of $wt)" = $repo ] || fail "no worktree of this repo at $wt"
 rec=$(awk -v n=$item '$1==n {print $2}' ${MASTER_STATE_DIR:-${0:A:h}/state}/session-masters.log 2>/dev/null | tail -1)
 [ -n "$rec" ] && [ "$rec" != $master ] && fail "master $rec opened that session"
-out=$(${MASTER_CLOSE_SESSION:-${0:A:h}/close-session.sh} $item 2>&1); rc=$?
+out=$(MASTER_SESSION_DIR=$wt ${MASTER_CLOSE_SESSION:-${0:A:h}/close-session.sh} $item 2>&1); rc=$?
 if [ $rc -ne 0 ]; then
   print -r -- "$out"
   [[ $out == "no running session named"* ]] || fail "its session is still there, nothing removed"
+else
+  print -r -- "$out" | grep -E '^(stopped headless Chrome|left running in) '   # what close-session found in the worktree
 fi
 if profile=$(${0:A:h}/profile.sh $repo 2>/dev/null); then
   line=$(grep -m1 -E '^[-*[:space:]]*(\*\*)?Worktree links(\*\*)?:' $profile)

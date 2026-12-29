@@ -1975,6 +1975,55 @@ kill $ns 2>/dev/null; wait $ns 2>/dev/null
 kill $na 2>/dev/null; wait $na 2>/dev/null; wait $nb 2>/dev/null
 check "watch heavy stuck: a rare event with its section in ref/watch.md" 'grep -q "^## §HEAVY-STUCK" $skill/ref/watch.md && grep -q "HEAVY-STUCK.*§\|METRICS|DISK|TIMEOUT|HEAVY-STUCK" $skill/watch.sh'
 rm -rf "${nv:?}" "${nw:?}"
+# item 5 (30/12, a closed session left nine headless Chrome running 2.5 h): closing lists what still works in its worktree.
+# Stand-ins: perl under a Chrome binary's name, its flags as arguments after the script.
+lw=$(mktemp -d); lw=${lw:A}; lr=$lw/repo; lt=$lw/repo-wt/item-x; mkdir -p $lw/state $lw/bin $lr $lw/outside
+ln -s $(command -v perl) "$lw/bin/Google Chrome"
+git init -q -b main $lr; git -C $lr -c user.email=t@t -c user.name=t commit -q --allow-empty -m base
+git -C $lr worktree add -q $lt -b item-x; mkdir $lt/sub
+lpids=()
+# standin <cwd> <perl|sleep> [flags…]; the pid is in REPLY
+standin() { local d=$1 k=$2; shift 2
+  if [ $k = chrome ]; then (cd $d && exec "$lw/bin/Google Chrome" -e 'sleep 60' -- "$@") >/dev/null 2>&1 &
+  else (cd $d && exec sleep 60) >/dev/null 2>&1 & fi
+  REPLY=$!; lpids+=($!); }
+lc() { MASTER_STATE_DIR=$lw/state MASTER_SCREEN=$stub/screen-noop $skill/close-session.sh "$@" 2>&1; }
+alive() { local s; s=$(ps -o stat= -p $1 2>/dev/null); [ -n "$s" ] && [[ $s != Z* ]]; }
+echo "probe-lw-$$ $lt" > $lw/state/repos.log
+standin $lt/sub chrome --headless=new --user-data-dir=$lw/profile; c1=$REPLY
+standin $lt chrome --headless --user-data-dir=/Users/someone/Library/Chrome; c2=$REPLY
+standin $lt sleep; c3=$REPLY
+standin $lw/outside chrome --headless --user-data-dir=$lw/profile2; c4=$REPLY
+standin $lr chrome --headless --user-data-dir=$lw/profile3; c5=$REPLY
+soon "lsof -a -p $c5 -d cwd -Fn | grep -q $lr"; sleep 0.3
+out=$(lc probe-lw-$$); rc=$?
+check "close: no running session keeps its line and exit 1" '[ $rc = 1 ] && [[ $out == "no running session named"* ]]'
+check "close: headless Chrome with a temp profile in the worktree is stopped and said" '! alive $c1 && [[ $out == *"stopped headless Chrome pid $c1"* ]]'
+lline=$(print -r -- "$out" | grep '^left running')
+check "close: another profile and another program are named in one line and left" 'alive $c2 && alive $c3 && [[ $lline == *"$c2 "* && $lline == *"$c3 "* ]]'
+check "close: outside the worktree nothing is touched or named" 'alive $c4 && alive $c5 && [[ $out != *"$c4"* && $out != *"$c5"* ]]'
+echo "probe-lm-$$ $lr" > $lw/state/repos.log
+out=$(lc probe-lm-$$)
+check "close: a session in the main checkout stops nothing" 'alive $c5 && [[ $out != *"headless"* && $out != *"left running"* ]]'
+standin $lt chrome --headless --user-data-dir=$lw/profile4; c6=$REPLY
+printf '#!/bin/zsh\nsleep 30\n' > $lw/claude; chmod +x $lw/claude
+(exec -a "claude -n probe-lo-$$ x" sleep 60) & lo=$!; lpids+=($lo)
+printf 'probe-ls-%s %s\nprobe-lo-%s %s\n' $$ $lt $$ $lt > $lw/state/repos.log
+soon "pgrep -f 'claude -n probe-lo-$$' >/dev/null"
+out=$(lc probe-ls-$$)
+check "close: a worktree another running session shares is left alone" 'alive $c6 && [[ $out != *headless* ]]'
+kill $lo 2>/dev/null; soon "! alive $lo"
+# item-close passes the worktree itself (the sweep may have dropped the repos.log line) and shows the lines
+: > $lw/state/repos.log
+out=$(cd $lr && MASTER_STATE_DIR=$lw/state MASTER_SCREEN=$stub/screen-noop $skill/item-close.sh item-x probe-master 2>&1)
+check "item-close: stops the worktree's headless Chrome without a repos.log line" '! alive $c6 && [[ $out == *"stopped headless Chrome pid $c6"* ]]'
+printf '#!/bin/zsh\nprint -r -- "closed $1"; print -r -- "left running in /x: 1 y"\n' > $lw/close; chmod +x $lw/close
+git -C $lr worktree add -q $lw/repo-wt/item-y -b item-y
+out=$(cd $lr && MASTER_STATE_DIR=$lw/state MASTER_CLOSE_SESSION=$lw/close $skill/item-close.sh item-y probe-master 2>&1)
+check "item-close: shows what a closed session left running" '[[ $out == *"left running in /x: 1 y"* && $out != *"closed item-y"* ]]'
+for p in $lpids; do alive $p && kill $p 2>/dev/null; done
+wait $lpids 2>/dev/null
+rm -rf "${lw:?}"
 # skill-heavy-nest end
 
 # before the cleanup quits them: the suite itself leaves no screen session (open-session.sh under a stub screen makes none)

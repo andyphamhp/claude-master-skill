@@ -58,6 +58,46 @@ orphans() {
   for line in $suspects; do perf_event orphan-suspect "${line%% *}" "${line#* }"; done
   echo "${#pids}${suspects:+, suspects ${#suspects} (${(j:; :)suspects})}"
 }
+# Leftovers (30/12: a session reported nothing running; nine headless Chrome of its worktree ran for 2.5 h): what still has its
+# working folder in the closed session's worktree. Headless Chrome with a temp profile is stopped by its own pid; anything else
+# is named in one line and left. The worktree is $MASTER_SESSION_DIR (item-close.sh) or the session's repos.log line. Only a
+# linked worktree (never a main checkout), and not one that another running session is registered for.
+in_dir() { lsof -a -p $1 -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | awk -v w="$2" '$0 == w || index($0, w "/") == 1 {f=1} END {exit !f}'; }
+temp_chrome() {   # <pid> <command>: a headless Chrome binary whose profile is in a temp folder
+  local comm=$(ps -o comm= -p $1 2>/dev/null) dir t
+  [[ ${comm:t} == (Google Chrome*|Chromium*|chrome-headless-shell|headless_shell|chrome) ]] || return 1
+  [[ $2 == *" --headless"* && $2 == *" --user-data-dir="* ]] || return 1
+  dir=${2#* --user-data-dir=}; dir=${dir%% --*}
+  [[ $dir == */..(|/*) ]] && return 1
+  for t in /tmp /private/tmp /var/folders /private/var/folders ${TMPDIR%/}; do [[ -n $t && $dir == $t/* ]] && return 0; done
+  return 1
+}
+leftovers() {   # <session-name>
+  local wt=$MASTER_SESSION_DIR h d p cmd i mine=() stop=() keep=()
+  [ -n "$wt" ] || wt=$(awk -v n="$1" '$1==n {sub(/^[^ ]+ /, ""); print}' $state_dir/repos.log 2>/dev/null | tail -1)
+  [ -n "$wt" ] && [ -d $wt ] || return 0
+  wt=${wt:A}
+  [ "$(project_of $wt)" != $wt ] && [ "$(git -C $wt rev-parse --show-toplevel 2>/dev/null)" = $wt ] || return 0
+  while read h d; do
+    [ "$h" != $1 ] && [ "${d:A}" = $wt ] && pgrep -f "claude -n $h( |\$)" >/dev/null 2>&1 && return 0
+  done < <(cat $state_dir/repos.log 2>/dev/null)
+  p=$$; while [[ $p == <-> ]] && [ $p -gt 1 ]; do mine+=($p); p=$(ps -o ppid= -p $p 2>/dev/null); p=${p// /}; done
+  for p in ${(f)"$(cd /; lsof -a -u $USER -d cwd -Fpn 2>/dev/null | awk -v w="$wt" '
+    /^p/ {p=substr($0,2)} /^n/ {d=substr($0,2); if (d == w || index(d, w "/") == 1) print p}')"}; do
+    (( ${mine[(Ie)$p]} )) && continue
+    cmd=$(ps -o command= -p $p 2>/dev/null); [ -n "$cmd" ] || continue
+    if temp_chrome $p "$cmd"; then stop+=($p); else keep+=("$p ${cmd:0:60}"); fi
+  done
+  for p in $stop; do kill $p 2>/dev/null; done
+  for p in $stop; do
+    for i in {1..50}; do kill -0 $p 2>/dev/null || break; sleep 0.1; done
+    # still the same process (a reused pid would not be in this worktree with these flags) → it ignored TERM
+    kill -0 $p 2>/dev/null && in_dir $p $wt && temp_chrome $p "$(ps -o command= -p $p 2>/dev/null)" && kill -9 $p 2>/dev/null
+    echo "stopped headless Chrome pid $p (in $wt)"
+  done
+  [ ${#keep} -gt 0 ] && echo "left running in $wt: ${(j:; :)keep}"
+  return 0
+}
 # --orphan-check (tests): print what the python rule would do ("kill <pid>" / "suspect <pid> <age>s <cwd>"), kill nothing.
 [ "$name" = "--orphan-check" ] && { MASTER_ORPHAN_DRY=1 orphans; exit 0; }
 # launcher files of sessions that are not running any more pile up in state/: drop those older than a day
@@ -135,7 +175,7 @@ end tell' 2>/dev/null)
   echo "swept $n, orphans $(orphans)"; exit 0
 fi
 line=$(ps -axo pid=,tty=,command= | grep -E "claude -n $name( |$)" | grep -v grep | head -1)
-[ -z "$line" ] && { echo "no running session named $name"; exit 1; }
+[ -z "$line" ] && { echo "no running session named $name"; leftovers $name; exit 1; }
 pid=${${(z)line}[1]}; tty=/dev/${${(z)line}[2]}
 # A screen session: type /exit, then Enter as its own keystroke (sent together, Claude takes them as a paste and does not run it;
 # -p 0 is needed for a detached session). Still running after 20 s → quit the screen (hang-up ends claude). No AppleScript.
@@ -147,7 +187,7 @@ if $scr -ls 2>/dev/null | grep -qE "[0-9]+\.${name}[[:space:]]"; then
   kill -0 $pid 2>/dev/null && { echo "$name (pid $pid) did not exit, screen quit did not end it"; exit 1; }
   state_lock; sed -i "" "/ $name\$/d" ${MASTER_STATE_DIR:-${0:A:h}/state}/windows.log 2>/dev/null; sed -i "" "/^$name /d" ${MASTER_STATE_DIR:-${0:A:h}/state}/session-masters.log 2>/dev/null; state_unlock
   perf_event closed $name "screen item=$name"
-  echo "closed $name (screen)"; exit 0
+  echo "closed $name (screen)"; leftovers $name; exit 0
 fi
 # The iTerm call "succeeds" even when no tab has this tty (04/12: a Terminal.app session never got /exit), so it must
 # report a match; no match (or iTerm not answering) → try Terminal.app.
@@ -183,3 +223,4 @@ end repeat" >/dev/null
 state_lock; sed -i "" "/ $name\$/d" ${MASTER_STATE_DIR:-${0:A:h}/state}/windows.log 2>/dev/null; sed -i "" "/^$name /d" ${MASTER_STATE_DIR:-${0:A:h}/state}/session-masters.log 2>/dev/null; state_unlock
 perf_event closed $name "$tty item=$name"
 echo "closed $name ($tty)"
+leftovers $name

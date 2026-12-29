@@ -133,6 +133,10 @@ A collision that happens anyway: stop the later session, tell Andy, record it on
   line for each step that did not go through. The single steps below are for other sessions.
 - A screen or iTerm session: `~/.claude/skills/master/close-session.sh <name>` (sends `/exit`, waits; a screen that will not exit is
   quit, an iTerm one is left and Andy told).
+  After closing (also when the session was already gone) it looks at what still works inside that session's worktree: headless
+  Chrome with a temp profile → `stopped headless Chrome pid <n>`; anything else → one line `left running in <wt>: …`, left
+  alone (master names it in the digest, or asks its owner). Never a main checkout, never a shared worktree. item-close.sh shows
+  the same lines. A session closed only by `--sweep` is not looked at.
 - Then `close-session.sh --sweep --master <master>`: prints `swept <n>, orphans <m>`: ended screens / windows, plus orphaned
   headless Chrome and vitest workers of this user whose parent is gone, plus a scratchpad python job older than every live `claude`
   process, whose session is therefore gone for sure; a python job that a live session may still own is never killed: the line ends
