@@ -462,7 +462,7 @@ reports_since() {
   local from=$1 list f glob command deps d
   list=$(git -C $repo -c core.quotePath=false diff --no-renames --name-only $from $tree 2>/dev/null) || return
   for f in ${(f)list}; do
-    [[ $f == docs/*.done.md || $f == docs/*.review*.md || $f == docs/*.gates.json || $f == docs/evidence/R2-INDEX.tsv ]] || return
+    [[ $f == docs/*.done.md || $f == docs/*.review*.md || $f == docs/*.walk.md || $f == docs/*.gates.json || $f == docs/evidence/R2-INDEX.tsv ]] || return
   done
   while IFS=$'\t' read -r glob command deps; do
     [[ -z $glob || $glob == \#* || -z $command ]] && continue

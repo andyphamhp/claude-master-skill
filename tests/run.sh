@@ -1113,7 +1113,7 @@ pv() { out=$($skill/gates.sh verify $pb/it5.gates.json $pr $(git -C $pr rev-pars
 pt() { git -C $pr checkout -q -B t5 $pg; for f in "${@:3}"; do mkdir -p $pr/${f:h}; echo x >> $pr/$f; done; pc "it5: $1"; pv
   if [ $2 = ok ]; then check "gates verify after the gates: $1" '[ $rc = 0 ] && [[ $out == *"reports only since the gated head"*"gates verified it5 @"* ]]'
   else check "gates verify after the gates: $1" '[ $rc = 1 ] && [[ $out == *"another tree"* ]]'; fi; }
-pt "done file, review, gates.json and R2-INDEX.tsv pass" ok docs/briefs/it5.done.md docs/briefs/it5.run2.review.md docs/briefs/it5.gates.json docs/evidence/R2-INDEX.tsv
+pt "done file, review, walk, gates.json and R2-INDEX.tsv pass" ok docs/briefs/it5.walk.md docs/briefs/it5.done.md docs/briefs/it5.run2.review.md docs/briefs/it5.gates.json docs/evidence/R2-INDEX.tsv
 pt "code is red" red docs/briefs/it5.done.md src/a.ts
 pt "another document is red" red docs/briefs/notes.md
 pt "an evidence file is red (a suite may read it)" red docs/evidence/x/a.dxf
