@@ -63,37 +63,50 @@ orphans() {
 # is named in one line and left. The worktree is $MASTER_SESSION_DIR (item-close.sh) or the session's repos.log line. Only a
 # linked worktree (never a main checkout), and not one that another running session is registered for.
 in_dir() { lsof -a -p $1 -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | awk -v w="$2" '$0 == w || index($0, w "/") == 1 {f=1} END {exit !f}'; }
-temp_chrome() {   # <pid> <command>: a headless Chrome binary whose profile is in a temp folder
-  local comm=$(ps -o comm= -p $1 2>/dev/null) dir t
-  [[ ${comm:t} == (Google Chrome*|Chromium*|chrome-headless-shell|headless_shell|chrome) ]] || return 1
-  [[ $2 == *" --headless"* && $2 == *" --user-data-dir="* ]] || return 1
+chrome_bin() { local comm=$(ps -o comm= -p $1 2>/dev/null); [[ ${comm:t} == (Google Chrome*|Chromium*|chrome-headless-shell|headless_shell|chrome) ]]; }
+temp_chrome() {   # <pid> <command>: a main headless Chrome whose one profile folder really is in a temp folder (links resolved)
+  local dir t
+  chrome_bin $1 || return 1
+  [[ $2 == *" --headless"* && $2 == *" --user-data-dir="* && $2 != *" --type="* ]] || return 1
+  [[ $2 == *" --user-data-dir="*" --user-data-dir="* ]] && return 1
   dir=${2#* --user-data-dir=}; dir=${dir%% --*}
-  [[ $dir == */..(|/*) ]] && return 1
-  for t in /tmp /private/tmp /var/folders /private/var/folders ${TMPDIR%/}; do [[ -n $t && $dir == $t/* ]] && return 0; done
+  [[ $dir == /* && $dir != */..(|/*) ]] || return 1
+  dir=${dir:A}
+  for t in /tmp /private/tmp /var/folders /private/var/folders ${TMPDIR%/}; do [[ -n $t && $dir == ${t:A}/* ]] && return 0; done
   return 1
 }
 leftovers() {   # <session-name>
-  local wt=$MASTER_SESSION_DIR h d p cmd i mine=() stop=() keep=()
+  local wt=$MASTER_SESSION_DIR h d p cmd i live="" found=() mine=() stop=() keep=()
   [ -n "$wt" ] || wt=$(awk -v n="$1" '$1==n {sub(/^[^ ]+ /, ""); print}' $state_dir/repos.log 2>/dev/null | tail -1)
   [ -n "$wt" ] && [ -d $wt ] || return 0
   wt=${wt:A}
   [ "$(project_of $wt)" != $wt ] && [ "$(git -C $wt rev-parse --show-toplevel 2>/dev/null)" = $wt ] || return 0
   while read h d; do
-    [ "$h" != $1 ] && [ "${d:A}" = $wt ] && pgrep -f "claude -n $h( |\$)" >/dev/null 2>&1 && return 0
+    d=${d:A}; [ "$h" != $1 ] && [[ $d == $wt || $d == $wt/* ]] && pgrep -f "claude -n $h( |\$)" >/dev/null 2>&1 && return 0
   done < <(cat $state_dir/repos.log 2>/dev/null)
   p=$$; while [[ $p == <-> ]] && [ $p -gt 1 ]; do mine+=($p); p=$(ps -o ppid= -p $p 2>/dev/null); p=${p// /}; done
   for p in ${(f)"$(cd /; lsof -a -u $USER -d cwd -Fpn 2>/dev/null | awk -v w="$wt" '
     /^p/ {p=substr($0,2)} /^n/ {d=substr($0,2); if (d == w || index(d, w "/") == 1) print p}')"}; do
     (( ${mine[(Ie)$p]} )) && continue
     cmd=$(ps -o command= -p $p 2>/dev/null); [ -n "$cmd" ] || continue
-    if temp_chrome $p "$cmd"; then stop+=($p); else keep+=("$p ${cmd:0:60}"); fi
+    [[ $cmd =~ '(^|[ /])claude( |$)|claude-code/cli\.js|/claude/versions/' ]] && live=1
+    found+=($p)
+  done
+  # a claude still works there (started without -n, a reviewer, Andy's own): its Chrome is not a leftover → only name
+  for p in $found; do
+    cmd=$(ps -o command= -p $p 2>/dev/null); [ -n "$cmd" ] || continue
+    # a Chrome helper goes with its main process: never stopped or listed on its own
+    [[ $cmd == *" --type="* ]] && chrome_bin $p && continue
+    if [ -z "$live" ] && temp_chrome $p "$cmd"; then stop+=($p); else keep+=("$p ${cmd:0:60}"); fi
   done
   for p in $stop; do kill $p 2>/dev/null; done
   for p in $stop; do
     for i in {1..50}; do kill -0 $p 2>/dev/null || break; sleep 0.1; done
     # still the same process (a reused pid would not be in this worktree with these flags) → it ignored TERM
     kill -0 $p 2>/dev/null && in_dir $p $wt && temp_chrome $p "$(ps -o command= -p $p 2>/dev/null)" && kill -9 $p 2>/dev/null
-    echo "stopped headless Chrome pid $p (in $wt)"
+    for i in {1..20}; do kill -0 $p 2>/dev/null || break; sleep 0.1; done
+    if kill -0 $p 2>/dev/null; then keep+=("$p headless Chrome that did not stop")
+    else echo "stopped headless Chrome pid $p (in $wt)"; fi
   done
   [ ${#keep} -gt 0 ] && echo "left running in $wt: ${(j:; :)keep}"
   return 0

@@ -2021,6 +2021,30 @@ printf '#!/bin/zsh\nprint -r -- "closed $1"; print -r -- "left running in /x: 1 
 git -C $lr worktree add -q $lw/repo-wt/item-y -b item-y
 out=$(cd $lr && MASTER_STATE_DIR=$lw/state MASTER_CLOSE_SESSION=$lw/close $skill/item-close.sh item-y probe-master 2>&1)
 check "item-close: shows what a closed session left running" '[[ $out == *"left running in /x: 1 y"* && $out != *"closed item-y"* ]]'
+# review: a live claude in the worktree (no -n name, or registered on a subfolder) → nothing is stopped
+: > $lw/state/repos.log
+standin $lt chrome --headless --user-data-dir=$lw/profile5; c7=$REPLY
+(cd $lt && exec -a "claude --resume abc" sleep 60) >/dev/null 2>&1 & cl=$!; lpids+=($cl)
+soon "lsof -a -p $cl -d cwd -Fn | grep -q item-x"; sleep 0.3
+out=$(MASTER_SESSION_DIR=$lt lc probe-ln-$$)
+check "close: a claude still working in the worktree keeps its Chrome" 'alive $c7 && [[ $out != *"stopped headless"* && $out == *"left running"*"$c7 "* ]]'
+kill $cl 2>/dev/null; soon "! alive $cl"
+(exec -a "claude -n probe-lz-$$ x" sleep 60) & lz=$!; lpids+=($lz)
+printf 'probe-lz-%s %s\n' $$ $lt/sub > $lw/state/repos.log
+soon "pgrep -f 'claude -n probe-lz-$$' >/dev/null"
+out=$(MASTER_SESSION_DIR=$lt lc probe-ln-$$)
+check "close: a running session registered on a subfolder keeps the worktree" 'alive $c7 && [[ $out != *headless* ]]'
+kill $lz 2>/dev/null; soon "! alive $lz"
+# only a main Chrome counts; a profile is judged by where it really is, and a repeated flag is not trusted
+: > $lw/state/repos.log
+ln -s $HOME $lw/homelink
+standin $lt chrome --type=renderer --headless --user-data-dir=$lw/profile5; h1=$REPLY
+standin $lt chrome --headless --user-data-dir=$lw/homelink; y1=$REPLY
+standin $lt chrome --headless --user-data-dir=$lw/profile6 --user-data-dir=/Users/someone/Library/Chrome; y2=$REPLY
+soon "lsof -a -p $y2 -d cwd -Fn | grep -q item-x"; sleep 0.3
+out=$(MASTER_SESSION_DIR=$lt lc probe-ln-$$)
+check "close: a Chrome helper is neither stopped on its own nor listed" 'alive $h1 && [[ $out != *"$h1"* ]]'
+check "close: a symlink out of temp or a repeated profile flag is not stopped" 'alive $y1 && alive $y2 && [[ $out == *"left running"*"$y1 "* && $out == *"$y2 "* ]]'
 for p in $lpids; do alive $p && kill $p 2>/dev/null; done
 wait $lpids 2>/dev/null
 rm -rf "${lw:?}"
