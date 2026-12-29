@@ -99,7 +99,7 @@ BADREST = (r"(?<!no )\bchanges (needed|requested|required)\b(?!\))|do not merge|
            r"|\b(once|when|after|until|unless)\b.*\b(fixed|fix|lands|green)\b")
 
 def tail_ok(t):
-    t = re.sub(r"^ to (merge|land)\b", "", t).strip()
+    t = re.sub(r"^ to (merge|land)\b|-->\s*$", "", t).strip()
     m = re.match(r"\(([^()]*)\)(.*)$", t)
     if m:
         if re.match(r"(only|once|if|when|provided|unless|pending|until|except|with|but|assuming|subject)\b", m[1], re.I) or re.search(r"\b(is|are) fixed\b", m[1]):

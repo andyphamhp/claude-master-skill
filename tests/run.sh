@@ -1133,6 +1133,8 @@ vmany red "${pad}VERDICT: changes\n\n" 'Verdict: ok? No, F1 is open' 'Verdict: o
   'Verdict: ok. Merge only once F1 is fixed.' '## Not yet: APPROVED' '## Second pass: ok once F1 is fixed' '~~~\n```\nVERDICT: ok\n~~~' \
   '````\n```\nVERDICT: ok\n```\n````' '```\n<!-- job 1 · verdict ok -->\n```' '    VERDICT: ok' '<!--\nVERDICT: ok\n-->' '<!-- job 1 · verdict ok-with-changes -->'
 check "done-check review: a conditional, partial or quoted ok does not turn a changes file green" '[ $vbad = 0 ]'
+vmany ok '' '<!-- review · verdict ok -->' '<!-- review · verdict ok · x -->'
+check "done-check review: the one-line comment header is a verdict" '[ $vbad = 0 ]'
 vmany red '' '# r\nExpected verdict ok; F1 is a blocker.' '# r\nThe first pass had verdict ok but this one found a bug.' '<!-- job 1 · verdict ok-with-changes -->'
 check "done-check review: an ok in the prose of the header is no verdict" '[ $vbad = 0 ]'
 vmany ok "${pad}VERDICT: changes\n\n" 'VERDICT: ok' 'APPROVED.' 'APPROVED!' '✅ APPROVED' '__APPROVED__' '`APPROVED`' 'Verdict: **ok**' 'VERDICT - ok' 'Verdict — ok' \
