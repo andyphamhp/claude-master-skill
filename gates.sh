@@ -421,7 +421,7 @@ cloud_wait() {
     if (( $(date +%s) >= end )); then
       echo "cloud runner gave no answer in ${MASTER_CLOUD_WAIT:-1800}s: stopped" | tee -a $tmpd/cloud.out
       kill $cpid 2>/dev/null
-      while kill -0 $cpid 2>/dev/null && (( n++ < 100 )); do sleep 0.2; done
+      while kill -0 $cpid 2>/dev/null && (( n++ < 175 )); do sleep 0.2; done
       kill -9 $cpid 2>/dev/null
       rm -f $tmpd/cloud.json
       break
