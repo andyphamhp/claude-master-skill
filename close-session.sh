@@ -125,7 +125,7 @@ prune_launchers() {   # $state_dir: set at the top level ($0 in a function is it
 if [ "$name" = "--sweep" ]; then
   smaster=""; [ "$2" = --master ] && smaster=$3
   log=${MASTER_STATE_DIR:-${0:A:h}/state}/windows.log; n=0; prune_launchers; [ -f $log ] || { echo "swept 0, orphans $(orphans)"; exit 0; }
-  tmp=$(mktemp); snap=$(mktemp)
+  tmp=$(mktemp); snap=$(mktemp); closed=()
   # the loop below can take a while (osascript); lines appended meanwhile are merged back under the lock at the end
   state_lock; cp $log $snap; state_unlock
   while read wid tty sname; do
@@ -136,12 +136,15 @@ if [ "$name" = "--sweep" ]; then
       [ -n "$rec" ] && [ "$rec" != "$smaster" ] && { echo "$wid $tty $sname" >> $tmp; continue; }
     fi
     # a screen session ends by itself when claude exits; quit a leftover one (nothing is drawn, no dialog possible)
-    [ "$wid" = screen ] && { f=$(scr_full $sname); [ -n "$f" ] && $scr -S $f -X quit >/dev/null 2>&1; n=$((n+1)); continue; }
+    [ "$wid" = screen ] && { f=$(scr_full $sname); [ -n "$f" ] && $scr -S $f -X quit >/dev/null 2>&1; n=$((n+1)); closed+=($sname); continue; }
     # something besides the shell still runs there (an MCP child of a killed claude): closing would raise iTerm's dialog; keep it
     ps -t ${tty#/dev/} -o command= 2>/dev/null | grep -vqE '^-?(zsh|bash|login)' && { echo "$wid $tty $sname" >> $tmp; continue; }
+    closed+=($sname)   # from here the entry is dropped
     [ "$wid" = terminal ] && continue   # Terminal.app window: shows "[Process completed]", nothing to close by script
     osa -e "tell application \"iTerm2\" to close (first window whose id is $wid)" >/dev/null 2>&1 && n=$((n+1))
   done < $snap
+  # the same cleanup as a close (leftovers), before the repos.log lines of these sessions are dropped; a name that runs again is not closed
+  for sname in ${(u)closed}; do pgrep -f "claude -n $sname( |\$)" >/dev/null 2>&1 || MASTER_SESSION_DIR= leftovers $sname; done
   state_lock
   # a line closed (removed) while the sweep ran stays out; lines appended meanwhile stay in
   new=$(mktemp)

@@ -94,6 +94,8 @@ ask the holder's session what it runs; never kill another session's job.
 
 **`gates.sh run` is called directly, without heavy.sh** (30/12: two sessions ran `heavy.sh gates.sh run …`, both slots were held
 by the outer jobs and nothing ran for 79 minutes). It takes a slot per command itself and stops with exit 2 under a live heavy.sh.
+Where a repo has them, saved-count and the review runner are also called directly: the runner queues by itself and saved-count is
+one process.
 **A heavy.sh inside a heavy.sh** (a suite that calls it) takes a free slot when it may, else runs under its parent's slot: it never
 waits for its own parent, and the machine limit holds because the parent only waits for it (the same for the xcode lock).
 `watch.sh` wakes the master with `HEAVY-STUCK` when every slot is held, a job waits and nothing moves (ref/watch.md §HEAVY-STUCK).
@@ -137,7 +139,7 @@ A collision that happens anyway: stop the later session, tell Andy, record it on
   Chrome with a temp profile → `stopped headless Chrome pid <n>`; anything else → one line `left running in <wt>: …`, left
   alone (master names it in the digest, or asks its owner). Never a main checkout, never a shared worktree; while any `claude`
   process still works in the worktree, nothing is stopped, only named. item-close.sh shows
-  the same lines. A session closed only by `--sweep` is not looked at.
+  the same lines. `--sweep` does the same for each dead session it closes; the watch adds the lines to its `SWEPT closed:`.
 - Then `close-session.sh --sweep --master <master>`: prints `swept <n>, orphans <m>`: ended screens / windows, plus orphaned
   headless Chrome and vitest workers of this user whose parent is gone, plus a scratchpad python job older than every live `claude`
   process, whose session is therefore gone for sure; a python job that a live session may still own is never killed: the line ends

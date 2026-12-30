@@ -2051,6 +2051,32 @@ soon "lsof -a -p $cp1 -d cwd -Fn | grep -q item-x"; sleep 0.3
 out=$(MASTER_SESSION_DIR=$lt lc probe-ln-$$)
 check "close: Chrome's crash handler is not listed" 'alive $cp1 && [[ $out != *"$cp1 "* ]]'
 for p in $lpids; do alive $p && kill $p 2>/dev/null; done
+wait $lpids 2>/dev/null; lpids=()
+# (c) the sweep cleans up for the sessions it closes, by the same function
+git -C $lr worktree add -q $lw/repo-wt/item-o -b item-o
+git -C $lr worktree add -q $lw/repo-wt/item-r -b item-r
+lo2=$lw/repo-wt/item-o; lrn=$lw/repo-wt/item-r
+standin $lt chrome --headless --user-data-dir=$lw/s1; w1=$REPLY
+standin $lt sleep; w2=$REPLY
+standin $lo2 chrome --headless --user-data-dir=$lw/s2; w3=$REPLY
+standin $lrn chrome --headless --user-data-dir=$lw/s3; w4=$REPLY
+(exec -a "claude -n probe-sw3-$$ x" sleep 60) & lv=$!; lpids+=($lv)
+printf 'screen /dev/ttys991 probe-sw1-%s\nscreen /dev/ttys989 probe-sw2-%s\nscreen /dev/ttys988 probe-sw3-%s\n' $$ $$ $$ > $lw/state/windows.log
+printf 'probe-sw1-%s mA\nprobe-sw2-%s mB\n' $$ $$ > $lw/state/session-masters.log
+printf 'probe-sw1-%s %s\nprobe-sw2-%s %s\nprobe-sw3-%s %s\n' $$ $lt $$ $lo2 $$ $lrn > $lw/state/repos.log
+soon "lsof -a -p $w4 -d cwd -Fn | grep -q item-r"; soon "pgrep -f 'claude -n probe-sw3-$$' >/dev/null"; sleep 0.3
+out=$(MASTER_SESSION_DIR=$lo2 MASTER_NO_TERMINAL_SWEEP=1 lc --sweep --master mA)
+check "sweep: stops the headless Chrome of a session it closes and names the rest" '! alive $w1 && alive $w2 && [[ $out == *"stopped headless Chrome pid $w1"* && $out == *"left running in $lt: $w2 "* ]]'
+check "sweep: another master's dead session is not cleaned up" 'alive $w3 && [[ $out != *"$w3"* ]]'
+check "sweep: a name that runs again is not cleaned up" 'alive $w4 && [[ $out != *"$w4"* ]]'
+check "sweep: the count line stays last" '[[ ${out##*$'\''\n'\''} == "swept "*", orphans "* ]]'
+for p in $lpids; do alive $p && kill $p 2>/dev/null; done
+printf '#!/bin/zsh\nprint -r -- "left running in /x: 9 y"; print -r -- "swept 1, orphans 0"; print -r -- "s1 probe-sw" > %s/state/sweep-closed-probe-sw\n' $lw > $lw/fsweep; chmod +x $lw/fsweep
+MASTER_STATE_DIR=$lw/state MASTER_SWEEP_CMD=$lw/fsweep MASTER_SWEEP_EVERY=1 timeout 20 $skill/watch.sh probe-sw --briefs $lw/outside --every 1 > $lw/sw-out 2>&1
+check "watch: SWEPT carries what the closed session left running" 'grep -q "^SWEPT closed: s1" $lw/sw-out && grep -q "^left running in /x: 9 y" $lw/sw-out'
+# (b) the launch prompt and the rules say which scripts are never wrapped
+check "launch prompt: gates.sh, saved-count and the review runner are called directly" 'grep -q "Riêng gates.sh, saved-count và review runner thì gọi trực tiếp, không bọc heavy.sh: gates.sh tự lấy chỗ" $skill/open-session.sh'
+check "SKILL.md and ref/sessions.md: the heavy rule names the exception" '[ $(grep -c "gates.sh is called directly" $skill/SKILL.md) -ge 2 ] && grep -q "saved-count and the review runner" $skill/ref/sessions.md'
 wait $lpids 2>/dev/null
 rm -rf "${lw:?}"
 # skill-heavy-nest end

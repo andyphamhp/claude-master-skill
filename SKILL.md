@@ -206,7 +206,7 @@ Details and mechanics: ref/sessions.md (open-session.sh and heavy.sh print a poi
   check before the 2nd..4th, all done by `open-session.sh`. Blocked → write the brief anyway, Queued row; start the top Queued row
   (P0, then P1, then by age) the turn a slot frees. Only Andy's explicit P0 may use `--force`. Say in the digest how many are
   running and queued. Heavy jobs (full suites, xcodebuild / simulators, bundle builds, headless Chrome) run only through
-  `~/.claude/skills/master/heavy.sh <command>`, which also caps their worker count.
+  `~/.claude/skills/master/heavy.sh <command>`, which also caps their worker count (gates.sh is called directly: ref/sessions.md §heavy).
 - **Work continuously; ride out the quota** (Andy 02/12: "làm việc liên tục tới khi nào không làm tiếp được nữa, hoặc hết quota,
   thì nghỉ tới lúc có quota thì làm tiếp"). Keep the queue moving without waiting for Andy: when a slot frees, start the top Queued
   row; a decision that is Andy's is recorded as waiting and the rest goes on. Stop only when nothing doable is left (every row waits
@@ -235,7 +235,7 @@ Details and mechanics: ref/sessions.md (open-session.sh and heavy.sh print a poi
   working only the named or related tests, the full suites once on the exact head that lands, again only when a merge brings code,
   never on a commit of docs or evidence only; a session that changes sheets or lists runs the whole baseline test before it sends
   a hash, and explains every moved entry by a script; each review run also runs `perf-event.sh review <item>`; the gates from the profile (TDD red-first, type check, touched suites, review before merge, full suites by exit
-  code through `heavy.sh` — never a worker count of its own —, evidence images, pre-deploy checks); "shut down every simulator you
+  code through `heavy.sh` — never a worker count of its own; gates.sh is called directly, never inside heavy.sh —, evidence images, pre-deploy checks); "shut down every simulator you
   booted and stop your own servers / watchers / headless Chrome / test processes before reporting"; "push after each commit; land
   on main (rebase, fast-forward, push, never --force) before any deploy"; the profile's `QA key file` path when the item has a
   live check (ref/sessions.md §open: that QA account only; a refused step is never rerouted to another session); model choice (Opus for hard /
