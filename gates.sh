@@ -10,6 +10,7 @@
 # The gate map (path in the profile, "Gate map: <file>"): one rule per line, "<glob><TAB><command>"; "#" starts a comment. A glob
 # matches a changed path (zsh pattern, "*" crosses "/"); "*" alone = every change. Commands run from the repo root.
 # Optional third column "<TAB><deps>": the files / folders (from the repo root, space-separated, no globs) the command reads.
+#   "!path" takes a file or folder out of a dep that holds it ("fixtures !fixtures/requirements"): a new folder beside it stays in.
 # A map with at least one third column turns reuse on; a map with none behaves as before (every command runs).
 # Cloud (30/12): a map line "# cloud: <runner>" lets run hand commands to <runner> (contract above cloud_start) while the others
 #   run here; --no-cloud keeps everything here. No verdict for this tree = the command runs here, said in one line. The receipt
@@ -281,10 +282,26 @@ key_of() {
   nv=$(cd $repo && zsh -c 'node -v' 2>/dev/null) || nv=none
   if [ -z "$deps" ]; then src=$tree
   else
+    local -a inc not under
+    local x held
     for p in ${=deps}; do
-      p=${p%/}
+      if [[ $p == '!'* ]]; then p=${p#?}; not+=("${p%/}"); else inc+=("${p%/}"); fi
+    done
+    for x in "${not[@]}"; do
+      [[ -z $x || $x == *[\*\?\[]* ]] && return 1
+      held=0; for p in "${inc[@]}"; do [[ $x == "$p"/* ]] && held=1; done
+      (( held )) || return 1   # an exclusion that no dep holds is a mistake: run
+    done
+    for p in "${inc[@]}"; do
       [[ -z $p || $p == *[\*\?\[]* ]] && return 1
-      entry=$(git -C $repo ls-tree --full-tree $head -- $p 2>/dev/null)
+      under=(${(M)not:#$p/*})
+      if (( $#under )); then   # the files of $p, without those at or below an excluded path
+        entry=$(git -C $repo ls-tree -r --full-tree $head -- $p 2>/dev/null | NOT="${(F)under}" awk -F'\t' '
+          BEGIN { k = split(ENVIRON["NOT"], x, "\n") }
+          { n = $2; sub(/^"/, "", n); sub(/"$/, "", n)
+            for (i = 1; i <= k; i++) if (n == x[i] || index(n, x[i] "/") == 1) next
+            print }')
+      else entry=$(git -C $repo ls-tree --full-tree $head -- $p 2>/dev/null); fi
       [ -n "$entry" ] || return 1
       src+="$entry"$'\n'
     done

@@ -801,6 +801,16 @@ echo c > $kr/docs/n.md; kc "it: docs 2"; check "reuse: whole tree: a docs commit
 printf 'engine/*\t%s\t-\n' $kcmd > $km; kg; check "reuse: deps \"-\" → never reused" 'ran'
 printf 'engine/*\t%s\tengine nope\n' $kcmd > $km; kg; check "reuse: a dependency path that does not exist → runs" 'ran'
 printf 'engine/*\t%s\tengine/*\n' $kcmd > $km; kg; check "reuse: a glob as dependency → runs" 'ran'
+# "!path" takes a folder out of a dep (30/12 ledger-own-gate: a ledger line under fixtures/ made the whole engine suite run again)
+mkdir -p $kr/fixtures/req $kr/fixtures/req2; echo 1 > $kr/fixtures/req/l.json; echo 1 > $kr/fixtures/req2/l.json; kc "it: ledger"
+printf 'engine/*\t%s\tengine fixtures !fixtures/req\n' $kcmd > $km; kg
+echo 2 > $kr/fixtures/req/l.json; kc "it: ledger 2"; check "reuse: a change under an excluded path → reused" 'reused'
+echo 2 > $kr/fixtures/req2/l.json; kc "it: beside"; check "reuse: a folder whose name only starts like the excluded one → runs" 'ran'
+echo h > $kr/fixtures/f.json; kc "it: fixture 2"; check "reuse: another file in the dep that has an exclusion → runs" 'ran'
+echo n > $kr/fixtures/new.json; kc "it: new"; check "reuse: a new file beside the exclusion → runs" 'ran'
+echo 4 > $kr/engine/a.ts; kc "it: dep 4"; check "reuse: a second dep next to an exclusion → runs" 'ran'
+printf 'engine/*\t%s\tengine !fixtures/req\n' $kcmd > $km; kg; check "reuse: an exclusion no dep holds → runs every time" 'ran'
+printf 'engine/*\t%s\tengine fixtures !\n' $kcmd > $km; kg; check "reuse: an empty exclusion → runs every time" 'ran'
 printf 'engine/*\techo y >> engine/a.ts\tengine\n' > $km; kg; git -C $kr checkout -q -- engine/a.ts
 kg; check "reuse: a command that changes the tree is not cached" '[ $rc = 0 ] && [[ $out != *reused* ]]'
 git -C $kr checkout -q -- engine/a.ts
