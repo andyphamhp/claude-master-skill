@@ -310,8 +310,9 @@ young() { [[ $when == <-> ]] && (( $(date +%s) - when >= 0 && $(date +%s) - when
 # is <command>'s pass in the cache? Sets key, and when / at / from / fhead / secs of that pass; crun = its cloud run, "" = made
 # here. A pass made in the cloud is its own record ($key.cloud): taken only when the cloud is on and the runner is unchanged.
 reusable() {
-  crun=""; key=""; (( keep )) && { key=$(key_of "$1" "$(deps_of "$1")") || key=""; }
-  (( reuse && ! fresh )) && [ -n "$key" ] || return 1
+  # key also when nothing may be kept: a red result must still find the earlier pass to drop it
+  crun=""; key=$(key_of "$1" "$(deps_of "$1")") || key=""
+  (( keep && reuse && ! fresh )) && [ -n "$key" ] || return 1
   if [ -f $cache/$key ]; then
     IFS=$'\t' read -r when at from fhead secs < $cache/$key
     young && return 0

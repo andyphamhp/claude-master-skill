@@ -825,8 +825,10 @@ mkdir -p $cr/tools; cat > $cr/tools/cloud.sh <<EOF
 #!/bin/zsh
 mode=\$(cat $cmode)
 if [ \$1 = --covers ]; then [ \$mode = coverhang ] && exec sleep 30; grep big \$2; exit 0; fi
-tree=\$(git rev-parse 'HEAD^{tree}'); n=0; rc=0; names='[]'
+tree=\$(git rev-parse 'HEAD^{tree}'); n=0; rc=0; names='[]'; run_id=r1
 case \$mode in
+  dirties) echo z >> a.ts ;;
+  norun) run_id= ;;
   silent) echo "cloud-tests: no answer from the cloud"; exit 75 ;;
   wrongtree) tree=0000 ;;
   turn) echo "parent \$MASTER_CLOUD_PARENT" > $cb/env; until [ -f \$MASTER_CLOUD_TURN ]; do sleep 0.1; done; echo turn >> $cc ;;
@@ -837,7 +839,7 @@ case \$mode in
 esac
 command=\$(head -n 1 \$3)
 [ \$mode = partial ] && command=\$(tail -n 1 \$3)
-print -r -- "{\\"run\\": \\"r1\\", \\"tree\\": \\"\$tree\\", \\"commands\\": [{\\"command\\": \\"\$command\\", \\"exit\\": \$rc, \\"seconds\\": 7, \\"failed\\": \$names}]}" > \$5
+print -r -- "{\\"run\\": \\"\$run_id\\",\\"tree\\": \\"\$tree\\", \\"commands\\": [{\\"command\\": \\"\$command\\", \\"exit\\": \$rc, \\"seconds\\": 7, \\"failed\\": \$names}]}" > \$5
 exit \$rc
 EOF
 chmod +x $cr/tools/cloud.sh; echo a > $cr/README.md; cg base; git -C $cr checkout -q -b it; echo 1 > $cr/a.ts; cg work
@@ -897,6 +899,13 @@ seed; echo 1 > $cb/rc; cl_run silent --fresh --no-cloud; check "cloud reuse: a r
 printf '# cloud: tools/cloud.sh\n*\t%s\ta.ts\n*\techo z >> a.ts\t-\n' $c1 > $cm
 forget; cl_run ok; check "cloud reuse: a tree changed during the gate keeps nothing" '[ $rc = 0 ] && [ $(passes) = 0 ]'
 git -C $cr checkout -q -- a.ts
+printf '# cloud: tools/cloud.sh\n*\t%s\ta.ts\n' $c1 > $cm
+forget; cl_run dirties; check "cloud reuse: a tree changed while only the cloud ran keeps nothing" '[ $(passes) = 0 ]'
+git -C $cr checkout -q -- a.ts
+forget; cl_run norun; check "cloud reuse: a verdict without a run id is not kept" '[ $rc = 0 ] && [ $(passes) = 0 ]'
+printf '# cloud: tools/cloud.sh\n*\t%s\ta.ts\n' $c1 > $cm; seed
+printf '# cloud: tools/cloud.sh\n*\t%s\ta.ts\n*\techo z >> a.ts\t-\n' $c1 > $cm; cl_run red --fresh; git -C $cr checkout -q -- a.ts
+printf '# cloud: tools/cloud.sh\n*\t%s\ta.ts\n' $c1 > $cm; cl_run silent; check "cloud reuse: a red verdict on a changed tree still drops the pass" 'runs_here'
 rm -rf $cr $cb
 
 # gates.sh logs (26/12: three red gate commands cost a second run each, because their output was thrown away; one stayed unexplained).
