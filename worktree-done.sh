@@ -26,6 +26,7 @@
 #     only means it was never used;
 #   - a worktree younger than MASTER_WT_MIN_AGE_H hours (default 2; its admin dir's birth time).
 # The single-worktree form removes what master names (it just accepted that item), with the other checks above.
+# The cloud-tests start folder (…/schuco-cloud-tests/folder) is never removed.
 # Branches are not deleted (a merged branch costs no disk). --dry says what it would do and changes nothing.
 # Prints: "removed <wt>" (exit 0) | "kept <wt>: <why>" (exit 3) | for --sweep one line
 #         "worktrees removed <n>, kept <k>[ (<name>: <why>; …)]" (exit 0). Usage → exit 2, a git error → exit 1.
@@ -51,6 +52,8 @@ cwds=$(lsof -a -u $USER -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | sort -u)
 why_keep() {
   local wt=$1 rp=$2 h b ok ign p part bad=() pics=0 out
   [ "${wt:A}" = "${rp:A}" ] && { echo "main checkout"; return; }
+  # 30/12: cloud-tests starts its sessions in this one worktree (trusted like its repo); a new one needs no trust, but runs use it
+  [[ ${wt:A} == */schuco-cloud-tests/folder ]] && { echo "kept for good: cloud-tests starts its sessions there"; return; }
   git -C $rp worktree list --porcelain | awk -v w="$wt" '$1=="worktree" {cur=$2} $1=="locked" && cur==w {f=1} END {exit !f}' && { echo "locked"; return; }
   h=$(git -C $wt rev-parse -q --verify HEAD 2>/dev/null) || { echo "no HEAD"; return; }
   ok=0

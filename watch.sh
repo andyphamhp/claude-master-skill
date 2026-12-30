@@ -58,8 +58,10 @@
 #                      of this master's, or lists a suspect process under one of this watch's --repo / --briefs dirs (new list only)
 #   HEAVY-STUCK <heavy.sh --status>; <n> waiting, …   every heavy slot is held, a job waits, no job started or ended for
 #                      $MASTER_HEAVY_STUCK_MIN (20) minutes and the holders use under $MASTER_HEAVY_IDLE_CPU (10) % CPU: once per stall
+#   DAILY <date>: the day's cloud-test report is due (21:00, also when nothing ran; a missed one comes at the next start, once;
+#     not by --rebaseline), only for a repo whose gate map has a "# cloud:" line
 #   TICK / TIMEOUT
-# In the loop (not --once / --rebaseline), a wake with a rare event (NOT STARTED, PROMPT, SWEPT, CHANNEL-ERROR, METRICS, DISK, HEAVY-STUCK, TIMEOUT) ends with one
+# In the loop (not --once / --rebaseline), a wake with a rare event (NOT STARTED, PROMPT, SWEPT, CHANNEL-ERROR, METRICS, DISK, HEAVY-STUCK, DAILY, TIMEOUT) ends with one
 # more line, "see ~/.claude/skills/master/ref/watch.md §<EVENT> …": what to do for it lives there, not in SKILL.md.
 # Refuses a second watch for the same master: "ALREADY <pid>", exit 1. A pid file left by a dead watch (older than the last boot,
 # pid now another program, or a watch whose parent died: ppid 1, which is killed) never blocks a new one.
@@ -248,8 +250,25 @@ heavy_stuck() {
   REPLY="HEAVY-STUCK $st_line; $w waiting, no job started or ended for $idle min, holders $cpu% CPU"
 }
 
+# the latest day whose report is due and was not given yet, once over all masters (mkdir is the lock); first use before 21:00
+# only remembers yesterday, so switching this on does not report a day that had no cloud runs to speak of
+daily() {
+  local r on= now due h k=$dir/daily
+  for r in $repos; do grep -q '^# cloud:' $r/.claude/master/gate-map.tsv 2>/dev/null && on=1; done
+  [ -n "$on" ] || return 1
+  now=${MASTER_WATCH_NOW:-$(date '+%F %H')}; due=${now% *}; h=${now#* }
+  (( 10#$h < 21 )) && due=$(date -j -v-1d -f %F $due +%F)
+  if [ ! -d $k ]; then
+    mkdir -p $k
+    (( 10#$h < 21 )) && { mkdir -p $k/$due; return 1; }
+  fi
+  mkdir $k/$due 2>/dev/null || return 1
+  REPLY="DAILY $due"
+}
+
 check() {
   local out=() p r k old new ref h line f n subjects shown
+  [ $rebase = 0 ] && daily && out+=($REPLY)
   # a watch that was not running for a long while (its state is not rewritten any more) starts again from a fresh baseline:
   # what happened while nobody watched is not an event of this run
   # (no last-check file = state left by an older watch.sh: its `live` list holds sessions of every master, so it is stale too)
@@ -374,7 +393,7 @@ channel() {
 # print a wake's lines; a rare event adds the pointer to its section of ref/watch.md
 emit() {
   print -r -- "$1"
-  local evs=(${(u)${(f)"$(print -r -- "$1" | awk '$1 ~ /^(PROMPT|SWEPT|CHANNEL-ERROR|METRICS|DISK|TIMEOUT|HEAVY-STUCK)$/ {print "§" $1} $1 == "NOT" && $2 == "STARTED" {print "§NOT-STARTED"}')"}})
+  local evs=(${(u)${(f)"$(print -r -- "$1" | awk '$1 ~ /^(PROMPT|SWEPT|CHANNEL-ERROR|METRICS|DISK|TIMEOUT|HEAVY-STUCK|DAILY)$/ {print "§" $1} $1 == "NOT" && $2 == "STARTED" {print "§NOT-STARTED"}')"}})
   [ ${#evs} -gt 0 ] && echo "see ${MASTER_SKILL_REF:-~/.claude/skills/master/ref}/watch.md ${(j: :)evs}"
   return 0
 }

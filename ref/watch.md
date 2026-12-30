@@ -88,6 +88,12 @@ starts from a fresh baseline. The watch's own sweep is `close-session.sh --sweep
 dead sessions (and ones with no record); a plain `--sweep` still sweeps all. What stays machine-wide on purpose: the machine check
 and critical block in `open-session.sh`, the `heavy.sh` slots, the orphan-process cleanup.
 
+## §DAILY
+
+`DAILY <date>`: run `~/.claude/skills/master/perf-report.sh --cloud <date>` and send its lines, as they are, to Andy's own Zalo
+(never a group). Send it also when the day had no run. Add the day's row to the project's log (docs/perf/cloud-tests-log.md) from
+the same lines. One event per day; a day missed while no watch ran comes at the next start.
+
 ## §TIMEOUT
 `TIMEOUT`: the watch ran `--max-hours` (default 12) without an event. Do the heartbeat work and start it again if anything is
 still in flight or queued.

@@ -243,6 +243,46 @@ $h true; rc=$?; check "heavy true → exit 0" '[ $rc = 0 ]'
 $h false; rc=$?; check "heavy false → exit 1" '[ $rc = 1 ]'
 check "heavy writes heavy-start/heavy-end events" '[ "$(grep -c "	heavy-start	" $tmp/perf/events.log)" -ge 2 ] && grep -q "	heavy-end	false	.*exit 1" $tmp/perf/events.log'
 
+# watch.sh DAILY (30/12 cloud-tests): one event a day at 21:00 for a repo with cloud tests; missed = at the next start, once
+dw=$(mktemp -d); git init -q $dw/r; mkdir -p $dw/r/.claude/master; printf '# cloud: tools/cloud.sh\n' > $dw/r/.claude/master/gate-map.tsv
+dy() { out=$(MASTER_STATE_DIR=$dw/state MASTER_WATCH_NOW="$1" $skill/watch.sh probe-daily --repo $dw/r ${2:---once} 2>&1); rc=$?; }
+dy "2026-12-30 14"; check "watch daily: first use before 21:00 says nothing" '[[ $out != *DAILY* ]]'
+dy "2026-12-30 21" --rebaseline; check "watch daily: --rebaseline does not take it" '[[ $out != *DAILY* ]]'
+dy "2026-12-30 21"; check "watch daily: at 21:00 the day is due" '[[ $out == *"DAILY 2026-12-30"* ]]'
+dy "2026-12-30 22"; check "watch daily: once" '[[ $out != *DAILY* ]]'
+dy "2027-01-02 09"; check "watch daily: a missed report comes at the next start" '[[ $out == *"DAILY 2027-01-01"* ]]'
+dy "2027-01-02 10"; check "watch daily: the missed one comes once" '[[ $out != *DAILY* ]]'
+printf 'x\n' > $dw/r/.claude/master/gate-map.tsv
+dy "2027-01-02 21"; check "watch daily: a repo without cloud tests is silent" '[[ $out != *DAILY* ]]'
+check "watch daily: its section in ref/watch.md" 'grep -q "^## §DAILY" $skill/ref/watch.md && grep -q "HEAVY-STUCK|DAILY" $skill/watch.sh'
+rm -rf $dw
+
+# perf-report.sh --cloud (30/12 cloud-tests): a day with cloud runs, one with only fallbacks, one without cloud, an empty one
+cr=$(mktemp -d); mkdir -p $cr/perf
+ev() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" >> $cr/perf/events.log; }
+ev 2026-12-28T10:00:00 heavy-end "npm test" "600s exit 0 project=p item=a kind=suite wait=300 workers=3 load=5"
+ev 2026-12-29T10:00:00 heavy-end "npm test" "300s exit 1 project=p item=a kind=suite wait=0 workers=3 load=5"
+ev 2026-12-30T10:00:00 gate-cloud "npm test" "320s exit 0 project=p item=a kind=suite run=r1 wall=360 commit=abc"
+ev 2026-12-30T10:00:00 cloud-session r1 "id=s1 model=m in=2 out=4 cache_write=100 cache_read=0 week=23%->24% project=p item=a commit=abc"
+ev 2026-12-30T11:00:00 gate-cloud "npm test" "320s exit 1 project=p item=a kind=suite run=r2 wall=420 commit=abd"
+ev 2026-12-30T11:00:00 cloud-session r2 "id=s2 model=m in=unknown out=unknown cache_write=unknown cache_read=unknown week=24%->24% project=p item=a commit=abd"
+ev 2026-12-31T11:00:00 cloud-fallback a "n=2 project=p commit=abe why=cloud did not start"
+ev 2026-12-31T11:05:00 heavy-end "npm test" "300s exit 0 project=p item=a kind=suite wait=0 workers=3 load=5"
+ev 2027-01-02T11:05:00 heavy-end "npm test" "300s exit 0 project=p item=a kind=suite wait=0 workers=3 load=5"
+crep() { out=$(MASTER_STATE_DIR=$cr $skill/perf-report.sh --cloud $1 2>&1); rc=$?; }
+crep 2026-12-30
+check "perf-report --cloud: runs, red, times, tokens with unknown, at most 10 lines" '[ $rc = 0 ] && [[ $out == *"runs cloud 2 (2 suite commands), suite runs here 0 | red cloud 1"* ]] && [[ $out == *"median 6.5 min, longest 7.0 min"* ]] && [[ $out == *"per run median 106, highest 106"* ]] && [[ $out == *"unknown for 1"* ]] && [[ $out == *"23% at the first run -> 24%"* ]] && [ ${#${(f)out}} -le 10 ]'
+check "perf-report --cloud: hours freed and better than this Mac before" '[[ $out == *"Mac time freed: 0.2 h"* ]] && [[ ${${(f)out}[-1]} == "better: cloud median 6.5 min"*"before 10.0 min" ]]'
+crep 2026-12-31
+check "perf-report --cloud: a day with only fallbacks" '[ $rc = 0 ] && [[ $out == *"runs cloud 0"*"fallbacks to this Mac 1"* ]] && [[ $out == *"1x cloud did not start"* ]] && [[ $out != *"tokens:"* ]] && [[ ${${(f)out}[-1]} == "same: no cloud result"* ]]'
+crep 2027-01-02
+check "perf-report --cloud: a day without cloud runs" '[ $rc = 0 ] && [[ $out == *"runs cloud 0"*"suite runs here 1"* ]] && [[ ${${(f)out}[-1]} == "same: no cloud result"* ]]'
+crep 2027-02-01
+check "perf-report --cloud: an empty day" '[ $rc = 0 ] && [[ ${${(f)out}[-1]} == "same: no test run that day" ]]'
+crep nonsense
+check "perf-report --cloud: bad day → usage, exit 2" '[ $rc = 2 ]'
+rm -rf $cr
+
 # perf-log.sh / perf-report.sh (never --install from a test): one sample, a faked stall gap, a diag report, the report on a fixture.
 pl=$skill/perf-log.sh; pr=$skill/perf-report.sh
 printf '  100  81.5 204800 /Applications/iTerm.app/Contents/MacOS/iTerm2\n  101  10.0 1024 /usr/bin/claude\n  102  55.0 2048 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome Helper\n  103   0.1 10 /bin/ps\n' > $tmp/fakeps
@@ -778,6 +818,43 @@ rm -rf "${cl:?}"
 check "reuse: gates writes gate-reused events" 'grep -q "	gate-reused	" $tmp/perf/events.log'
 rm -rf $kr $kb
 
+# gates.sh cloud runner (30/12 cloud-tests): a command counts from the runner only with a verdict for this very tree.
+cr=$(mktemp -d); cb=$(mktemp -d); cc=$cb/count; cmode=$cb/mode; cm=$cb/map.tsv; : > $cc
+git -C $cr init -q -b main; cg() { git -C $cr add -A; git -C $cr -c user.email=t@t -c user.name=t commit -q -m "$1"; }
+mkdir -p $cr/tools; cat > $cr/tools/cloud.sh <<EOF
+#!/bin/zsh
+mode=\$(cat $cmode)
+if [ \$1 = --covers ]; then grep big \$2; exit 0; fi
+tree=\$(git rev-parse 'HEAD^{tree}'); n=0; rc=0; names='[]'
+case \$mode in
+  silent) echo "cloud-tests: no answer from the cloud"; exit 75 ;;
+  wrongtree) tree=0000 ;;
+  red) rc=1; names='["FAIL a.test.ts > breaks"]' ;;
+esac
+command=\$(head -n 1 \$3)
+[ \$mode = partial ] && command=\$(tail -n 1 \$3)
+print -r -- "{\\"run\\": \\"r1\\", \\"tree\\": \\"\$tree\\", \\"commands\\": [{\\"command\\": \\"\$command\\", \\"exit\\": \$rc, \\"seconds\\": 7, \\"failed\\": \$names}]}" > \$5
+exit \$rc
+EOF
+chmod +x $cr/tools/cloud.sh; echo a > $cr/README.md; cg base; git -C $cr checkout -q -b it; echo 1 > $cr/a.ts; cg work
+c1="echo big1 >> $cc"; c2="echo big2 >> $cc"; c3="echo small >> $cc"
+printf '# cloud: tools/cloud.sh\n*\t%s\n*\t%s\n*\t%s\n' $c1 $c2 $c3 > $cm
+cl_run() { echo $1 > $cmode; : > $cc; shift; out=$($skill/gates.sh run $cr it --map $cm --out $cb --no-heavy "$@"); rc=$?; }
+ran_here() { [ "$(tr '\n' ' ' < $cc)" = "$1" ]; }
+printf '# cloud: tools/cloud.sh\n*\t%s\n*\t%s\n' $c1 $c3 > $cm
+cl_run ok; check "cloud: a verdict stands, the rest runs here" '[ $rc = 0 ] && ran_here "small " && [[ $out == "gates ok it @"*"1 in the cloud"* ]]'
+check "cloud: the receipt names the run" 'grep -q "\"cloud\": \"r1\"" $cb/it.gates.json'
+out=$($skill/gates.sh verify $cb/it.gates.json $cr $(git -C $cr rev-parse HEAD) --map $cm); check "cloud: verify accepts the receipt" '[[ $out == *"gates verified it @"* ]]'
+cl_run red; check "cloud: a red verdict fails the gate with the names" '[ $rc = 1 ] && ran_here "small " && [[ $out == "gates FAIL it: $c1 exit 1"* ]] && [[ $out == *"red (cloud run r1)"*"a.test.ts > breaks"* ]] && grep -q "a.test.ts > breaks" $cb/it.gates.json'
+cl_run silent; check "cloud: no answer → runs here, said in one line" '[ $rc = 0 ] && ran_here "small big1 " && [[ $out == *"cloud gave no answer for 1 command(s) (cloud-tests: no answer from the cloud): run here"* ]] && ! grep -q "\"cloud\"" $cb/it.gates.json'
+cl_run wrongtree; check "cloud: a verdict for another tree does not count" '[ $rc = 0 ] && ran_here "small big1 "'
+printf '# cloud: tools/cloud.sh\n*\t%s\n*\t%s\n*\t%s\n' $c1 $c2 $c3 > $cm
+cl_run partial; check "cloud: only the command without a verdict runs here" '[ $rc = 0 ] && ran_here "small big1 " && [[ $out == *"1 in the cloud"* ]]'
+cl_run ok --no-cloud; check "cloud: --no-cloud keeps everything here" '[ $rc = 0 ] && ran_here "big1 big2 small "'
+printf '# cloud: ../elsewhere.sh\n*\t%s\n' $c1 > $cm
+cl_run ok; check "cloud: a runner outside the repo is not run" '[ $rc = 0 ] && ran_here "big1 " && [[ $out == *"not an executable file in the repo"* ]]'
+rm -rf $cr $cb
+
 # gates.sh logs (26/12: three red gate commands cost a second run each, because their output was thrown away; one stayed unexplained).
 lr=$(mktemp -d); git -C $lr init -q -b main; lc() { git -C $lr add -A; git -C $lr -c user.email=t@t -c user.name=t commit -q -m "$1"; }
 echo a > $lr/README.md; lc base; git -C $lr checkout -q -b it; mkdir -p $lr/engine; echo 1 > $lr/engine/a.ts
@@ -1297,6 +1374,15 @@ touch -t 202001010000 $ps_/state/launch-probe-gone-$$.sh
 (cd $tmp && env -u MASTER_STATE_DIR $ps_/close-session.sh --sweep >/dev/null 2>&1)
 check "sweep prunes old launchers in the skill's own state/ (no MASTER_STATE_DIR)" '[ ! -e $ps_/state/launch-probe-gone-$$.sh ]'
 rm -rf $ps_
+
+# worktree-done.sh: the cloud-tests start folder is skipped by name, landed and clean or not
+kf=$(mktemp -d); kf=${kf:A}; git -C $kf init -q -b main repo; git -C $kf/repo -c user.name=t -c user.email=t@t commit -q --allow-empty -m a
+git -C $kf/repo worktree add -q --detach $kf/schuco-cloud-tests/folder; git -C $kf/repo worktree add -q --detach $kf/other
+check "worktree-done keeps the cloud-tests start folder" '$skill/worktree-done.sh $kf/schuco-cloud-tests/folder | grep -q "^kept .*/folder: kept for good"'
+MASTER_WT_MIN_AGE_H=0 $skill/worktree-done.sh --sweep $kf/repo >/dev/null
+check "worktree-done --sweep keeps the cloud-tests start folder" '[ -d $kf/schuco-cloud-tests/folder ]'
+check "worktree-done removes another landed clean worktree" '$skill/worktree-done.sh $kf/other | grep -q "^removed "'
+rm -rf $kf
 
 # perf-log.sh: events.log lines older than the keep time are trimmed
 mt=$(mktemp -d); mkdir $mt/perf; printf '2020-01-01T00:00:00\tmark\t-\told\n%s\tmark\t-\tnew\n' "$(date +%FT%T)" > $mt/perf/events.log

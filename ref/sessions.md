@@ -126,6 +126,18 @@ script sees. No command arguments beyond a short label. About 5 MB a month; olde
 `perf-report.sh <days>` reads it (per project and kind, reused, hours saved, costly items, stalls, suggestions); checkpoint.sh
 prints one line of it.
 
+## §cloud — full test runs in Claude cloud (30/12, tests only)
+
+- Switch: a gate-map line `# cloud: <runner in the repo>`. `gates.sh run` then asks the runner which of the needed commands it
+  takes (`--covers`), runs those on the pushed commit in cloud sessions beside the local ones, and records them in the same
+  receipt. No verdict in time (cloud did not start, no answer) → that command runs on this Mac and the run says so in one line.
+  `--no-cloud` keeps everything here.
+- A cloud result counts only for the same tree and the same command; a cloud pass is not stored for reuse.
+- Only the full gate run of a head that lands goes there. Related tests and retries stay local.
+- Never on the cloud: code still being written, deploys, keys, customer data.
+- Report: `perf-report.sh --cloud [day]` (runs, times against this Mac, tokens per run, weekly plan, better / same / worse);
+  watch.sh raises `DAILY <date>` at 21:00 (ref/watch.md §DAILY).
+
 ## §locks — no collisions, the details
 Andy 03/12: "đảm bảo các session không bị xung đột với nhau". Three locks, all checked before a launch:
 1. **One session per repo folder.** `open-session.sh` refuses a repo whose holder still runs (`QUEUED <item> (repo held by

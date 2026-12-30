@@ -4,13 +4,131 @@
 # close-session.sh / heavy.sh (both in $STATE/perf/, STATE = $MASTER_STATE_DIR or <skill>/state).
 # Usage: perf-report.sh [days=1]     (1 = today only)
 #        perf-report.sh --line [days]  one line: full suites, their hours, reused passes, queue hours, against the days before
+#        perf-report.sh --cloud [day]  at most 10 lines: did the test runs in Claude cloud pay off that day, and what they cost
 # Why: master tunes MASTER_MACHINE_MAX / MASTER_HEAVY_SLOTS / "Max sessions" from these numbers, not from guesses (Andy 04/12: iTerm froze).
 # Per day: samples, load1 max/avg, minutes cpu_idle<10, minutes memory pressure>=2, max claude, max swap, stalls, diag reports,
 # heavy jobs, sessions opened/queued; then top-5 processes, a load/idle table by claude_count, and "Suggestions:" from simple rules.
 # One sample = one minute at the default interval; minutes = samples x $MASTER_PERF_INTERVAL/60 (default 1).
+skill=${0:A:h}; P=${MASTER_STATE_DIR:-$skill/state}/perf
+# cloud (30/12 cloud-tests): from the events gates.sh writes (gate-cloud, cloud-session, cloud-fallback) and heavy-end
+if [ "$1" = --cloud ]; then
+  day=${2:-$(date +%F)}; [[ $day = <2000->-<->-<-> ]] || { echo "usage: perf-report.sh --cloud [YYYY-MM-DD]"; exit 2; }
+  exec python3 -I - $P $day <<'PY'
+import collections, datetime, gzip, pathlib, sys
+
+P, day = pathlib.Path(sys.argv[1]), sys.argv[2]
+first = (datetime.date.fromisoformat(day) - datetime.timedelta(days=5)).isoformat()
+rows = []
+for f in sorted(P.glob("events-*.log.gz")) + [P / "events.log"]:
+    if not f.exists():
+        continue
+    with (gzip.open if f.suffix == ".gz" else open)(f, "rt", errors="replace") as h:
+        for line in h:
+            x = line.rstrip("\n").split("\t")
+            if len(x) >= 4 and first <= x[0][:10] <= day:
+                rows.append(x[:4])
+
+def kv(detail):
+    return dict(w.split("=", 1) for w in detail.split() if "=" in w)
+
+def secs(detail):
+    w = detail.split()
+    return int(w[0][:-1]) if w and w[0].endswith("s") and w[0][:-1].isdigit() else None
+
+def median(v):
+    v = sorted(v)
+    return v[len(v) // 2] if len(v) % 2 else (v[len(v) // 2 - 1] + v[len(v) // 2]) / 2
+
+def span(v):
+    return "median %.1f min, longest %.1f min" % (median(v) / 60, max(v) / 60) if v else "none"
+
+# (label, long) -> what that command took here on the days before; "long" splits a whole suite from a small one
+before, before_secs, before_all, here, here_red = collections.defaultdict(list), collections.defaultdict(list), [], [], 0
+cloud, fallbacks, sessions = collections.defaultdict(list), [], []
+for ts, event, name, detail in rows:
+    d, k = ts[:10], kv(detail)
+    s = secs(detail)
+    if event == "heavy-end" and k.get("kind") == "suite" and s is not None:
+        total = s + int(k.get("wait", "0") or 0)
+        if d == day:
+            here.append(total)
+            here_red += " exit 0 " not in detail + " "
+        else:
+            before[name, s >= 60].append(total)
+            before_secs[name, s >= 60].append(s)
+            before_all.append(total)
+    elif d != day:
+        continue
+    elif event == "gate-cloud" and s is not None:
+        cloud[k.get("run", "?")].append((name, k.get("kind"), s, int(k.get("wall", s) or s), " exit 0 " not in detail + " "))
+    elif event == "cloud-fallback":
+        fallbacks.append(detail.split("why=", 1)[-1])
+    elif event == "cloud-session":
+        sessions.append((name, k))
+
+suites = {r: [c for c in v if c[1] == "suite"] for r, v in cloud.items()}
+suites = {r: v for r, v in suites.items() if v}
+walls = [max(c[3] for c in v) for v in suites.values()]
+red = sum(any(c[4] for c in v) for v in cloud.values())
+out = ["cloud tests %s: runs cloud %d (%d suite commands), suite runs here %d | red cloud %d, here %d | fallbacks to this Mac %d"
+       % (day, len(cloud), sum(map(len, suites.values())), len(here), red, here_red, len(fallbacks)),
+       "asked->verdict cloud: %s | here: %s" % (span(walls), span(here)),
+       "days before (%s on, full suites on this Mac): %s" % (first, span(before_all))]
+
+# what the same commands would have cost here: only runs whose commands all have a figure from before
+freed, unknown, same = 0, 0, []
+for v in suites.values():
+    total, whole = 0, True
+    for name, _, s, _, _ in v:
+        key = (name, s >= 60)
+        if key in before:
+            freed += median(before_secs[key])
+            total += median(before[key])
+        else:
+            unknown, whole = unknown + 1, False
+    if whole:
+        same.append((max(c[3] for c in v), total))
+if suites:
+    out.append("Mac time freed: %.1f h (estimate: Mac median of the same command before%s)"
+               % (freed / 3600, ", %d command(s) without one" % unknown if unknown else ""))
+
+if sessions:
+    per_run, unread = collections.defaultdict(list), 0
+    parts = collections.Counter()
+    for run, k in sessions:
+        v = [k.get(f, "unknown") for f in ("in", "out", "cache_write", "cache_read")]
+        if all(x.isdigit() for x in v):
+            per_run[run].append(sum(map(int, v)))
+            parts.update(dict(zip(("in", "out", "cache write", "cache read"), map(int, v))))
+        else:
+            unread += 1
+            per_run[run].append(None)
+    known = [sum(v) for v in per_run.values() if None not in v]
+    line = "tokens: per run median %d, highest %d" % (median(known), max(known)) if known else "tokens: per run unknown"
+    line += "; day %d (%s); sessions %d" % (sum(parts.values()), ", ".join("%s %d" % i for i in parts.items()) or "nothing readable",
+                                            len(sessions))
+    out.append(line + (", tokens unknown for %d" % unread if unread else ""))
+    weeks = [w for _, k in sessions for w in k.get("week", "").replace("%", "").split("->") if w.isdigit()]
+    out.append("weekly plan: %s" % ("%s%% at the first run -> %s%% at the last (whole account, not only tests)" % (weeks[0], weeks[-1])
+                                    if weeks else "unknown"))
+if fallbacks:
+    top = collections.Counter(fallbacks).most_common(2)
+    out.append("fallbacks: " + "; ".join("%dx %s" % (n, w[:70]) for w, n in top))
+
+if same:
+    now, mac = median([a for a, _ in same]), median([b for _, b in same])
+    word = "better" if now < 0.8 * mac else "worse" if now > 1.2 * mac else "same"
+    out.append("%s: cloud median %.1f min asked->verdict, the same commands on this Mac before %.1f min"
+               % (word, now / 60, mac / 60))
+elif cloud:
+    out.append("same: nothing to compare the cloud runs with (no earlier figure for these commands)")
+else:
+    out.append("same: no cloud result that day, every test ran on this Mac" if here or fallbacks else "same: no test run that day")
+print("\n".join(out))
+PY
+fi
 line=""; [ "$1" = --line ] && { line=1; shift; }
 n=${1:-1}; [[ $n = <-> ]] || { echo "usage: perf-report.sh [--line] [days=1]"; exit 2; }
-skill=${0:A:h}; P=${MASTER_STATE_DIR:-$skill/state}/perf
 # what the tests cost (perf-trend.awk): this period against the same number of days before; old months come from the .gz files
 trend() {
   local cur=() prev=() i

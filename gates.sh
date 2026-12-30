@@ -5,12 +5,15 @@
 # not run the iOS suite", a done file that "claimed exit 0", 1456 green from a stale DerivedData). The list of required suites was
 # prose in the profile; master only read the done file.
 #
-# usage: gates.sh run <repo> <item> --map <file> [--base B] [--out DIR] [--no-heavy] [--fresh]
+# usage: gates.sh run <repo> <item> --map <file> [--base B] [--out DIR] [--no-heavy] [--no-cloud] [--fresh]
 #        gates.sh verify <receipt> <repo> <hash> --map <file> [--base B]
 # The gate map (path in the profile, "Gate map: <file>"): one rule per line, "<glob><TAB><command>"; "#" starts a comment. A glob
 # matches a changed path (zsh pattern, "*" crosses "/"); "*" alone = every change. Commands run from the repo root.
 # Optional third column "<TAB><deps>": the files / folders (from the repo root, space-separated, no globs) the command reads.
 # A map with at least one third column turns reuse on; a map with none behaves as before (every command runs).
+# Cloud (30/12): a map line "# cloud: <runner>" lets run hand commands to <runner> (contract above cloud_start) while the others
+#   run here; --no-cloud keeps everything here. No verdict for this tree = the command runs here, said in one line. The receipt
+#   marks such a command with "cloud": "<run>"; its pass is not kept for reuse on this machine.
 # Reuse (25/12: 393 test runs in 24 h, many on content that had already passed): a pass on this machine is reused when it is the
 #   same command, the same node version and the same content, at most 7 days old. Content = the deps' tree hashes + every
 #   top-level file except *.md + every lockfile; a row without deps = the whole tree; "-" = never reuse (use it when the result
@@ -36,11 +39,11 @@
 #   <base>...<hash> now. Prints a "reused: …" line per reused pass, then "gates verified <item> @<hash>" or one "FAIL …" line per problem (exit 1).
 # run is called directly, without heavy.sh in front (it stops with exit 2 when it runs under one).
 skill=${0:A:h}
-usage="usage: gates.sh run <repo> <item> --map <file> [--base B] [--out DIR] [--no-heavy] [--fresh] | gates.sh verify <receipt> <repo> <hash> --map <file> [--base B]"
+usage="usage: gates.sh run <repo> <item> --map <file> [--base B] [--out DIR] [--no-heavy] [--no-cloud] [--fresh] | gates.sh verify <receipt> <repo> <hash> --map <file> [--base B]"
 args=("$@")
 cmd=$1; shift 2>/dev/null
 case $cmd in run|verify) ;; *) echo $usage; exit 2 ;; esac
-pos=(); map=""; base=""; out=""; heavy=1; fresh=0
+pos=(); map=""; base=""; out=""; heavy=1; fresh=0; cloud=1
 while [ $# -gt 0 ]; do
   case $1 in
     --map) map=${2:A}; shift 2 ;;
@@ -48,6 +51,7 @@ while [ $# -gt 0 ]; do
     --out) out=${2:A}; shift 2 ;;
     --no-heavy) heavy=0; shift ;;
     --fresh) fresh=1; shift ;;
+    --no-cloud) cloud=0; shift ;;
     -*) echo $usage; exit 2 ;;
     *) pos+=($1); shift ;;
   esac
@@ -345,6 +349,116 @@ for folder, command in missing.items():
 PY
 }
 
+# one command here (through heavy.sh), its row in $rows, its pass kept for reuse. Call reusable "$1" first: it sets key.
+run_one() {
+  local c=$1
+  d=$(perf_describe "$c"); short=${${d#*$'\t'}//[^A-Za-z0-9._-]/-}; short=${short[1,40]:-job}
+  log=$(new_log $short); names=""; (( n_cmd += 1 ))
+  t0=$(date +%s); l0=$(load1)
+  if [ $heavy = 1 ]; then (cd $repo && MASTER_ITEM=$item $skill/heavy.sh zsh -c "$c") >${log:-/dev/null} 2>&1; else (cd $repo && zsh -c "$c") >${log:-/dev/null} 2>&1; fi
+  rc=$?
+  secs=$(( $(date +%s) - t0 )); l1=$(load1)
+  if [ -n "$log" ] && [ $(wc -c < $log) -gt 5242880 ]; then
+    { (umask 077; tail -c 5242880 $log > $log.tail) && mv -f $log.tail $log; } 2>/dev/null || rm -f $log.tail
+  fi
+  if [ $rc -ne 0 ] && [ -n "$log" ]; then
+    names=$tmpd/$n_cmd
+    report+=$'\n'"  red: $c"$'\n'"$(failures $log $names)"
+    again=""; [ -s $names ] && again=$(cd $repo && MASTER_ITEM=$item alone "$c" $names $log $heavy)
+    [ -n "$again" ] && report+=$'\n'"  the failing tests again, alone:"$'\n'"$again"
+    report+=$'\n'"  log, last 60 lines: tail -n 60 $log"
+  elif [ $rc -ne 0 ]; then report+=$'\n'"  red: $c (no log could be written)"
+  fi
+  printf '%s\t%s\t\t\t%s\t%s\t%s\t%s\t%s\n' $rc $secs "$l0" "$l1" "${log#$logroot/}" "$names" "$c" >> $rows
+  # a command that moved HEAD or changed the tree: nothing from here on is reused or kept
+  { dirty || [ "$(git -C $repo rev-parse HEAD)" != $head ]; } && keep=0
+  if [ $rc -ne 0 ]; then
+    rc_all=1; [ -z "$failed" ] && failed="$c exit $rc"
+    [ -n "$key" ] && rm -f $cache/$key
+  elif (( keep )) && [ -n "$key" ]; then
+    { printf '%s\t%s\t%s\t%s\t%s\n' $(date +%s) "$(date '+%F %H:%M')" $item ${head:0:8} $secs > $cache/.$key.$$ &&
+      mv -f $cache/.$key.$$ $cache/$key; } 2>/dev/null
+  fi
+}
+# A map line "# cloud: <runner>" (a path in the repo) lets commands run elsewhere. The runner:
+#   <runner> --covers <file of commands>                      prints those of them it would run (nothing = not worth it)
+#   <runner> <head> --commands <file> --out <result.json>     writes {"run", "tree", "commands": [{"command", "exit",
+#                                                             "seconds", "failed": [names]}]}: only full verdicts
+#                                                             Optional, for perf-report.sh --cloud: "wall" (s, asked to
+#                                                             verdict), "week" ("23%->24%"), "sessions": [{"id", "model",
+#                                                             "in", "out", "cache_write", "cache_read"}]
+# Its exit code is not trusted: a command counts only with a verdict for this tree. Anything else runs here.
+cloud_start() {
+  covered=(); cpid=""; cloud_note=""
+  (( cloud )) || return 0
+  local runner c todo=()
+  runner=$(sed -n 's/^# cloud:[[:space:]]*//p' $map | head -n 1)
+  [ -n "$runner" ] || return 0
+  if [[ $runner == /* || $runner == *..* || ! -x $repo/$runner ]]; then
+    cloud_note="cloud runner $runner is not an executable file in the repo: all commands run here"; echo $cloud_note; return 0
+  fi
+  for c in ${(f)cmds}; do reusable "$c" || todo+=("$c"); done
+  (( ${#todo} )) || return 0
+  print -rl -- "${todo[@]}" > $tmpd/needed
+  for c in ${(f)"$(cd $repo && ./$runner --covers $tmpd/needed 2>$tmpd/cloud.out)"}; do
+    (( ${todo[(Ie)$c]} )) && covered+=("$c")
+  done
+  (( ${#covered} )) || return 0
+  print -rl -- "${covered[@]}" > $tmpd/covered
+  (cd $repo && MASTER_ITEM=$item exec ./$runner $head --commands $tmpd/covered --out $tmpd/cloud.json) >$tmpd/cloud.out 2>&1 &
+  cpid=$!
+  trap 'kill $cpid 2>/dev/null; exit 130' INT TERM
+}
+# what each cloud session of the run cost, from its own usage record; a number the runner could not read is "unknown"
+cloud_log() {
+  local line
+  [ -f $tmpd/cloud.json ] || return 0
+  for line in ${(f)"$(python3 -I - $tmpd/cloud.json 2>/dev/null <<'PY'
+import json, re, sys
+def word(x):
+    return re.sub(r"[^A-Za-z0-9._%>-]", "", str(x))[:80] or "unknown"
+r = json.load(open(sys.argv[1], encoding="utf-8"))
+for s in r.get("sessions", []):
+    print(word(r.get("run")) + "\t" + " ".join(f"{k}={word(s.get(k, 'unknown'))}" for k in ("id", "model", "in", "out", "cache_write", "cache_read"))
+          + f" week={word(r.get('week', 'unknown'))}")
+PY
+  )"}; do
+    perf_event cloud-session "${line%%$'\t'*}" "${line#*$'\t'} project=$project item=$item commit=${head:0:8}"
+  done
+}
+# the row of one command from the runner's result; fails when the result holds no verdict for it on this tree
+cloud_row() {
+  local c=$1 got run
+  names=$tmpd/$(( n_cmd + 1 ))
+  got=$(python3 -I - $tmpd/cloud.json $tree "$c" $names 2>/dev/null <<'PY'
+import json, sys
+path, tree, command, names = sys.argv[1:5]
+result = json.load(open(path, encoding="utf-8"))
+if result["tree"] != tree:
+    sys.exit(1)
+rows = [r for r in result["commands"] if r["command"] == command]
+if len(rows) != 1 or type(rows[0]["exit"]) is not int:
+    sys.exit(1)
+failed = [" ".join(str(n).split())[:300] for n in rows[0].get("failed", [])][:50]
+if failed:
+    open(names, "w", encoding="utf-8").write("".join(n + "\n" for n in failed))
+run = "".join(ch for ch in str(result.get("run", "")) if ch.isalnum() or ch in "-_.") or "?"
+print(rows[0]["exit"], int(rows[0].get("seconds", 0)), run, int(result.get("wall", 0)))
+PY
+  ) || return 1
+  read -r rc secs run wall <<< "$got"
+  (( n_cmd += 1 )); [ -f $names ] || names=""
+  printf '%s\t%s\t\t%s\t\t\t\t%s\t%s\n' $rc $secs $run "$names" "$c" >> $rows
+  d=$(perf_describe "$c"); perf_event gate-cloud "${d#*$'\t'}" "${secs}s exit $rc project=$project item=$item kind=${d%%$'\t'*} run=$run wall=$wall commit=${head:0:8}"
+  if [ $rc -ne 0 ]; then
+    rc_all=1; [ -z "$failed" ] && failed="$c exit $rc"
+    report+=$'\n'"  red (cloud run $run): $c"
+    [ -n "$names" ] && report+=$'\n'"$(head -n 20 $names | sed 's/^/    /')"
+    reusable "$c"; [ -n "$key" ] && rm -f $cache/$key
+  fi
+  return 0
+}
+
 if [ $cmd = run ]; then
   [ ${#pos} -eq 2 ] || { echo $usage; exit 2; }
   repo=${pos[1]:A}; item=${pos[2]}; out=${out:-$repo}
@@ -363,7 +477,7 @@ if [ $cmd = run ]; then
   keep=1; git -C $repo ls-files -v 2>/dev/null | grep -q '^[a-zS]' && keep=0
   logroot=${MASTER_STATE_DIR:-$skill/state}/gates-logs
   rm -f $logroot/*/*.log(N.mh+168) 2>/dev/null; rmdir $logroot/*(N/) 2>/dev/null
-  rows=$(mktemp); rc_all=0; failed=""; reused_n=0; report=""; tmpd=$(mktemp -d); n_cmd=0
+  rows=$(mktemp); rc_all=0; failed=""; reused_n=0; report=""; tmpd=$(mktemp -d); n_cmd=0; lost=()
   # preflight: a suite that cannot run for want of node_modules stops the whole run now, not after the suites before it
   for c in ${(f)cmds}; do reusable "$c" || printf '%s\t%s\n' "$c" "$(deps_of "$c")" >> $tmpd/todo; done
   if [ -f $tmpd/todo ]; then
@@ -373,49 +487,42 @@ if [ $cmd = run ]; then
       echo "gates FAIL $item: node_modules missing; no command was run"; print -r -- "$lacking"; exit 1
     fi
   fi
+  cloud_start
+  later=()
   for c in ${(f)cmds}; do
     if reusable "$c"; then
-      printf '0\t0\treused from %s @%s, %s\t\t\t\t\t%s\n' "$from" "$fhead" "$at" "$c" >> $rows
+      printf '0\t0\treused from %s @%s, %s\t\t\t\t\t\t%s\n' "$from" "$fhead" "$at" "$c" >> $rows
       (( reused_n += 1 ))
       d=$(perf_describe "$c"); perf_event gate-reused "${d#*$'\t'}" "${secs}s project=$project item=$item kind=${d%%$'\t'*}"
       continue
     fi
-    d=$(perf_describe "$c"); short=${${d#*$'\t'}//[^A-Za-z0-9._-]/-}; short=${short[1,40]:-job}
-    log=$(new_log $short); names=""; (( n_cmd += 1 ))
-    t0=$(date +%s); l0=$(load1)
-    if [ $heavy = 1 ]; then (cd $repo && MASTER_ITEM=$item $skill/heavy.sh zsh -c "$c") >${log:-/dev/null} 2>&1; else (cd $repo && zsh -c "$c") >${log:-/dev/null} 2>&1; fi
-    rc=$?
-    secs=$(( $(date +%s) - t0 )); l1=$(load1)
-    if [ -n "$log" ] && [ $(wc -c < $log) -gt 5242880 ]; then
-      { (umask 077; tail -c 5242880 $log > $log.tail) && mv -f $log.tail $log; } 2>/dev/null || rm -f $log.tail
-    fi
-    if [ $rc -ne 0 ] && [ -n "$log" ]; then
-      names=$tmpd/$n_cmd
-      report+=$'\n'"  red: $c"$'\n'"$(failures $log $names)"
-      again=""; [ -s $names ] && again=$(cd $repo && MASTER_ITEM=$item alone "$c" $names $log $heavy)
-      [ -n "$again" ] && report+=$'\n'"  the failing tests again, alone:"$'\n'"$again"
-      report+=$'\n'"  log, last 60 lines: tail -n 60 $log"
-    elif [ $rc -ne 0 ]; then report+=$'\n'"  red: $c (no log could be written)"
-    fi
-    printf '%s\t%s\t\t%s\t%s\t%s\t%s\t%s\n' $rc $secs "$l0" "$l1" "${log#$logroot/}" "$names" "$c" >> $rows
-    # a command that moved HEAD or changed the tree: nothing from here on is reused or kept
-    { dirty || [ "$(git -C $repo rev-parse HEAD)" != $head ]; } && keep=0
-    if [ $rc -ne 0 ]; then
-      rc_all=1; [ -z "$failed" ] && failed="$c exit $rc"
-      [ -n "$key" ] && rm -f $cache/$key
-    elif (( keep )) && [ -n "$key" ]; then
-      { printf '%s\t%s\t%s\t%s\t%s\n' $(date +%s) "$(date '+%F %H:%M')" $item ${head:0:8} $secs > $cache/.$key.$$ &&
-        mv -f $cache/.$key.$$ $cache/$key; } 2>/dev/null
-    fi
+    if (( ${covered[(Ie)$c]} )); then later+=("$c"); continue; fi
+    run_one "$c"
   done
+  # the runner was at work while the commands above ran here; what it has no verdict for runs here too
+  if (( ${#later} )); then
+    wait $cpid 2>/dev/null; cpid=""; trap - INT TERM
+    cloud_log
+    lost=()
+    for c in "${later[@]}"; do cloud_row "$c" || lost+=("$c"); done
+    if (( ${#lost} )); then
+      why=$(grep -v '^[[:space:]]*$' $tmpd/cloud.out 2>/dev/null | tail -n 1)
+      cloud_note="cloud gave no answer for ${#lost} command(s) (${why[1,160]:-no output}): run here"
+      echo $cloud_note
+      perf_event cloud-fallback "$item" "n=${#lost} project=$project commit=${head:0:8} why=${why[1,160]:-no output}"
+      for c in "${lost[@]}"; do reusable "$c"; run_one "$c"; done
+    fi
+  fi
   mkdir -p $out
   GATES_REPO=$repo python3 -I - "$out/$item.gates.json" "$item" "$head" "$tree" "$base" "$map" "$rows" <<'EOF' || exit 2
 import json, os, sys, time
 path, item, head, tree, base, gmap, rows = sys.argv[1:8]
 cmds = []
 for line in open(rows).read().splitlines():
-    rc, secs, reused, l0, l1, log, names, command = line.split("\t", 7)
+    rc, secs, reused, cloud, l0, l1, log, names, command = line.split("\t", 8)
     extra = {"reused": reused} if reused else {}
+    if cloud:
+        extra["cloud"] = cloud
     for key, v in (("load_start", l0), ("load_end", l1)):
         if v:
             extra[key] = float(v.replace(",", "."))
@@ -443,6 +550,7 @@ EOF
   rm -rf $rows ${tmpd:?}
   n=$(echo -n "$cmds" | grep -c .)
   note=""; (( reused_n )) && note=", $reused_n reused"
+  (( ${#later} - ${#lost} > 0 )) && note+=", $(( ${#later} - ${#lost} )) in the cloud"
   [ $rc_all = 0 ] && { echo "gates ok $item @${head:0:8} ($n commands$note) → $out/$item.gates.json"; exit 0; }
   echo "gates FAIL $item: $failed → $out/$item.gates.json"
   [ -n "$report" ] && print -r -- "${report#$'\n'}"
