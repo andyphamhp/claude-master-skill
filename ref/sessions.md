@@ -143,6 +143,9 @@ prints one line of it.
   commands (`MASTER_CLOUD_WAIT`).
 - Only the full gate run of a head that lands goes there. Related tests and retries stay local.
 - Never on the cloud: code still being written, deploys, keys, customer data.
+- **A tool that opens sessions elsewhere closes them itself** (30/12: 105 finished ones filled Andy's sidebar): deleted at the end
+  of the run, also a failed or stopped one. `<runner> --open` prints how many of its ended runs are still open; unless it answers
+  `0`, `gates.sh` sends nothing there and says so, and `tidy.sh` reports the number.
 - Report: `perf-report.sh --cloud [day]` (runs, times against this Mac, tokens per run, weekly plan, better / same / worse);
   watch.sh raises `DAILY <date>` at 21:00 (ref/watch.md §DAILY).
 
@@ -162,7 +165,8 @@ A collision that happens anyway: stop the later session, tell Andy, record it on
 ## §close — closing sessions, sweeping, worktrees
 - An item in its own worktree, from the main checkout: `~/.claude/skills/master/item-close.sh <item> <master id>`. In order:
   close-session.sh; remove the profile's `Worktree links`, each only when it is a symlink (never by hand); fast-forward to
-  origin's main when the tree is clean and its HEAD is already in it; worktree-done.sh. It deletes nothing else and prints one
+  origin's main when the tree is clean and its HEAD is already in it; worktree-done.sh; `tidy.sh --item` (its merged local branch,
+  the servers its sessions left). It deletes nothing else and prints one
   line for each step that did not go through. The single steps below are for other sessions.
 - A screen or iTerm session: `~/.claude/skills/master/close-session.sh <name>` (sends `/exit`, waits; a screen that will not exit is
   quit, an iTerm one is left and Andy told).

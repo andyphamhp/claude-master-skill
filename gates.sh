@@ -427,6 +427,9 @@ run_one() {
   fi
 }
 # A map line "# cloud: <runner>" (a path in the repo) lets commands run elsewhere. The runner:
+#   <runner> --open                                           prints how many sessions of its ENDED runs are still open there.
+#                                                             A runner closes (deletes) what it opened, also after a failed
+#                                                             run (30/12: 105 stayed in Andy's sidebar). Not "0" = no new ones
 #   <runner> --covers <file of commands>                      prints those of them it would run (nothing = not worth it)
 #   <runner> <head> --commands <file> --out <result.json>     writes {"run", "tree", "commands": [{"command", "exit",
 #                                                             "seconds", "failed": [names]}]}: only full verdicts
@@ -436,12 +439,12 @@ run_one() {
 # Its exit code is not trusted: a command counts only with a verdict for this tree. Anything else runs here.
 # The runner gets MASTER_CLOUD_PARENT (this pid: it must end itself when this process is gone) and MASTER_CLOUD_TURN (a
 #   file: it starts nothing heavy on this Mac before the file exists, so one run holds one heavy slot at a time).
-# Time limits, then the commands run here: MASTER_CLOUD_COVERS_WAIT (s, 60) for --covers; MASTER_CLOUD_WAIT (s, 1800) for
+# Time limits, then the commands run here: MASTER_CLOUD_COVERS_WAIT (s, 60) for --open and --covers; MASTER_CLOUD_WAIT (s, 1800) for
 #   the answer, counted from when the local commands are done.
 cloud_start() {
   covered=(); cpid=""; cloud_note=""
   (( cloud )) || return 0
-  local runner c todo=()
+  local runner c left todo=()
   runner=$(cloud_runner)
   [ -n "$runner" ] || return 0
   if [[ $runner == /* || $runner == *..* || ! -x $repo/$runner ]]; then
@@ -454,6 +457,11 @@ cloud_start() {
     (( ${todo[(Ie)$c]} )) && covered+=("$c")
   done
   (( ${#covered} )) || return 0
+  left=$(cd $repo && timeout -k 5 ${MASTER_CLOUD_COVERS_WAIT:-60} ./$runner --open 2>/dev/null) || left=""
+  if [ "$left" != 0 ]; then
+    covered=(); [[ $left == <-> ]] && left="$left session(s) of ended runs still open" || left="it does not say what it left open"
+    cloud_note="cloud runner $runner --open: $left: all commands run here"; echo $cloud_note; return 0
+  fi
   print -rl -- "${covered[@]}" > $tmpd/covered
   # no trap here: zsh would hold it until the command in front ends. The runner watches this pid and ends itself.
   (cd $repo && MASTER_ITEM=$item MASTER_CLOUD_PARENT=$$ MASTER_CLOUD_TURN=$tmpd/turn exec ./$runner $head --commands $tmpd/covered --out $tmpd/cloud.json) >$tmpd/cloud.out 2>&1 &

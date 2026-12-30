@@ -291,7 +291,8 @@ Details and mechanics: ref/sessions.md (open-session.sh and heavy.sh print a poi
   to main, removes it only when nothing would be lost; `kept …` / a printed line → copy out what matters or name it in the digest;
   no worktree of its own → `close-session.sh <name>`), then start the top Queued row. Every master turn ends with no idle session of its own:
   `close-session.sh --sweep --master <master>` and a look at `screen -ls` / `ListAgents`. Sessions of other projects or Andy's own
-  tabs: never close them; name the idle ones to Andy in one line.
+  tabs: never close them; name the idle ones to Andy in one line. What closed work leaves on the Mac: item-close.sh and `tidy.sh`
+  (event `TIDY`, ref/watch.md §TIDY) clean it, never `rm` by hand.
 - **No report?** While a session is in flight, check every 20–30 min (not more): new commits carrying its ledger id, a new
   `.done.md`, `ListAgents`. Long silence → message it "status?"; gone without a report → tell Andy it stalled. Never predict a
   running session's result, never call it "blocked" before it tried, and relay failed external calls with their exact error text.

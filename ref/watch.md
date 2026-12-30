@@ -94,6 +94,17 @@ and critical block in `open-session.sh`, the `heavy.sh` slots, the orphan-proces
 (never a group). Send it also when the day had no run. Add the day's row to the project's log (docs/perf/cloud-tests-log.md) from
 the same lines. One event per day; a day missed while no watch ran comes at the next start.
 
+## §TIDY
+
+`TIDY <date>` (once a day from 08:00) or `TIDY disk <n> GB free` (under `MASTER_TIDY_FREE_GB`, default 30): run, one after the other,
+1. `~/.claude/skills/master/tidy.sh <master> --repo <repo>`: the report, one line per kind of leftover. Read it.
+2. the same with `--do`: removes only what the report calls "may go", each in `state/tidy.log` (what, size, why it was safe).
+Only this project: other projects' folders, sessions and processes are a count, or one line of GB when the disk is short, and stay.
+"owner unknown", "look by hand", simulators, sessions without their folder: look at them, close your own (close-session.sh), name
+the rest to Andy in one line. Branches on origin are Andy's word. "not checked" = nothing of that kind was removed: read the reason.
+Remote sessions left open → the runner's own cleaning (ref/sessions.md §cloud), never by hand one by one.
+What may go, exactly: the top of `tidy.py`.
+
 ## §TIMEOUT
 `TIMEOUT`: the watch ran `--max-hours` (default 12) without an event. Do the heartbeat work and start it again if anything is
 still in flight or queued.

@@ -60,8 +60,10 @@
 #                      $MASTER_HEAVY_STUCK_MIN (20) minutes and the holders use under $MASTER_HEAVY_IDLE_CPU (10) % CPU: once per stall
 #   DAILY <date>: the day's cloud-test report is due (21:00, also when nothing ran; a missed one comes at the next start, once;
 #     not by --rebaseline), only for a repo whose gate map has a "# cloud:" line
+#   TIDY <date> | TIDY disk <n> GB free                tidy.sh is due: once a day from 08:00 (not on the first day), and at once when the
+#                      free space falls under $MASTER_TIDY_FREE_GB (30), once per crossing like DISK; not by --rebaseline
 #   TICK / TIMEOUT
-# In the loop (not --once / --rebaseline), a wake with a rare event (NOT STARTED, PROMPT, SWEPT, CHANNEL-ERROR, METRICS, DISK, HEAVY-STUCK, DAILY, TIMEOUT) ends with one
+# In the loop (not --once / --rebaseline), a wake with a rare event (NOT STARTED, PROMPT, SWEPT, CHANNEL-ERROR, METRICS, DISK, HEAVY-STUCK, DAILY, TIDY, TIMEOUT) ends with one
 # more line, "see ~/.claude/skills/master/ref/watch.md §<EVENT> …": what to do for it lives there, not in SKILL.md.
 # Refuses a second watch for the same master: "ALREADY <pid>", exit 1. A pid file left by a dead watch (older than the last boot,
 # pid now another program, or a watch whose parent died: ppid 1, which is killed) never blocks a new one.
@@ -266,6 +268,18 @@ daily() {
   REPLY="DAILY $due"
 }
 
+# $1 = free KB. The day's TIDY, or the disk's; a disk one counts for the day too
+tidy_due() {
+  local now=${MASTER_WATCH_NOW:-$(date '+%F %H')} min=$(( ${MASTER_TIDY_FREE_GB:-30} * 1048576 )) dk=$st/tidy-disk dy=$st/tidy-day
+  local day=${now% *}
+  [ -f $dy ] || echo $day > $dy
+  if [[ $1 == <-> ]] && (( $1 < min )); then
+    [ "$(cat $dk 2>/dev/null)" = low ] || { echo low > $dk; echo $day > $dy; REPLY="TIDY disk $(( $1 / 1048576 )) GB free"; return 0; }
+  elif [[ $1 == <-> ]] && (( $1 >= min + 2097152 )); then echo ok > $dk; fi
+  (( 10#${now#* } >= 8 )) && [ "$(<$dy)" != $day ] || return 1
+  echo $day > $dy; REPLY="TIDY $day"
+}
+
 check() {
   local out=() p r k old new ref h line f n subjects shown
   [ $rebase = 0 ] && daily && out+=($REPLY)
@@ -366,6 +380,7 @@ check() {
   if [ -n "$mn" ] && [ ${mn%% *} -lt $min ]; then
     [ "$(cat $dk 2>/dev/null)" = low ] || out+=("DISK $(( ${mn%% *} / 1048576 )) GB free on ${mn#* }"); echo low > $dk
   elif [ -n "$mn" ] && [ ${mn%% *} -ge $(( min + 2097152 )) ]; then echo ok > $dk; fi
+  [ $rebase = 0 ] && tidy_due ${mn%% *} && out+=("$REPLY")
   heavy_stuck && out+=("$REPLY")
   [ ${#out} -gt 0 ] && printf '%s\n' "${out[@]}"
   return $(( ${#out} == 0 ))
@@ -393,7 +408,7 @@ channel() {
 # print a wake's lines; a rare event adds the pointer to its section of ref/watch.md
 emit() {
   print -r -- "$1"
-  local evs=(${(u)${(f)"$(print -r -- "$1" | awk '$1 ~ /^(PROMPT|SWEPT|CHANNEL-ERROR|METRICS|DISK|TIMEOUT|HEAVY-STUCK|DAILY)$/ {print "§" $1} $1 == "NOT" && $2 == "STARTED" {print "§NOT-STARTED"}')"}})
+  local evs=(${(u)${(f)"$(print -r -- "$1" | awk '$1 ~ /^(PROMPT|SWEPT|CHANNEL-ERROR|METRICS|DISK|TIMEOUT|HEAVY-STUCK|DAILY|TIDY)$/ {print "§" $1} $1 == "NOT" && $2 == "STARTED" {print "§NOT-STARTED"}')"}})
   [ ${#evs} -gt 0 ] && echo "see ${MASTER_SKILL_REF:-~/.claude/skills/master/ref}/watch.md ${(j: :)evs}"
   return 0
 }

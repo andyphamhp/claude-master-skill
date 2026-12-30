@@ -46,6 +46,10 @@ cleanup_run() {
 trap 'cleanup_run; rm -rf $tmp' EXIT
 export MASTER_CLAUDE_BIN=/usr/bin/false
 export MASTER_STATE_DIR=$tmp MASTER_NO_ORPHANS=1
+# tidy.sh: every folder it reads is an empty fake one, and the real disk (often under 30 GB) raises no TIDY in the other watch tests
+mkdir -p $tmp/tidy/{scratch,projects,sessions,memory}
+export MASTER_TIDY_SCRATCH=$tmp/tidy/scratch MASTER_TIDY_PROJECTS=$tmp/tidy/projects MASTER_TIDY_SESSIONS=$tmp/tidy/sessions MASTER_TIDY_MEMORY=$tmp/tidy/memory MASTER_TIDY_FREE_GB=0 MASTER_TIDY_ITEM_MIN_S=0
+print -r -- "{\"pid\":$$,\"sessionId\":\"probe\",\"cwd\":\"/\",\"name\":\"someone\"}" > $tmp/tidy/sessions/someone.json
 export MASTER_NO_TERMINAL_SWEEP=1   # never close real Terminal windows from a test
 export MASTER_WATCH_CLAUDE_RE='run\.sh'   # watch.sh: the test run stands in for the claude that owns a watch
 export MASTER_CLAUDE_MATCH=zsh   # on-compact.sh wants a claude pid; here the test shell stands in for it
@@ -256,6 +260,21 @@ printf 'x\n' > $dw/r/.claude/master/gate-map.tsv
 dy "2027-01-02 21"; check "watch daily: a repo without cloud tests is silent" '[[ $out != *DAILY* ]]'
 check "watch daily: its section in ref/watch.md" 'grep -q "^## §DAILY" $skill/ref/watch.md && grep -q "HEAVY-STUCK|DAILY" $skill/watch.sh'
 rm -rf $dw
+
+# watch.sh TIDY (Andy 30/12 22:13 "thêm bước dọn dẹp"): once a day from 08:00, and at once when the disk is short
+yw=$(mktemp -d); git init -q $yw/r
+ty() { out=$(MASTER_STATE_DIR=$yw/state MASTER_WATCH_NOW="$1" MASTER_DISK_MIN_GB=0 MASTER_TIDY_FREE_GB=${yf:-0} $skill/watch.sh ${ym:-probe-tidyw} --repo $yw/r ${2:---once} 2>&1); }
+ty "2026-12-30 14"; check "watch tidy: the first day says nothing" '[ -z "$out" ]'
+ty "2026-12-31 07"; check "watch tidy: not before 08:00" '[ -z "$out" ]'
+ty "2026-12-31 08" --rebaseline; check "watch tidy: --rebaseline does not take it" '[[ $out != *TIDY* ]]'
+ty "2026-12-31 08"; check "watch tidy: once a day" '[ "$out" = "TIDY 2026-12-31" ]'
+ty "2026-12-31 20"; check "watch tidy: not twice a day" '[ -z "$out" ]'
+ym=probe-tidyw2 ty "2026-12-31 20"; ym=probe-tidyw2 ty "2027-01-01 09"; check "watch tidy: each master has its own day" '[ "$out" = "TIDY 2027-01-01" ]'
+yf=100000000 ty "2026-12-31 21"; check "watch tidy: disk short → at once" '[[ $out == "TIDY disk "<->" GB free" ]]'
+yf=100000000 ty "2026-12-31 22"; check "watch tidy: disk once per crossing" '[ -z "$out" ]'
+ty "2026-12-31 22"; yf=100000000 ty "2026-12-31 23"; check "watch tidy: enough again, then short again → again" '[[ $out == "TIDY disk "* ]]'
+check "watch tidy: a rare event with its section" 'grep -q "DAILY|TIDY)" $skill/watch.sh && grep -q "^## §TIDY" $skill/ref/watch.md'
+rm -rf $yw
 
 # perf-report.sh --cloud (30/12 cloud-tests): a day with cloud runs, one with only fallbacks, one without cloud, an empty one
 cr=$(mktemp -d); mkdir -p $cr/perf
@@ -835,6 +854,7 @@ git -C $cr init -q -b main; cg() { git -C $cr add -A; git -C $cr -c user.email=t
 mkdir -p $cr/tools; cat > $cr/tools/cloud.sh <<EOF
 #!/bin/zsh
 mode=\$(cat $cmode)
+if [ \$1 = --open ]; then case \$mode in leftopen) echo 105 ;; noopen) ;; openfail) echo 0; exit 1 ;; *) echo 0 ;; esac; exit 0; fi
 if [ \$1 = --covers ]; then [ \$mode = coverhang ] && exec sleep 30; grep big \$2; exit 0; fi
 tree=\$(git rev-parse 'HEAD^{tree}'); n=0; rc=0; names='[]'; run_id=r1
 case \$mode in
@@ -871,6 +891,9 @@ printf '# cloud: tools/cloud.sh\n*\t%s\n*\t%s\n' $c1 $c3 > $cm
 cl_run turn; check "cloud: the runner's turn for heavy work comes after the commands here" '[ $rc = 0 ] && ran_here "small turn " && grep -Eq "^parent [0-9]+$" $cb/env'
 t0=$(date +%s); MASTER_CLOUD_WAIT=2 cl_run hang; check "cloud: a runner that does not answer in time is stopped, the command runs here" '[ $rc = 0 ] && ran_here "small big1 " && [[ $out == *"gave no answer in 2s: stopped"* ]] && (( $(date +%s) - t0 < 25 ))'
 t0=$(date +%s); MASTER_CLOUD_COVERS_WAIT=1 cl_run coverhang; check "cloud: a hanging --covers is stopped, all runs here" '[ $rc = 0 ] && ran_here "big1 small " && (( $(date +%s) - t0 < 25 ))'
+for mo in leftopen noopen openfail; do   # 30/12: 105 finished sessions stayed in Andy's sidebar
+  cl_run $mo; check "cloud: $mo (sessions left open, or it cannot say) → nothing goes there, said" '[ $rc = 0 ] && ran_here "big1 small " && [[ $out == *"--open"*"all commands run here"* ]]'
+done
 cl_run badjson; check "cloud: a broken result file does not count" '[ $rc = 0 ] && ran_here "small big1 "'
 printf '# cloud: tools/cloud.sh\n*\t%s\n*\t%s\n*\t%s\n' $c1 $c2 $c3 > $cm
 cl_run ok --no-cloud; check "cloud: --no-cloud keeps everything here" '[ $rc = 0 ] && ran_here "big1 big2 small "'
@@ -1442,9 +1465,17 @@ rm -rf $ps_
 # worktree-done.sh: the cloud-tests start folder is skipped by name, landed and clean or not
 kf=$(mktemp -d); kf=${kf:A}; git -C $kf init -q -b main repo; git -C $kf/repo -c user.name=t -c user.email=t@t commit -q --allow-empty -m a
 git -C $kf/repo worktree add -q --detach $kf/schuco-cloud-tests/folder; git -C $kf/repo worktree add -q --detach $kf/other
+git -C $kf/repo worktree add -q $kf/schuco-keep/w -b keep-w 2>/dev/null
+check "worktree-done: a folder set aside to keep (*-keep) is never removed" '$skill/worktree-done.sh $kf/schuco-keep/w | grep -q "^kept .*/w: kept for good"'
 check "worktree-done keeps the cloud-tests start folder" '$skill/worktree-done.sh $kf/schuco-cloud-tests/folder | grep -q "^kept .*/folder: kept for good"'
 MASTER_WT_MIN_AGE_H=0 $skill/worktree-done.sh --sweep $kf/repo >/dev/null
 check "worktree-done --sweep keeps the cloud-tests start folder" '[ -d $kf/schuco-cloud-tests/folder ]'
+mkdir $kf/bin; printf '#!/bin/sh\nexit 1\n' > $kf/bin/lsof; chmod +x $kf/bin/lsof
+check "worktree-done: lsof does not work → kept" 'PATH=$kf/bin:$PATH $skill/worktree-done.sh $kf/other | grep -q "^kept .*lsof"'
+rm $kf/bin/lsof; printf '#!/bin/sh\ncase "$*" in *" status "*) exit 128;; esac\nexec %s "$@"\n' $(whence -p git) > $kf/bin/git; chmod +x $kf/bin/git
+check "worktree-done: git status does not work → kept" 'PATH=$kf/bin:$PATH $skill/worktree-done.sh $kf/other | grep -q "^kept .*git status"'
+git -C $kf/repo worktree add -q --detach $kf/zoo-keep
+check "worktree-done: an item whose own name ends in -keep goes" '$skill/worktree-done.sh $kf/zoo-keep | grep -q "^removed "'
 check "worktree-done removes another landed clean worktree" '$skill/worktree-done.sh $kf/other | grep -q "^removed "'
 rm -rf $kf
 
@@ -1935,9 +1966,16 @@ rm ${iw:?}/tools/.venv; mkdir $iw/tools/.venv; echo real > $iw/tools/.venv/f
 out=$(icl item-a probe-master); rc=$?
 check "item-close: a link that is a real folder is said" '[[ $out == *"tools/.venv is not a link"* ]]'
 check "item-close: links removed, fast-forwarded, worktree removed, the main checkout's own kept" '[ $rc = 0 ] && [[ $out == *"removed $iw"* ]] && [ ! -e $iw ] && [ -f $ir/tools/work/keep ] && [ -d $ir/tools/.venv ]'
+check "item-close: the item's own merged branch goes with it, logged" '! git -C $ir branch --list "andy-*-item-a" | grep -q . && grep -q "	branch	andy-.*-item-a	" $tmp/tidy.log'
 iop item-b sonnet docs/briefs/a.md probe-master >/dev/null; iwb=$id_/repo-wt/item-b
 echo dirty >> $iwb/tools/t
-out=$(icl item-b probe-master); rc=$?; check "item-close: a changed worktree is kept" '[ $rc = 3 ] && [[ $out == *"kept $iwb"* ]] && [ -d $iwb ]'
+out=$(icl item-b probe-master); rc=$?; check "item-close: a changed worktree is kept, its branch too" '[ $rc = 3 ] && git -C $ir branch --list "andy-*-item-b" | grep -q . && [[ $out == *"kept $iwb"* ]] && [ -d $iwb ]'
+# its session left a server that works in the worktree: stopped first, so the worktree can go
+iop item-e sonnet docs/briefs/a.md probe-master >/dev/null; iwe=$id_/repo-wt/item-e; ie=$MASTER_TIDY_PROJECTS/${iwe//[^A-Za-z0-9]/-}; mkdir -p $ie
+print -r -- "{\"type\":\"user\",\"cwd\":\"$iwe\"}" > $ie/00000000-0000-4000-8000-$(printf %010d $$)e1.jsonl
+(cd $iwe && CLAUDE_CODE_SESSION_ID=00000000-0000-4000-8000-$(printf %010d $$)e1 CLAUDE_PID=999999 zsh -c "exec -a 'node vite dev probe-ice-$$' node -e 'setTimeout(()=>{},60000)'" & echo $! > $id_/pid-e); sleep 1
+out=$(icl item-e probe-master); rc=$?; check "item-close: the item's own server is stopped before the worktree goes" '[ $rc = 0 ] && [ ! -e $iwe ] && ! kill -0 $(cat $id_/pid-e) 2>/dev/null'
+kill $(cat $id_/pid-e) 2>/dev/null
 printf '#!/bin/zsh\nprint -r -- "$1 (pid 1) did not exit"; exit 1\n' > $stub/close-item
 iop item-c sonnet docs/briefs/a.md probe-master >/dev/null; iwc=$id_/repo-wt/item-c
 out=$(icl item-c probe-master); rc=$?; check "item-close: a session that did not exit → nothing removed" '[ $rc = 1 ] && [ -L $iwc/tools/work ]'
@@ -2337,6 +2375,8 @@ check "ref/watch.md §PROMPT: no Esc, no answer, ask Andy" 'w_=$(sed -n "/^## §
 check "ref/sessions.md §andy-word: ask in own chat, quote with time, keep the work, no yes = wait" 'a_=$(sed -n "/^## §andy-word/,/^## §[^a]/p" $skill/ref/sessions.md); [[ $a_ == *"your own chat"* && $a_ == *"quote"*"time"* && $a_ == *"patch"* && $a_ == *"No yes"* && $a_ == *"exactly the steps"* ]]'
 check "SKILL.md brief template says one plain command, once" '[ $(grep -c "one plain command per call" $skill/SKILL.md) = 1 ]'
 # skill-no-screen-typing end
+
+source $skill/tests/tidy.sh   # tidy.sh on fake folders, repos and processes; also alone: zsh tests/tidy.sh
 
 # before the cleanup quits them: the suite itself leaves no screen session (open-session.sh under a stub screen makes none)
 sl=$(screens_left | tr '\n' ' ')

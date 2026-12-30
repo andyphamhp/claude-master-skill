@@ -5,8 +5,9 @@
 # usage: item-close.sh <item> <master>
 # Steps: close-session.sh <item>; remove the profile's "Worktree links" in ../<repo>-wt/<item>, each only when it is a symlink;
 # `git merge --ff-only` to origin's main when the tree is clean and HEAD is already in it (27/12: a landed worktree was kept
-# because its copy of an index file was older); worktree-done.sh. Nothing else is ever deleted.
-# Prints one line per step that did not go through, then worktree-done's line; exit code = worktree-done's.
+# because its copy of an index file was older); worktree-done.sh; tidy.sh --item (the item's merged local branch
+# and the servers its ended sessions left running). Nothing else is ever deleted.
+# Prints one line per step that did not go through, then worktree-done's line and what tidy.sh removed; exit code = worktree-done's.
 # A session another master opened, or one that does not exit, stops everything (exit 1).
 [ $# = 2 ] || { echo "usage: item-close.sh <item> <master>"; exit 2; }
 item=$1; master=$2
@@ -46,4 +47,7 @@ if [ -z "$(git -C $wt status --porcelain 2>&1)" ] && git -C $wt merge-base --is-
 else
   echo "not fast-forwarded: the tree is changed or HEAD is not in $main"
 fi
-${0:A:h}/worktree-done.sh $wt
+${0:A:h}/tidy.sh $master --repo $repo --item $item --do   # first its servers (one that works in the worktree would keep it), then its branch
+${0:A:h}/worktree-done.sh $wt; rc=$?
+${0:A:h}/tidy.sh $master --repo $repo --item $item --do
+exit $rc
