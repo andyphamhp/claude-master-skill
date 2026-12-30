@@ -76,13 +76,13 @@ temp_chrome() {   # <pid> <command>: a main headless Chrome whose one profile fo
   return 1
 }
 leftovers() {   # <session-name>
-  local wt=$MASTER_SESSION_DIR h d p cmd i live="" found=() mine=() stop=() keep=()
+  local wt=$MASTER_SESSION_DIR h d p cmd i live="" found=() mine=() stop=() keep=()   # held: names a sweep keeps
   [ -n "$wt" ] || wt=$(awk -v n="$1" '$1==n {sub(/^[^ ]+ /, ""); print}' $state_dir/repos.log 2>/dev/null | tail -1)
   [ -n "$wt" ] && [ -d $wt ] || return 0
   wt=${wt:A}
   [ "$(project_of $wt)" != $wt ] && [ "$(git -C $wt rev-parse --show-toplevel 2>/dev/null)" = $wt ] || return 0
   while read h d; do
-    d=${d:A}; [ "$h" != $1 ] && [[ $d == $wt || $d == $wt/* ]] && pgrep -f "claude -n $h( |\$)" >/dev/null 2>&1 && return 0
+    d=${d:A}; [ "$h" != $1 ] && [[ $d == $wt || $d == $wt/* ]] && { (( ${held[(Ie)$h]} )) || pgrep -f "claude -n $h( |\$)" >/dev/null 2>&1; } && return 0
   done < <(cat $state_dir/repos.log 2>/dev/null)
   p=$$; while [[ $p == <-> ]] && [ $p -gt 1 ]; do mine+=($p); p=$(ps -o ppid= -p $p 2>/dev/null); p=${p// /}; done
   for p in ${(f)"$(cd /; lsof -a -u $USER -d cwd -Fpn 2>/dev/null | awk -v w="$wt" '
@@ -144,7 +144,10 @@ if [ "$name" = "--sweep" ]; then
     osa -e "tell application \"iTerm2\" to close (first window whose id is $wid)" >/dev/null 2>&1 && n=$((n+1))
   done < $snap
   # the same cleanup as a close (leftovers), before the repos.log lines of these sessions are dropped; a name that runs again is not closed
-  for sname in ${(u)closed}; do pgrep -f "claude -n $sname( |\$)" >/dev/null 2>&1 || MASTER_SESSION_DIR= leftovers $sname; done
+  held=(${(f)"$(awk '{print $3}' $tmp)"})   # entries this sweep keeps: their worktrees are not touched
+  for sname in ${(u)closed}; do
+    (( ${held[(Ie)$sname]} )) || pgrep -f "claude -n $sname( |\$)" >/dev/null 2>&1 || MASTER_SESSION_DIR= leftovers $sname
+  done
   state_lock
   # a line closed (removed) while the sweep ran stays out; lines appended meanwhile stay in
   new=$(mktemp)
@@ -165,7 +168,10 @@ if [ "$name" = "--sweep" ]; then
   rlog=${log:h}/repos.log
   if [ -f $rlog ]; then
     rtmp=$(mktemp)
-    while read hname hrepo; do pgrep -f "claude -n $hname( |\$)" >/dev/null && echo "$hname $hrepo" >> $rtmp; done < $rlog
+    # a line stays while its session is still registered: the sweep that closes it (maybe another master's) needs the worktree
+    while read hname hrepo; do
+      { grep -qE " $hname\$" $log || pgrep -f "claude -n $hname( |\$)" >/dev/null; } && echo "$hname $hrepo" >> $rtmp
+    done < $rlog
     mv $rtmp $rlog
   fi
   state_unlock

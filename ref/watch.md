@@ -77,6 +77,8 @@ command again without the outer `heavy.sh`. Never kill by name or pattern.
 ## §SWEPT
 `SWEPT` comes only for this master's own things: the sweep closed one of its sessions, or a new suspect process sits under one of
 its `--repo` / `--briefs` dirs. Name suspects to Andy in one line (pid, age, folder); never kill a suspect by name.
+Under it: `stopped headless Chrome pid <n>` needs nothing; `left running in <wt>: …` → name it in the digest or ask its owner
+(ref/sessions.md §close). `SWEPT leftovers:` = the same lines for a closed session with no master record.
 A watch never reports another master's sessions (the `<master>` given to `watch.sh` must be the same id as open-session's 5th
 argument, or its sessions are nobody's): `open-session.sh` records `<session> <master-name>` in `state/session-masters.log` and
 `ENDED` uses only the watch's own master (sessions opened before that record existed are ignored); a watch idle for over 2 hours

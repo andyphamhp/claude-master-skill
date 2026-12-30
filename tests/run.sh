@@ -2074,6 +2074,24 @@ for p in $lpids; do alive $p && kill $p 2>/dev/null; done
 printf '#!/bin/zsh\nprint -r -- "left running in /x: 9 y"; print -r -- "swept 1, orphans 0"; print -r -- "s1 probe-sw" > %s/state/sweep-closed-probe-sw\n' $lw > $lw/fsweep; chmod +x $lw/fsweep
 MASTER_STATE_DIR=$lw/state MASTER_SWEEP_CMD=$lw/fsweep MASTER_SWEEP_EVERY=1 timeout 20 $skill/watch.sh probe-sw --briefs $lw/outside --every 1 > $lw/sw-out 2>&1
 check "watch: SWEPT carries what the closed session left running" 'grep -q "^SWEPT closed: s1" $lw/sw-out && grep -q "^left running in /x: 9 y" $lw/sw-out'
+# review: another master's sweep keeps the repos.log line its cleanup needs; a kept session holds a shared worktree
+lpids=()
+standin $lo2 chrome --headless --user-data-dir=$lw/s4; x1=$REPLY
+standin $lt chrome --headless --user-data-dir=$lw/s5; x2=$REPLY
+printf 'screen /dev/ttys987 probe-xa-%s\nscreen /dev/ttys986 probe-xb-%s\nscreen /dev/ttys985 probe-xc-%s\n' $$ $$ $$ > $lw/state/windows.log
+printf 'probe-xa-%s mA\nprobe-xb-%s mB\nprobe-xc-%s mB\n' $$ $$ $$ > $lw/state/session-masters.log
+printf 'probe-xa-%s %s\nprobe-xb-%s %s\nprobe-xc-%s %s\n' $$ $lt $$ $lt $$ $lo2 > $lw/state/repos.log
+soon "lsof -a -p $x2 -d cwd -Fn | grep -q item-x"; sleep 0.3
+out=$(MASTER_NO_TERMINAL_SWEEP=1 lc --sweep --master mA)
+check "sweep: a worktree a kept session is registered for is left alone" 'alive $x2 && [[ $out != *"$x2"* ]]'
+check "sweep: another master's repos.log lines stay" 'grep -q "^probe-xc-$$ " $lw/state/repos.log && grep -q "^probe-xb-$$ " $lw/state/repos.log && ! grep -q "^probe-xa-$$ " $lw/state/repos.log'
+out=$(MASTER_NO_TERMINAL_SWEEP=1 lc --sweep --master mB)
+check "sweep: that master's own sweep then cleans up" '! alive $x1 && ! alive $x2 && [[ $out == *"pid $x1"* && $out == *"pid $x2"* ]]'
+for p in $lpids; do alive $p && kill $p 2>/dev/null; done
+printf '#!/bin/zsh\nprint -r -- "stopped headless Chrome pid 7 (in /x)"; print -r -- "swept 1, orphans 0"\n' > $lw/fsweep
+MASTER_STATE_DIR=$lw/state MASTER_SWEEP_CMD=$lw/fsweep MASTER_SWEEP_EVERY=1 timeout 20 $skill/watch.sh probe-sx --briefs $lw/outside --every 1 > $lw/sw-out 2>&1
+check "watch: a stop for a session with no master record is still reported" 'grep -q "^SWEPT leftovers:" $lw/sw-out && grep -q "^stopped headless Chrome pid 7 " $lw/sw-out && grep -q "§SWEPT" $lw/sw-out'
+check "ref/watch.md §SWEPT says what to do with the leftover lines" 'sed -n "/^## §SWEPT/,\$p" $skill/ref/watch.md | grep -q "left running in"'
 # (b) the launch prompt and the rules say which scripts are never wrapped
 check "launch prompt: gates.sh, saved-count and the review runner are called directly" 'grep -q "Riêng gates.sh, saved-count và review runner thì gọi trực tiếp, không bọc heavy.sh: gates.sh tự lấy chỗ" $skill/open-session.sh'
 check "SKILL.md and ref/sessions.md: the heavy rule names the exception" '[ $(grep -c "gates.sh is called directly" $skill/SKILL.md) -ge 2 ] && grep -q "saved-count and the review runner" $skill/ref/sessions.md'

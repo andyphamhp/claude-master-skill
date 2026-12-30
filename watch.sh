@@ -417,7 +417,7 @@ while true; do
     [ -n "$closed" ] && o="SWEPT closed: ${closed% }"
     # what the sweep stopped or left running in the worktrees of the sessions it closed (close-session.sh leftovers)
     left=$(print -r -- "$s" | grep -E '^(stopped headless Chrome|left running in) ')
-    [ -n "$closed" ] && [ -n "$left" ] && o+=$'\n'$left
+    [ -n "$left" ] && o="${o:-SWEPT leftovers:}"$'\n'$left   # also for a closed session with no master record
     [ -n "$sig" ] && [ "$sig" != "$last" ] && o+="${o:+$'\n'}SWEPT suspect: ${(j:; :)mine}"
     [ -n "$o" ] && { emit "$o"; exit 0; }
   fi
