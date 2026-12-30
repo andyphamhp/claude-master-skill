@@ -388,6 +388,10 @@ run_one() {
 #                                                             verdict), "week" ("23%->24%"), "sessions": [{"id", "model",
 #                                                             "in", "out", "cache_write", "cache_read"}]
 # Its exit code is not trusted: a command counts only with a verdict for this tree. Anything else runs here.
+# The runner gets MASTER_CLOUD_PARENT (this pid: it must end itself when this process is gone) and MASTER_CLOUD_TURN (a
+#   file: it starts nothing heavy on this Mac before the file exists, so one run holds one heavy slot at a time).
+# Time limits, then the commands run here: MASTER_CLOUD_COVERS_WAIT (s, 60) for --covers; MASTER_CLOUD_WAIT (s, 1800) for
+#   the answer, counted from when the local commands are done.
 cloud_start() {
   covered=(); cpid=""; cloud_note=""
   (( cloud )) || return 0
@@ -400,14 +404,31 @@ cloud_start() {
   for c in ${(f)cmds}; do reusable "$c" || todo+=("$c"); done
   (( ${#todo} )) || return 0
   print -rl -- "${todo[@]}" > $tmpd/needed
-  for c in ${(f)"$(cd $repo && ./$runner --covers $tmpd/needed 2>$tmpd/cloud.out)"}; do
+  for c in ${(f)"$(cd $repo && timeout -k 5 ${MASTER_CLOUD_COVERS_WAIT:-60} ./$runner --covers $tmpd/needed 2>$tmpd/cloud.out)"}; do
     (( ${todo[(Ie)$c]} )) && covered+=("$c")
   done
   (( ${#covered} )) || return 0
   print -rl -- "${covered[@]}" > $tmpd/covered
-  (cd $repo && MASTER_ITEM=$item exec ./$runner $head --commands $tmpd/covered --out $tmpd/cloud.json) >$tmpd/cloud.out 2>&1 &
+  # no trap here: zsh would hold it until the command in front ends. The runner watches this pid and ends itself.
+  (cd $repo && MASTER_ITEM=$item MASTER_CLOUD_PARENT=$$ MASTER_CLOUD_TURN=$tmpd/turn exec ./$runner $head --commands $tmpd/covered --out $tmpd/cloud.json) >$tmpd/cloud.out 2>&1 &
   cpid=$!
-  trap 'kill $cpid 2>/dev/null; exit 130' INT TERM
+}
+# the runner's turn for heavy work, then its end, at most MASTER_CLOUD_WAIT seconds: after that it is stopped
+cloud_wait() {
+  local end=$(( $(date +%s) + ${MASTER_CLOUD_WAIT:-1800} )) n=0
+  : > $tmpd/turn
+  while kill -0 $cpid 2>/dev/null; do
+    if (( $(date +%s) >= end )); then
+      echo "cloud runner gave no answer in ${MASTER_CLOUD_WAIT:-1800}s: stopped" | tee -a $tmpd/cloud.out
+      kill $cpid 2>/dev/null
+      while kill -0 $cpid 2>/dev/null && (( n++ < 100 )); do sleep 0.2; done
+      kill -9 $cpid 2>/dev/null
+      rm -f $tmpd/cloud.json
+      break
+    fi
+    sleep 0.5
+  done
+  wait $cpid 2>/dev/null; cpid=""
 }
 # what each cloud session of the run cost, from its own usage record; a number the runner could not read is "unknown"
 cloud_log() {
@@ -490,18 +511,19 @@ if [ $cmd = run ]; then
   cloud_start
   later=()
   for c in ${(f)cmds}; do
+    # first: a command handed to the runner is waited for, also when its pass can be reused by now
+    if (( ${covered[(Ie)$c]} )); then later+=("$c"); continue; fi
     if reusable "$c"; then
       printf '0\t0\treused from %s @%s, %s\t\t\t\t\t\t%s\n' "$from" "$fhead" "$at" "$c" >> $rows
       (( reused_n += 1 ))
       d=$(perf_describe "$c"); perf_event gate-reused "${d#*$'\t'}" "${secs}s project=$project item=$item kind=${d%%$'\t'*}"
       continue
     fi
-    if (( ${covered[(Ie)$c]} )); then later+=("$c"); continue; fi
     run_one "$c"
   done
   # the runner was at work while the commands above ran here; what it has no verdict for runs here too
   if (( ${#later} )); then
-    wait $cpid 2>/dev/null; cpid=""; trap - INT TERM
+    cloud_wait
     cloud_log
     lost=()
     for c in "${later[@]}"; do cloud_row "$c" || lost+=("$c"); done
@@ -614,5 +636,7 @@ if reports:
 for c in r.get("commands", []):
     if c.get("reused"):
         print(f"reused: {c['command']} — {c['reused']}")
+    if c.get("cloud"):
+        print(f"cloud: {c['command']} — run {c['cloud']}")
 print(f"gates verified {r.get('item')} @{hash_[:8]}")
 EOF

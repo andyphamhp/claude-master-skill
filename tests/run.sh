@@ -824,11 +824,14 @@ git -C $cr init -q -b main; cg() { git -C $cr add -A; git -C $cr -c user.email=t
 mkdir -p $cr/tools; cat > $cr/tools/cloud.sh <<EOF
 #!/bin/zsh
 mode=\$(cat $cmode)
-if [ \$1 = --covers ]; then grep big \$2; exit 0; fi
+if [ \$1 = --covers ]; then [ \$mode = coverhang ] && exec sleep 30; grep big \$2; exit 0; fi
 tree=\$(git rev-parse 'HEAD^{tree}'); n=0; rc=0; names='[]'
 case \$mode in
   silent) echo "cloud-tests: no answer from the cloud"; exit 75 ;;
   wrongtree) tree=0000 ;;
+  turn) echo "parent \$MASTER_CLOUD_PARENT" > $cb/env; until [ -f \$MASTER_CLOUD_TURN ]; do sleep 0.1; done; echo turn >> $cc ;;
+  hang) exec sleep 30 ;;
+  badjson) echo '{"tree": ' > \$5; exit 0 ;;
   red) rc=1; names='["FAIL a.test.ts > breaks"]' ;;
 esac
 command=\$(head -n 1 \$3)
@@ -844,12 +847,18 @@ ran_here() { [ "$(tr '\n' ' ' < $cc)" = "$1" ]; }
 printf '# cloud: tools/cloud.sh\n*\t%s\n*\t%s\n' $c1 $c3 > $cm
 cl_run ok; check "cloud: a verdict stands, the rest runs here" '[ $rc = 0 ] && ran_here "small " && [[ $out == "gates ok it @"*"1 in the cloud"* ]]'
 check "cloud: the receipt names the run" 'grep -q "\"cloud\": \"r1\"" $cb/it.gates.json'
-out=$($skill/gates.sh verify $cb/it.gates.json $cr $(git -C $cr rev-parse HEAD) --map $cm); check "cloud: verify accepts the receipt" '[[ $out == *"gates verified it @"* ]]'
+out=$($skill/gates.sh verify $cb/it.gates.json $cr $(git -C $cr rev-parse HEAD) --map $cm); check "cloud: verify accepts the receipt and names the run" '[[ $out == *"cloud: $c1 — run r1"*"gates verified it @"* ]]'
 cl_run red; check "cloud: a red verdict fails the gate with the names" '[ $rc = 1 ] && ran_here "small " && [[ $out == "gates FAIL it: $c1 exit 1"* ]] && [[ $out == *"red (cloud run r1)"*"a.test.ts > breaks"* ]] && grep -q "a.test.ts > breaks" $cb/it.gates.json'
 cl_run silent; check "cloud: no answer → runs here, said in one line" '[ $rc = 0 ] && ran_here "small big1 " && [[ $out == *"cloud gave no answer for 1 command(s) (cloud-tests: no answer from the cloud): run here"* ]] && ! grep -q "\"cloud\"" $cb/it.gates.json'
 cl_run wrongtree; check "cloud: a verdict for another tree does not count" '[ $rc = 0 ] && ran_here "small big1 "'
 printf '# cloud: tools/cloud.sh\n*\t%s\n*\t%s\n*\t%s\n' $c1 $c2 $c3 > $cm
 cl_run partial; check "cloud: only the command without a verdict runs here" '[ $rc = 0 ] && ran_here "small big1 " && [[ $out == *"1 in the cloud"* ]]'
+printf '# cloud: tools/cloud.sh\n*\t%s\n*\t%s\n' $c1 $c3 > $cm
+cl_run turn; check "cloud: the runner's turn for heavy work comes after the commands here" '[ $rc = 0 ] && ran_here "small turn big1 " && grep -Eq "^parent [0-9]+$" $cb/env'
+t0=$(date +%s); MASTER_CLOUD_WAIT=2 cl_run hang; check "cloud: a runner that does not answer in time is stopped, the command runs here" '[ $rc = 0 ] && ran_here "small big1 " && [[ $out == *"gave no answer in 2s: stopped"* ]] && (( $(date +%s) - t0 < 25 ))'
+t0=$(date +%s); MASTER_CLOUD_COVERS_WAIT=1 cl_run coverhang; check "cloud: a hanging --covers is stopped, all runs here" '[ $rc = 0 ] && ran_here "big1 small " && (( $(date +%s) - t0 < 25 ))'
+cl_run badjson; check "cloud: a broken result file does not count" '[ $rc = 0 ] && ran_here "small big1 "'
+printf '# cloud: tools/cloud.sh\n*\t%s\n*\t%s\n*\t%s\n' $c1 $c2 $c3 > $cm
 cl_run ok --no-cloud; check "cloud: --no-cloud keeps everything here" '[ $rc = 0 ] && ran_here "big1 big2 small "'
 printf '# cloud: ../elsewhere.sh\n*\t%s\n' $c1 > $cm
 cl_run ok; check "cloud: a runner outside the repo is not run" '[ $rc = 0 ] && ran_here "big1 " && [[ $out == *"not an executable file in the repo"* ]]'

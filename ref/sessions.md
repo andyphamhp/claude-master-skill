@@ -132,7 +132,13 @@ prints one line of it.
   takes (`--covers`), runs those on the pushed commit in cloud sessions beside the local ones, and records them in the same
   receipt. No verdict in time (cloud did not start, no answer) → that command runs on this Mac and the run says so in one line.
   `--no-cloud` keeps everything here.
-- A cloud result counts only for the same tree and the same command; a cloud pass is not stored for reuse.
+- A cloud result counts only for the same tree and the same command; a cloud pass is stored for reuse neither by gates.sh
+  nor by the runner, so `--fresh` runs everything again. A test command that skipped tests there, or whose test numbers
+  cannot be read, gets no verdict and runs here.
+- One heavy slot per gate run: the runner starts no heavy work on this Mac until the local commands are done
+  (`MASTER_CLOUD_TURN`). It ends itself when the gate run is gone (`MASTER_CLOUD_PARENT`).
+- Time limits, then the commands run here: `--covers` 60 s (`MASTER_CLOUD_COVERS_WAIT`), the answer 1800 s after the local
+  commands (`MASTER_CLOUD_WAIT`).
 - Only the full gate run of a head that lands goes there. Related tests and retries stay local.
 - Never on the cloud: code still being written, deploys, keys, customer data.
 - Report: `perf-report.sh --cloud [day]` (runs, times against this Mac, tokens per run, weekly plan, better / same / worse);
