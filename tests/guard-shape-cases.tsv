@@ -6,6 +6,7 @@ DENY	echo ${${F}#a}
 DENY	echo "${(U)B}"
 DENY	echo ${#$(printf a)}
 DENY	echo ${(P)F}
+DENY	echo ${~${F}}
 DENY	cat <<E\nvalue ${(U)B}\nE
 DENY	x="$(echo ${(U)B})"
 DENY	echo $(( ${#${=F}} + 1 ))
@@ -32,3 +33,5 @@ allow	echo ok # ${(f)B}
 allow	git commit -m 'item: refuse ${(f) shapes'
 allow	grep -rn '\$\{(' docs
 allow	node -e 'console.log(`${(1+2)}`)'
+allow	echo ${=${F}} ${^${F}} ${=$(cat a)}
+allow	echo "$((1<<2))"\ngrep '${(f)x}' a

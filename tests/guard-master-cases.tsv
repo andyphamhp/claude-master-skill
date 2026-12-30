@@ -23,6 +23,25 @@ DENY	$sc -S eds -p 0 -X stuff $'\r'
 DENY	for s in a b; do screen -S $s -p 0 -X stuff $'\e'; done
 DENY	zsh -c "screen -S eds -p 0 -X stuff y"
 DENY	echo ok\nscreen -S eds -p 0 -X stuff $'\r'
+DENY	screen -S eds -p 0 -X stuff y >/dev/null
+DENY	screen -S eds -X stuff '1' 2>/dev/null
+DENY	screen -S eds -X stuff 1 > /dev/null 2>&1
+DENY	screen -S eds -X stuff 1 2>&1
+DENY	screen -S eds -X stuff 1 &>/dev/null
+DENY	2>/dev/null screen -S eds -X stuff 1
+DENY	bash -lc "screen -S eds -X stuff '1'"
+DENY	zsh -lc 'screen -S eds -X stuff "^M"'
+DENY	screen -S eds -X stuff 'option 1'
+DENY	screen -S eds -X stuff 'yes please'
+DENY	out="$(screen -S eds -X stuff $'\r')"
+DENY	echo "sent $(screen -S "$s" -p 0 -X stuff 1)"
+DENY	x="`screen -S eds -X stuff 1`"
+DENY	echo $'\x'; screen -S eds -X stuff $'\r'
+DENY	env -u A screen -S eds -X stuff $'\r'
+DENY	perl -e 'alarm 5; exec @ARGV' screen -S eds -X stuff $'\r'
+allow	screen -S eds -p 0 -X stuff '/exit' >$log 2>&1
+allow	echo screen -S eds -X stuff 1
+allow	out="$(screen -ls)"
 allow	screen -ls
 allow	screen -S eds -p 0 -X hardcopy /tmp/hc.txt
 allow	screen -S eds -X quit

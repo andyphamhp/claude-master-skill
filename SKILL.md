@@ -229,8 +229,9 @@ Details and mechanics: ref/sessions.md (open-session.sh and heavy.sh print a poi
   How much is used: `~/.claude/skills/master/usage.sh [stop %]` (never read the status-line file by hand).
 - **Brief** (`SendMessage` to a live session, or a new session). Every brief has: goal + ledger id + spec path; the request quoted
   verbatim next to your restated meaning; files the session may touch as ONE line `Files: <glob>, <glob>` (done-check.sh reads it)
-  and what it must not touch; acceptance tests stated as numbers **with their source and units**; when the profile has a **gate
-  map**, "one plain command per call, edits with the Edit tool (a command Claude Code cannot read stops the session at a prompt)"; "run `~/.claude/skills/master/gates.sh run <worktree> <item> --map <gate map> --out <briefs dir>` on your final commit and
+  and what it must not touch; acceptance tests stated as numbers **with their source and units**; "one plain command per call,
+  edits with the Edit tool (a command Claude Code cannot read stops the session at a prompt)"; when the profile has a **gate
+  map**, "run `~/.claude/skills/master/gates.sh run <worktree> <item> --map <gate map> --out <briefs dir>` on your final commit and
   report its line (call it directly, without heavy.sh: it takes its own slot per command; run it again after a rebase that brings code; unchanged passes are reused)"; **test less, drop no gate**: while
   working only the named or related tests, the full suites once on the exact head that lands, again only when a merge brings code,
   never on a commit of docs or evidence only; a session that changes sheets or lists runs the whole baseline test before it sends

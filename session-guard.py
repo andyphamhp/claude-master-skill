@@ -73,90 +73,124 @@ WRAPPERS = {"then", "do", "else", "elif", "if", "while", "until", "!", "{", "com
 def ansi_c(t):   # the value of $'...'
     def one(m):
         e = m.group(1)
-        if e[0] in "xu":
+        if e[0] in "xu" and len(e) > 1:
             return chr(int(e[1:], 16))
         if e[0] in "01234567":
             return chr(int(e, 8))
-        if e[0] == "c":
-            return chr(ord(e[1].upper()) ^ 64)
+        if e[0] == "c" and len(e) > 1:
+            return chr(ord(e[1].upper()[0]) ^ 64)
         return {"e": "\x1b", "E": "\x1b", "n": "\n", "r": "\r", "t": "\t", "a": "\a", "b": "\b"}.get(e, e)
     return re.sub(r"\\(x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|[0-7]{1,3}|c.|.)", one, t, flags=re.S)
 def commands(s):
-    """The simple commands of a command line, each a list of (word, holds an expansion)."""
-    cmds, cur, w, dyn, has, i, n = [], [], [], False, False, 0, len(s)
-    def end_word():
-        nonlocal w, dyn, has
-        if has:
-            cur.append(("".join(w), dyn))
-        w, dyn, has = [], False, False
-    def end_cmd():
-        nonlocal cur
-        end_word()
-        if cur:
-            cmds.append(cur)
-        cur = []
-    while i < n:
-        ch = s[i]
-        if ch in " \t":
-            end_word(); i += 1
-        elif ch == "#" and not has:
-            j = s.find("\n", i); i = n if j < 0 else j
-        elif s.startswith("$(", i) or ch == "`":
-            dyn, has = True, True; end_cmd(); i += 2 if ch == "$" else 1
-        elif ch in ";&|()\n":
-            end_cmd(); i += 1
-        elif ch == "\\":
-            if s[i + 1:i + 2] != "\n":
-                w.append(s[i + 1:i + 2]); has = True
-            i += 2
-        elif s.startswith("$'", i):
-            m = re.compile(r"(?:\\.|[^'\\])*", re.S).match(s, i + 2)
-            w.append(ansi_c(m.group(0))); has = True; i = m.end() + 1
-        elif ch == "'":
-            j = s.find("'", i + 1); j = n if j < 0 else j
-            w.append(s[i + 1:j]); has = True; i = j + 1
-        elif ch == '"':
-            m = re.compile(r'(?:\\.|[^"\\])*', re.S).match(s, i + 1)
-            body = m.group(0)
-            dyn = dyn or bool(re.search(r"(?<!\\)(?:\$[\w{(@*#?]|`)", body))
-            w.append(re.sub(r'\\([$`"\\\n])', r"\1", body)); has = True; i = m.end() + 1
-        else:
-            dyn = dyn or ch == "$"
-            w.append(ch); has = True; i += 1
-    end_cmd()
+    """The simple commands of a command line, each a list of (word, holds an expansion), those inside $( ) and `` too.
+    A redirection and its target are not words of the command."""
+    cmds, n = [], len(s)
+    def parse(i, stop):   # reads to the closing `stop` (")" or "`"), returns the index after it
+        cur, w, dyn, has, skip, depth = [], [], False, False, False, 0
+        def end_word():
+            nonlocal w, dyn, has, skip
+            if has:
+                if not skip:
+                    cur.append(("".join(w), dyn))
+                skip = False
+            w, dyn, has = [], False, False
+        def end_cmd():
+            nonlocal cur, skip
+            end_word()
+            if cur:
+                cmds.append(cur)
+            cur, skip = [], False
+        while i < n:
+            ch = s[i]
+            if ch == stop and not depth:
+                end_cmd(); return i + 1
+            if ch in " \t":
+                end_word(); i += 1
+            elif ch == "#" and not has:
+                j = s.find("\n", i); i = n if j < 0 else j
+            elif ch in "<>" or s.startswith("&>", i):
+                if has and not dyn and "".join(w).isdigit():
+                    w, has = [], False   # the descriptor of 2>
+                end_word()
+                i = re.compile(r"&?[<>]+[&|]?").match(s, i).end(); skip = True
+            elif s.startswith("$(", i):
+                dyn, has = True, True; i = parse(i + 2, ")")
+            elif ch == "`":
+                dyn, has = True, True; i = parse(i + 1, "`")
+            elif ch in ";&|()\n":
+                depth += 1 if ch == "(" else -1 if ch == ")" and depth else 0
+                end_cmd(); i += 1
+            elif ch == "\\":
+                if s[i + 1:i + 2] != "\n":
+                    w.append(s[i + 1:i + 2]); has = True
+                i += 2
+            elif s.startswith("$'", i):
+                m = re.compile(r"(?:\\.|[^'\\])*", re.S).match(s, i + 2)
+                w.append(ansi_c(m.group(0))); has = True; i = m.end() + 1
+            elif ch == "'":
+                j = s.find("'", i + 1); j = n if j < 0 else j
+                w.append(s[i + 1:j]); has = True; i = j + 1
+            elif ch == '"':
+                has = True; i += 1
+                while i < n and s[i] != '"':
+                    if s[i] == "\\" and i + 1 < n:
+                        w.append(s[i + 1] if s[i + 1] in '$`"\\\n' else s[i:i + 2]); i += 2
+                    elif s.startswith("$(", i):
+                        dyn = True; i = parse(i + 2, ")")
+                    elif s[i] == "`":
+                        dyn = True; i = parse(i + 1, "`")
+                    else:
+                        dyn = dyn or bool(re.match(r"\$[\w{@*#?]", s[i:i + 2]))
+                        w.append(s[i]); i += 1
+                i += 1
+            else:
+                dyn = dyn or ch == "$"
+                w.append(ch); has = True; i += 1
+        end_cmd()
+        return n
+    parse(0, None)
     return cmds
 def presses_key(text):
     return bool(re.search(r"[\x00-\x1f\x7f]", text)                     # Esc, Enter, any control key
                 or re.search(r"\\(?:[0-7]|[enrtx]|c)|\^[@-_a-z?]", text)   # the same in screen's own spelling
-                or re.fullmatch(r"\s*(?:y|yes|n|no|\d+)\s*", text, re.I))  # an answer
+                or re.search(r"[0-9yY]", text)                          # a menu takes a digit or y out of any text
+                or re.fullmatch(r"\s*(?:n|no)\s*", text, re.I))
 def types_into_screen(s):
     for cmd in commands(s):
+        vals = [v for v, _ in cmd]
         k = 0
-        while k < len(cmd) and (re.match(r"[A-Za-z_]\w*=", cmd[k][0]) or os.path.basename(cmd[k][0]) in WRAPPERS
-                                or (k and re.fullmatch(r"-\S*|\d+[smhd]?", cmd[k][0]))):
+        while k < len(cmd) and (re.match(r"[A-Za-z_]\w*=", vals[k]) or os.path.basename(vals[k]) in WRAPPERS
+                                or (k and re.fullmatch(r"-\S*|\d+[smhd]?", vals[k]))):
             k += 1
-        if k == len(cmd):
+        if k == len(cmd) or os.path.basename(vals[k]) in ("echo", "printf"):
             continue
-        name = os.path.basename(cmd[k][0])
-        vals = [v for v, _ in cmd[k:]]
-        if name in ("sh", "bash", "zsh") and "-c" in vals[:-1] and types_into_screen(vals[vals.index("-c") + 1]):
+        for j in range(len(cmd) - 1):
+            if os.path.basename(vals[j]) in ("sh", "bash", "zsh"):
+                for f in range(j + 1, len(cmd) - 1):
+                    if re.fullmatch(r"-[a-zA-Z]*c", vals[f]):
+                        if types_into_screen(vals[f + 1]):
+                            return True
+                        break
+        if "eval" in vals[:k] and types_into_screen(" ".join(vals[k:])):
             return True
-        if name != "screen" and not cmd[k][1]:
+        # screen anywhere in the command (env -u A screen, perl -e … screen), else a command word held in a variable
+        k = next((j for j, v in enumerate(vals) if os.path.basename(v) == "screen"), k if cmd[k][1] else None)
+        if k is None:
             continue
         for j in range(k, len(cmd) - 1):
-            if cmd[j][0] != "-X":
+            if vals[j] != "-X":
                 continue
             payload = cmd[j + 2:]
-            if cmd[j + 1][0] == "eval" and any("stuff" in v for v, _ in payload):
+            if vals[j + 1] == "eval" and any("stuff" in v for v, _ in payload):
                 return True
-            if cmd[j + 1][0] == "stuff" and (not payload or any(x for _, x in payload)
-                                             or presses_key("".join(v for v, _ in payload))):
+            if vals[j + 1] == "stuff" and (not payload or any(x for _, x in payload)
+                                           or presses_key("".join(v for v, _ in payload))):
                 return True
     return False
 # Claude Code asks for permission, bypass mode or not, when its parser cannot read a command (30/12 a session stood five hours).
 # The shapes seen there: a zsh flag ${(…)…} and a ${ inside ${ (${#${=F}}); probed one by one. Refused before it asks, never
 # rewritten. Text the outer shell does not expand ('...', $'...', comments, a quoted heredoc) passes.
-UNREADABLE = re.compile(r"\$\{(?:\(|#?\$[{(])")
+UNREADABLE = re.compile(r"\$\{(?:\(|#?\$[{(]|~\$\{)")
 def unreadable_shape(s):
     i, n, stack, pending = 0, len(s), [], []
     while i < n:
@@ -168,6 +202,11 @@ def unreadable_shape(s):
         if stack and stack[-1] == '"':
             if ch == '"':
                 stack.pop()
+            elif s.startswith("$((", i) and s.find("))", i) >= 0:   # arithmetic in quotes: its << is a shift
+                j = s.find("))", i)
+                if UNREADABLE.search(s, i, j):
+                    return True
+                i = j + 2; continue
             elif s.startswith("$(", i):
                 stack.append("("); i += 1
             i += 1; continue
