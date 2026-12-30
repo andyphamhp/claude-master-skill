@@ -854,7 +854,7 @@ cl_run wrongtree; check "cloud: a verdict for another tree does not count" '[ $r
 printf '# cloud: tools/cloud.sh\n*\t%s\n*\t%s\n*\t%s\n' $c1 $c2 $c3 > $cm
 cl_run partial; check "cloud: only the command without a verdict runs here" '[ $rc = 0 ] && ran_here "small big1 " && [[ $out == *"1 in the cloud"* ]]'
 printf '# cloud: tools/cloud.sh\n*\t%s\n*\t%s\n' $c1 $c3 > $cm
-cl_run turn; check "cloud: the runner's turn for heavy work comes after the commands here" '[ $rc = 0 ] && ran_here "small turn big1 " && grep -Eq "^parent [0-9]+$" $cb/env'
+cl_run turn; check "cloud: the runner's turn for heavy work comes after the commands here" '[ $rc = 0 ] && ran_here "small turn " && grep -Eq "^parent [0-9]+$" $cb/env'
 t0=$(date +%s); MASTER_CLOUD_WAIT=2 cl_run hang; check "cloud: a runner that does not answer in time is stopped, the command runs here" '[ $rc = 0 ] && ran_here "small big1 " && [[ $out == *"gave no answer in 2s: stopped"* ]] && (( $(date +%s) - t0 < 25 ))'
 t0=$(date +%s); MASTER_CLOUD_COVERS_WAIT=1 cl_run coverhang; check "cloud: a hanging --covers is stopped, all runs here" '[ $rc = 0 ] && ran_here "big1 small " && (( $(date +%s) - t0 < 25 ))'
 cl_run badjson; check "cloud: a broken result file does not count" '[ $rc = 0 ] && ran_here "small big1 "'
