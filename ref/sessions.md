@@ -132,8 +132,10 @@ prints one line of it.
   takes (`--covers`), runs those on the pushed commit in cloud sessions beside the local ones, and records them in the same
   receipt. No verdict in time (cloud did not start, no answer) → that command runs on this Mac and the run says so in one line.
   `--no-cloud` keeps everything here.
-- A cloud result counts only for the same tree and the same command; a cloud pass is stored for reuse neither by gates.sh
-  nor by the runner, so `--fresh` runs everything again. A test command that skipped tests there, or whose test numbers
+- A cloud result counts only for the same tree and the same command. `gates.sh` keeps a green verdict for reuse like a pass on
+  this Mac (same command, node version, content; 7 days), marked "reused from cloud run <id>" in the receipt; it is taken only
+  while the runner (its file and same-named folder, so its local list too) is unchanged and without `--no-cloud`; a red run here
+  or there drops it; `--fresh` runs everything again. A test command that skipped tests there, or whose test numbers
   cannot be read, gets no verdict and runs here.
 - One heavy slot per gate run: the runner starts no heavy work on this Mac until the local commands are done
   (`MASTER_CLOUD_TURN`). It ends itself when the gate run is gone (`MASTER_CLOUD_PARENT`).

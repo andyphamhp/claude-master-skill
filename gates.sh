@@ -13,7 +13,9 @@
 # A map with at least one third column turns reuse on; a map with none behaves as before (every command runs).
 # Cloud (30/12): a map line "# cloud: <runner>" lets run hand commands to <runner> (contract above cloud_start) while the others
 #   run here; --no-cloud keeps everything here. No verdict for this tree = the command runs here, said in one line. The receipt
-#   marks such a command with "cloud": "<run>"; its pass is not kept for reuse on this machine.
+#   marks such a command with "cloud": "<run>". A green verdict is kept for reuse (below) as a record of its own, marked
+#   "reused from cloud run <run>": the cloud is not this machine, so it is taken only while the map still has a runner, the
+#   runner (its file and the folder of the same name) is unchanged, and without --no-cloud. A red one, here or there, drops both.
 # Reuse (25/12: 393 test runs in 24 h, many on content that had already passed): a pass on this machine is reused when it is the
 #   same command, the same node version and the same content, at most 7 days old. Content = the deps' tree hashes + every
 #   top-level file except *.md + every lockfile; a row without deps = the whole tree; "-" = never reuse (use it when the result
@@ -293,13 +295,41 @@ key_of() {
   print -r -- "v1"$'\n'"$gd"$'\n'"$command"$'\n'"$nv"$'\n'"$src" | shasum -a 256 | cut -c1-64
 }
 
-# is <command>'s pass in the cache? Sets key, and when / at / from / fhead / secs of that pass
-reusable() {
-  key=""; (( keep )) && { key=$(key_of "$1" "$(deps_of "$1")") || key=""; }
-  (( reuse && ! fresh )) && [ -n "$key" ] && [ -f $cache/$key ] || return 1
-  IFS=$'\t' read -r when at from fhead secs < $cache/$key
-  [[ $when == <-> ]] && (( $(date +%s) - when >= 0 && $(date +%s) - when <= 7 * 86400 ))
+# the runner's path from the map's "# cloud:" line
+cloud_runner() { sed -n 's/^# cloud:[[:space:]]*//p' $map | head -n 1; }
+# the runner as committed: its file and the folder of the same name (where it says what it keeps local); fails without one
+runner_hash() {
+  local r entry
+  r=$(cloud_runner)
+  [[ -n $r && $r != /* && $r != *..* ]] || return 1
+  entry=$(git -C $repo ls-tree --full-tree $head -- $r 2>/dev/null)
+  [ -n "$entry" ] || return 1
+  print -r -- "$entry"$'\n'"$(git -C $repo ls-tree --full-tree $head -- ${r:r} 2>/dev/null)" | shasum -a 256 | cut -c1-64
 }
+young() { [[ $when == <-> ]] && (( $(date +%s) - when >= 0 && $(date +%s) - when <= 7 * 86400 )); }
+# is <command>'s pass in the cache? Sets key, and when / at / from / fhead / secs of that pass; crun = its cloud run, "" = made
+# here. A pass made in the cloud is its own record ($key.cloud): taken only when the cloud is on and the runner is unchanged.
+reusable() {
+  crun=""; key=""; (( keep )) && { key=$(key_of "$1" "$(deps_of "$1")") || key=""; }
+  (( reuse && ! fresh )) && [ -n "$key" ] || return 1
+  if [ -f $cache/$key ]; then
+    IFS=$'\t' read -r when at from fhead secs < $cache/$key
+    young && return 0
+  fi
+  (( cloud )) && [ -f $cache/$key.cloud ] || return 1
+  local made
+  IFS=$'\t' read -r when at from fhead secs crun made < $cache/$key.cloud
+  young && [ -n "$crun" ] && [ "$made" = "$(runner_hash)" ]
+}
+# <command> failed, here or in the cloud: both of its earlier passes go
+forget_pass() { [ -n "$key" ] && rm -f $cache/$key $cache/$key.cloud; }
+# keep_pass <file name> <field>…: one record, written whole or not at all
+keep_pass() {
+  local file=$1; shift
+  { print -r -- "${(pj:\t:)@}" > $cache/.$file.$$ && mv -f $cache/.$file.$$ $cache/$file; } 2>/dev/null
+}
+# a command or another session moved HEAD or changed the tree: nothing from here on is reused or kept
+check_tree() { { dirty || [ "$(git -C $repo rev-parse HEAD)" != $head ]; } && keep=0; }
 # one line per folder that has no node_modules although a command about to run needs it ("command<TAB>deps" rows in $1):
 # the folder a command cd's into (any dependency), or a folder of its third column (runtime dependencies: its source is imported)
 uninstalled() {
@@ -370,14 +400,12 @@ run_one() {
   elif [ $rc -ne 0 ]; then report+=$'\n'"  red: $c (no log could be written)"
   fi
   printf '%s\t%s\t\t\t%s\t%s\t%s\t%s\t%s\n' $rc $secs "$l0" "$l1" "${log#$logroot/}" "$names" "$c" >> $rows
-  # a command that moved HEAD or changed the tree: nothing from here on is reused or kept
-  { dirty || [ "$(git -C $repo rev-parse HEAD)" != $head ]; } && keep=0
+  check_tree
   if [ $rc -ne 0 ]; then
     rc_all=1; [ -z "$failed" ] && failed="$c exit $rc"
-    [ -n "$key" ] && rm -f $cache/$key
+    forget_pass
   elif (( keep )) && [ -n "$key" ]; then
-    { printf '%s\t%s\t%s\t%s\t%s\n' $(date +%s) "$(date '+%F %H:%M')" $item ${head:0:8} $secs > $cache/.$key.$$ &&
-      mv -f $cache/.$key.$$ $cache/$key; } 2>/dev/null
+    keep_pass $key $(date +%s) "$(date '+%F %H:%M')" $item ${head:0:8} $secs
   fi
 }
 # A map line "# cloud: <runner>" (a path in the repo) lets commands run elsewhere. The runner:
@@ -396,7 +424,7 @@ cloud_start() {
   covered=(); cpid=""; cloud_note=""
   (( cloud )) || return 0
   local runner c todo=()
-  runner=$(sed -n 's/^# cloud:[[:space:]]*//p' $map | head -n 1)
+  runner=$(cloud_runner)
   [ -n "$runner" ] || return 0
   if [[ $runner == /* || $runner == *..* || ! -x $repo/$runner ]]; then
     cloud_note="cloud runner $runner is not an executable file in the repo: all commands run here"; echo $cloud_note; return 0
@@ -475,7 +503,14 @@ PY
     rc_all=1; [ -z "$failed" ] && failed="$c exit $rc"
     report+=$'\n'"  red (cloud run $run): $c"
     [ -n "$names" ] && report+=$'\n'"$(head -n 20 $names | sed 's/^/    /')"
-    reusable "$c"; [ -n "$key" ] && rm -f $cache/$key
+    reusable "$c"; forget_pass
+  elif [ -z "$names" ] && [ "$run" != "?" ]; then
+    # reusable reads an older record into the same names: keep this verdict's seconds first
+    local took=$secs made
+    check_tree
+    reusable "$c"
+    (( keep )) && [ -n "$key" ] && made=$(runner_hash) &&
+      keep_pass $key.cloud $(date +%s) "$(date '+%F %H:%M')" $item ${head:0:8} $took $run $made
   fi
   return 0
 }
@@ -514,7 +549,8 @@ if [ $cmd = run ]; then
     # first: a command handed to the runner is waited for, also when its pass can be reused by now
     if (( ${covered[(Ie)$c]} )); then later+=("$c"); continue; fi
     if reusable "$c"; then
-      printf '0\t0\treused from %s @%s, %s\t\t\t\t\t\t%s\n' "$from" "$fhead" "$at" "$c" >> $rows
+      if [ -n "$crun" ]; then source_of="cloud run $crun, $from @$fhead"; else source_of="$from @$fhead"; fi
+      printf '0\t0\treused from %s, %s\t\t\t\t\t\t%s\n' "$source_of" "$at" "$c" >> $rows
       (( reused_n += 1 ))
       d=$(perf_describe "$c"); perf_event gate-reused "${d#*$'\t'}" "${secs}s project=$project item=$item kind=${d%%$'\t'*}"
       continue

@@ -833,6 +833,7 @@ case \$mode in
   hang) exec sleep 30 ;;
   badjson) echo '{"tree": ' > \$5; exit 0 ;;
   red) rc=1; names='["FAIL a.test.ts > breaks"]' ;;
+  named) names='["FAIL a.test.ts > breaks"]' ;;
 esac
 command=\$(head -n 1 \$3)
 [ \$mode = partial ] && command=\$(tail -n 1 \$3)
@@ -862,6 +863,40 @@ printf '# cloud: tools/cloud.sh\n*\t%s\n*\t%s\n*\t%s\n' $c1 $c2 $c3 > $cm
 cl_run ok --no-cloud; check "cloud: --no-cloud keeps everything here" '[ $rc = 0 ] && ran_here "big1 big2 small "'
 printf '# cloud: ../elsewhere.sh\n*\t%s\n' $c1 > $cm
 cl_run ok; check "cloud: a runner outside the repo is not run" '[ $rc = 0 ] && ran_here "big1 " && [[ $out == *"not an executable file in the repo"* ]]'
+
+# A cloud pass is kept for reuse under the local key (30/12: a docs-only merge after a green cloud run paid a whole new run).
+# "silent" = the runner would say "no answer" if it were asked at all, and the command would then run here.
+passes() { print -r -- $tmp/gates-cache/*.cloud(N) | wc -w | tr -d ' '; }
+forget() { rm -f $tmp/gates-cache/*(N); }
+seed() { forget; cl_run ok; }
+from_cloud() { [ $rc = 0 ] && ran_here "" && [[ $out == "gates ok it @"*"1 reused"* ]] && grep -q "\"reused\": \"reused from cloud run r1, it @[0-9a-f]\{8\}, 2" $cb/it.gates.json; }
+runs_here() { [ $rc = 0 ] && ran_here "big1 " && [[ $out != *reused* ]]; }
+printf '# cloud: tools/cloud.sh\n*\t%s\ta.ts\n' $c1 > $cm
+seed; check "cloud reuse: a green verdict is kept" '[ $rc = 0 ] && ran_here "" && [ $(passes) = 1 ]'
+cl_run silent; check "cloud reuse: same content → reused, marked with the run" 'from_cloud'
+out=$($skill/gates.sh verify $cb/it.gates.json $cr $(git -C $cr rev-parse HEAD) --map $cm); check "cloud reuse: verify prints where the pass was made" '[[ $out == *"reused: $c1 — reused from cloud run r1"*"gates verified it @"* ]]'
+echo n > $cr/README.md; cg "docs only"; cl_run silent; check "cloud reuse: a docs commit → still reused" 'from_cloud'
+cl_run silent --fresh; check "cloud reuse: --fresh runs" 'runs_here'
+seed; cl_run silent --no-cloud; check "cloud reuse: --no-cloud takes no cloud pass" 'runs_here'
+seed; for f in $tmp/gates-cache/*.cloud(N); do python3 -I -c 'import sys;p=sys.argv[1];a=open(p).read().split("\t");a[0]=str(int(a[0])-8*86400);open(p,"w").write("\t".join(a))' $f; done
+cl_run silent; check "cloud reuse: older than 7 days → runs" 'runs_here'
+seed; printf '*\t%s\ta.ts\n' $c1 > $cm; cl_run silent; check "cloud reuse: a map without runner takes no cloud pass" 'runs_here'
+printf '# cloud: tools/cloud.sh\n*\t%s\ta.ts\n' $c1 > $cm
+seed; echo '# now keeps it local' >> $cr/tools/cloud.sh; cg "runner"; cl_run silent; check "cloud reuse: a changed runner → runs" 'runs_here'
+seed; mkdir -p $cr/tools/cloud; echo '{"local": []}' > $cr/tools/cloud/config.json; cg "runner config"; cl_run silent; check "cloud reuse: a changed file in the runner's folder → runs" 'runs_here'
+forget; cl_run red; check "cloud reuse: a red verdict is not kept" '[ $rc = 1 ] && [ $(passes) = 0 ]'
+seed; cl_run red --fresh; cl_run silent; check "cloud reuse: a red verdict drops the earlier pass" 'runs_here'
+forget; cl_run named; check "cloud reuse: exit 0 with failed names is not kept" '[ $(passes) = 0 ]'
+forget; cl_run wrongtree; check "cloud reuse: a verdict for another tree is not kept" '[ $(passes) = 0 ]'
+forget; cl_run badjson; check "cloud reuse: a broken result is not kept" '[ $(passes) = 0 ]'
+forget; cl_run silent; check "cloud reuse: no answer is not kept" '[ $(passes) = 0 ]'
+printf '# cloud: tools/cloud.sh\n*\t%s\ta.ts\n*\t%s\ta.ts\n' $c1 $c2 > $cm
+forget; cl_run partial; check "cloud reuse: a partial result keeps only the command with a verdict" '[ $rc = 0 ] && [ $(passes) = 1 ]'
+c4="echo big4 >> $cc; exit \$(cat $cb/rc)"; printf '# cloud: tools/cloud.sh\n*\t%s\ta.ts\n' $c4 > $cm; echo 0 > $cb/rc
+seed; echo 1 > $cb/rc; cl_run silent --fresh --no-cloud; check "cloud reuse: a red run here drops the cloud pass" '[ $rc = 1 ] && [ $(passes) = 0 ]'
+printf '# cloud: tools/cloud.sh\n*\t%s\ta.ts\n*\techo z >> a.ts\t-\n' $c1 > $cm
+forget; cl_run ok; check "cloud reuse: a tree changed during the gate keeps nothing" '[ $rc = 0 ] && [ $(passes) = 0 ]'
+git -C $cr checkout -q -- a.ts
 rm -rf $cr $cb
 
 # gates.sh logs (26/12: three red gate commands cost a second run each, because their output was thrown away; one stayed unexplained).
