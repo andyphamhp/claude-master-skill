@@ -124,6 +124,13 @@ elif cloud:
     out.append("same: nothing to compare the cloud runs with (no earlier figure for these commands)")
 else:
     out.append("same: no cloud result that day, every test ran on this Mac" if here or fallbacks else "same: no test run that day")
+# the tests that ran out of time in the cloud and were run again here: rows of the runner's own list (run.py keep_timeouts); the verdict stays the last line
+try:
+    with open(pathlib.Path.home() / ".cache/schuco-cloud-tests/timeouts.tsv", errors="replace") as h:
+        late = [x for x in (line.split("\t") for line in h) if x[0] == day]
+    out.insert(-1, "timed out in the cloud, run here: %d test(s) in %d run(s)" % (len(late), len({x[2] for x in late if len(x) > 2})))
+except FileNotFoundError:
+    out.insert(-1, "timed out in the cloud, run here: 0 test(s) in 0 run(s)")
 print("\n".join(out))
 PY
 fi

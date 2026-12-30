@@ -278,6 +278,7 @@ check "perf-report --cloud: a day with only fallbacks" '[ $rc = 0 ] && [[ $out =
 crep 2027-01-02
 check "perf-report --cloud: a day without cloud runs" '[ $rc = 0 ] && [[ $out == *"runs cloud 0"*"suite runs here 1"* ]] && [[ ${${(f)out}[-1]} == "same: no cloud result"* ]]'
 crep 2027-02-01
+check "perf-report --cloud: the timed-out count stands above the verdict" '[[ ${${(f)out}[-2]} == "timed out in the cloud, run here: "* ]]'
 check "perf-report --cloud: an empty day" '[ $rc = 0 ] && [[ ${${(f)out}[-1]} == "same: no test run that day" ]]'
 crep nonsense
 check "perf-report --cloud: bad day → usage, exit 2" '[ $rc = 2 ]'
