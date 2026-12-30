@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Created by Andy
-# Close a finished implementer session: /exit its Claude, then end its screen (default) or close its iTerm window.
+# Close a finished implementer session: /exit its Claude (only from a plain input line, never into a prompt), then end its screen (default) or close its iTerm window.
 # Usage: close-session.sh <session-name>   (the -n name master launched it with)
 name=$1; [ -z "$name" ] && { echo "usage: close-session.sh <name> | --sweep [--master <master>]"; exit 2; }
 # --sweep --master M: touch only the sessions master M opened (state/session-masters.log) or that have no master record (older
@@ -112,6 +112,36 @@ leftovers() {   # <session-name>
   [ ${#keep} -gt 0 ] && echo "left running in $wt: ${(j:; :)keep}"
   return 0
 }
+# A key is typed into a session only when its screen was read and shows the plain input line (30/12: a session at a permission
+# prompt, and an Enter or Esc there answers it in Andy's name). Plain = the last pointer line near the bottom starts in column 0,
+# holds nothing (or the "Try …" hint, or exactly <typed>) and has a rule above and below. A menu, a dialog, text somebody is
+# typing, an empty or unreadable screen → not plain. screen draws "❯ " as "o"+NBSP and "─" as NUL.
+plain_input() {   # <file> [typed]
+  python3 -I - "$1" "$2" 2>/dev/null <<'PY'
+import re, sys
+raw = open(sys.argv[1], "rb").read().replace(b"\0", b"-")
+try:
+    text = raw.decode("utf-8")
+except UnicodeDecodeError:
+    text = raw.decode("latin-1")
+typed = sys.argv[2]
+lines = [l.rstrip(" \t\r") for l in text.replace("\u2500", "-").split("\n") if l.strip(" \t\r")][-16:]
+found = [(i, m) for i, l in enumerate(lines) for m in [re.match("([ \t]*)(?:o\xa0|\u276f|>(?= |$))(.*)$", l)] if m]
+if not found:
+    sys.exit(1)
+i, m = found[-1]
+held = m.group(2).strip(" \t\xa0")
+ok = not m.group(1) and (held == typed or (not typed and held.startswith('Try "')))
+ok = ok and 0 < i < len(lines) - 1 and lines[i - 1].startswith("-----") and lines[i + 1].startswith("-----")
+sys.exit(0 if ok else 1)
+PY
+}
+# What a detached screen shows now, into <file> (empty when it cannot be read).
+hardcopy() {   # <screen> <file>
+  rm -f $2; $scr -S $1 -p 0 -X hardcopy $2 >/dev/null 2>&1
+  local i; for i in {1..20}; do [ -s $2 ] && return 0; sleep 0.1; done
+  return 1
+}
 # --orphan-check (tests): print what the python rule would do ("kill <pid>" / "suspect <pid> <age>s <cwd>"), kill nothing.
 [ "$name" = "--orphan-check" ] && { MASTER_ORPHAN_DRY=1 orphans; exit 0; }
 # launcher files of sessions that are not running any more pile up in state/: drop those older than a day
@@ -201,20 +231,44 @@ line=$(ps -axo pid=,tty=,command= | grep -E "claude -n $name( |$)" | grep -v gre
 [ -z "$line" ] && { echo "no running session named $name"; leftovers $name; exit 1; }
 pid=${${(z)line}[1]}; tty=/dev/${${(z)line}[2]}
 # A screen session: type /exit, then Enter as its own keystroke (sent together, Claude takes them as a paste and does not run it;
-# -p 0 is needed for a detached session). Still running after 20 s → quit the screen (hang-up ends claude). No AppleScript.
+# -p 0 is needed for a detached session), each only into a plain input line just read (plain_input). Anything else: no key at
+# all. Still running after 20 s, or nothing typed → quit the screen (hang-up ends claude). No AppleScript.
 if $scr -ls 2>/dev/null | grep -qE "[0-9]+\.${name}[[:space:]]"; then
   sf=$(scr_full $name); sf=${sf:-$name}
-  $scr -S $sf -p 0 -X stuff '/exit'; sleep 1; $scr -S $sf -p 0 -X stuff $'\r'
-  for i in {1..20}; do kill -0 $pid 2>/dev/null || break; sleep 1; done
+  mkdir -p $state_dir; hc=${state_dir:A}/hardcopy-close-$name
+  if hardcopy $sf $hc && plain_input $hc; then
+    $scr -S $sf -p 0 -X stuff '/exit'; sleep 1
+    if hardcopy $sf $hc && plain_input $hc /exit; then
+      $scr -S $sf -p 0 -X stuff $'\r'
+      for i in {1..20}; do kill -0 $pid 2>/dev/null || break; sleep 1; done
+    fi
+  fi
+  rm -f $hc
   kill -0 $pid 2>/dev/null && { $scr -S $sf -X quit >/dev/null 2>&1; sleep 2; }
   kill -0 $pid 2>/dev/null && { echo "$name (pid $pid) did not exit, screen quit did not end it"; exit 1; }
   state_lock; sed -i "" "/ $name\$/d" ${MASTER_STATE_DIR:-${0:A:h}/state}/windows.log 2>/dev/null; sed -i "" "/^$name /d" ${MASTER_STATE_DIR:-${0:A:h}/state}/session-masters.log 2>/dev/null; state_unlock
   perf_event closed $name "screen item=$name"
   echo "closed $name (screen)"; leftovers $name; exit 0
 fi
-# The iTerm call "succeeds" even when no tab has this tty (04/12: a Terminal.app session never got /exit), so it must
-# report a match; no match (or iTerm not answering) → try Terminal.app.
-hit=$(osa -e "tell application \"iTerm2\" to repeat with w in windows
+# A window: the same rule. Its text is read first (iTerm2; no tab there has this tty, or iTerm not answering → Terminal.app:
+# 04/12 a Terminal.app session never got /exit), and /exit goes only to the app whose tab showed the plain input line.
+mkdir -p $state_dir; hc=$state_dir/hardcopy-close-$name; app=iTerm2
+osa -e "tell application \"iTerm2\" to repeat with w in windows
+  repeat with t in tabs of w
+    repeat with s in sessions of t
+      if tty of s is \"$tty\" then return contents of s
+    end repeat
+  end repeat
+end repeat" > $hc 2>/dev/null
+[ -s $hc ] || { app=Terminal; osa -e "tell application \"Terminal\" to repeat with w in windows
+  repeat with t in tabs of w
+    if tty of t is \"$tty\" then return contents of t
+  end repeat
+end repeat" > $hc 2>/dev/null; }
+plain_input $hc; plain=$?; rm -f $hc
+[ $plain = 0 ] || { echo "$name (pid $pid): no plain input line on its screen, nothing typed; window left open"; exit 1; }
+if [ $app = iTerm2 ]; then
+  osa -e "tell application \"iTerm2\" to repeat with w in windows
   repeat with t in tabs of w
     repeat with s in sessions of t
       if tty of s is \"$tty\" then
@@ -223,12 +277,14 @@ hit=$(osa -e "tell application \"iTerm2\" to repeat with w in windows
       end if
     end repeat
   end repeat
-end repeat" 2>/dev/null)
-[ "$hit" = hit ] || osa -e "tell application \"Terminal\" to repeat with w in windows
+end repeat" >/dev/null 2>&1
+else
+  osa -e "tell application \"Terminal\" to repeat with w in windows
   repeat with t in tabs of w
     if tty of t is \"$tty\" then do script \"/exit\" in t
   end repeat
 end repeat" >/dev/null 2>&1
+fi
 for i in {1..20}; do kill -0 $pid 2>/dev/null || break; sleep 1; done
 kill -0 $pid 2>/dev/null && { echo "$name (pid $pid) did not exit after /exit; window left open"; exit 1; }
 # A window started with the launcher as its command closes by itself when claude exits; this only closes older shell windows.

@@ -1,0 +1,37 @@
+DENY	screen -S eds -p 0 -X stuff $'\e'
+DENY	screen -S eds -p 0 -X stuff $'\033'
+DENY	screen -S eds -p 0 -X stuff $'\033[B'
+DENY	screen -S eds -p 0 -X stuff $'\r'
+DENY	screen -S eds -p 0 -X stuff $'\n'
+DENY	screen -S eds -p 0 -X stuff '^M'
+DENY	screen -S eds -p 0 -X stuff "\r"
+DENY	screen -S eds -p 0 -X stuff '\015'
+DENY	screen -S eds -p 0 -X stuff '^['
+DENY	screen -S eds -p 0 -X stuff y
+DENY	screen -S eds -p 0 -X stuff 'Y'
+DENY	screen -S eds -p 0 -X stuff "1"
+DENY	screen -S eds -p 0 -X stuff 2
+DENY	screen -S eds -p 0 -X stuff yes
+DENY	screen -S eds -p 0 -X stuff "$msg"
+DENY	screen -S eds -p 0 -X stuff $(cat m.txt)
+DENY	screen -S eds -p 0 -X stuff 'go'$'\r'
+DENY	screen -S eds -p 0 -X eval 'stuff "\015"'
+DENY	cd /tmp && screen -S eds -p 0 -X stuff $'\e'
+DENY	sleep 2; screen -S eds -X stuff 1
+DENY	timeout 5 /usr/bin/screen -S eds -p 0 -X stuff $'\r'
+DENY	$sc -S eds -p 0 -X stuff $'\r'
+DENY	for s in a b; do screen -S $s -p 0 -X stuff $'\e'; done
+DENY	zsh -c "screen -S eds -p 0 -X stuff y"
+DENY	echo ok\nscreen -S eds -p 0 -X stuff $'\r'
+allow	screen -ls
+allow	screen -S eds -p 0 -X hardcopy /tmp/hc.txt
+allow	screen -S eds -X quit
+allow	screen -dmS m-x -t x zsh /tmp/launch.sh
+allow	screen -S eds -p 0 -X stuff '/exit'
+allow	git commit -m "never screen -X stuff $'\r' into a session"
+allow	grep -rn "X stuff" ~/.claude/skills/master
+allow	~/.claude/skills/master/close-session.sh eds
+allow	~/.claude/skills/master/open-session.sh eds sonnet brief.md /tmp/p
+allow	cat > note.md <<'E'\nscreen -S eds -X stuff y\nE
+allow	echo ${#${=F}}
+allow	pkill vitest

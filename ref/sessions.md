@@ -52,6 +52,17 @@ refuses before making anything: brief not in that commit, folder exists, link ta
 - Nested `start_session` only when Andy asks for it. An iTerm session has no `local_…` link; name it in the digest. Its end of turn
   does NOT reach master by itself: it reports by `SendMessage` ("done: …"), so the heartbeat is what notices a silent one.
 
+## §andy-word — a session needs Andy's yes
+Andy 30/12 08:32: "Sắp tới tôi đi nước ngoài 1 tháng, tôi k muốn phải gõ lệnh này 1 lần nào nữa". He is never sent to
+`screen -r` to type a word, and master types none into a session's screen for him (30/12: a session stood five hours on that).
+A session stands at a permission prompt, or wants Andy's own word for a step:
+1. Master asks him in your own chat (master's chat; he reads it on his phone): what the step does, in Vietnamese, one word to
+   answer. Every step the yes should cover is written out there.
+2. With his yes: keep a quote of it with the time. Make sure the paused session's work is pushed, or saved as a patch, then close
+   it (`close-session.sh`) and open a new one on the same branch with that quote in its brief.
+3. No yes = the step waits. It is not given to another session and master does not do it.
+A yes in master's chat covers exactly the steps he was shown, nothing that came up afterwards: ask again.
+
 ## §limits — sessions per project, machine check, queue
 Andy 02/12: "nếu quá nhiều việc thì cần có max task, vượt quá max thì cho vào queue"; Andy 03/12: "Mỗi dự án phải có tối thiểu 1
 session chứ. Tối đa 4. Check hiệu năng của máy trước khi cho phép mở session". The limit is **per project** (project = the repo,

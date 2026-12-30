@@ -48,6 +48,7 @@
 #                      minutes after it was opened: it sits dead (a startup question), once per opening
 #   PROMPT <session> <question>                       a session THIS master opened sits on a permission prompt ("Do you want to
 #                      proceed?" …, the folder-trust or held-message dialog): once per prompt (a new one, or the same one after it cleared and came back, wakes again)
+#                      The line ends "do not press Esc or answer; ask Andy in your own chat" (30/12: an Esc was read as Andy's no)
 #   CHANNEL <n> new: <first line>                     new messages on the project's channel
 #   METRICS <last log line>                           the metrics publish failed (or: METRICS stale …, the log is not written any more)
 #   CHANNEL-ERROR rc=<n> <first stderr line>          the channel command itself fails (once per distinct failure)
@@ -306,7 +307,7 @@ check() {
       if [ -n "$p" ]; then
         rm -f $st/prompt-$sname.miss
         [ -f $st/asked-$sname ] || { date +%s > $st/asked-$sname; perf_event prompt $sname; }   # never the question: it quotes a command
-        [ "$(cat $st/prompt-$sname 2>/dev/null)" = "${p#*$'\t'}" ] || { out+=("PROMPT $sname ${p%$'\t'*}"); echo "${p#*$'\t'}" > $st/prompt-$sname; }
+        [ "$(cat $st/prompt-$sname 2>/dev/null)" = "${p#*$'\t'}" ] || { out+=("PROMPT $sname ${p%$'\t'*} · do not press Esc or answer; ask Andy in your own chat");echo "${p#*$'\t'}" > $st/prompt-$sname; }
       elif [ -f $st/prompt-$sname.miss ]; then   # absent on two checks in a row: cleared (timed to the first of the two)
         [ -f $st/asked-$sname ] && perf_event prompt-cleared $sname "$(( $(cat $st/prompt-$sname.miss) - $(cat $st/asked-$sname) ))s"
         rm -f $st/prompt-$sname $st/prompt-$sname.miss $st/asked-$sname

@@ -1,5 +1,19 @@
 {
   "env": {
     "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "75"
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I \"$HOME/.claude/skills/master/session-guard.py\" master || { echo 'master guard failed: this command was not checked' >&2; exit 1; }",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
   }
 }

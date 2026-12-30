@@ -1442,12 +1442,13 @@ printf 'screen /dev/%s %s\n' $tp $np > $tmp/windows.log; echo "$np prompt-mA" > 
 printf '#!/bin/zsh\n[ "$1" = -ls ] && { printf "\\t77.%s\\t(Detached)\\n"; exit 0; }\ncp %s/screen-fixture "$7"\n' $np $tmp > $tmp/screen-prompt; chmod +x $tmp/screen-prompt
 pfix() { printf 'ls -la x\n\nDo you want to proceed?\n\xe2\x9d\xaf 1. Yes\n  2. No\n' > $tmp/screen-fixture; }
 pfix; export MASTER_SCREEN=$tmp/screen-prompt
-out=$($w prompt-mA --once); check "watch prompt: a permission prompt on a live screen → one PROMPT line" '[ "$out" = "PROMPT $np Do you want to proceed?" ]'
+na=" · do not press Esc or answer; ask Andy in your own chat"
+out=$($w prompt-mA --once); check "watch prompt: a permission prompt on a live screen → one PROMPT line" '[ "$out" = "PROMPT $np Do you want to proceed?$na" ]'
 out=$($w prompt-mA --once); check "watch prompt: the same prompt again → no line" '[ -z "$out" ]'
 printf 'all done\n' > $tmp/screen-fixture; out=$($w prompt-mA --once); check "watch prompt: the prompt cleared → no line" '[ -z "$out" ]'
 pfix; out=$($w prompt-mA --once); check "watch prompt: one blank check in between is not a clear → silent" '[ -z "$out" ]'
 printf 'all done\n' > $tmp/screen-fixture; $w prompt-mA --once >/dev/null; $w prompt-mA --once >/dev/null
-pfix; out=$($w prompt-mA --once); check "watch prompt: the same prompt back after it cleared → wakes again" '[ "$out" = "PROMPT $np Do you want to proceed?" ]'
+pfix; out=$($w prompt-mA --once); check "watch prompt: the same prompt back after it cleared → wakes again" '[ "$out" = "PROMPT $np Do you want to proceed?$na" ]'
 check "watch prompt: events.log gets the prompt and the time until it cleared, never the question" 'grep -q "	prompt	$np	" $tmp/perf/events.log && grep -qE "	prompt-cleared	$np	[0-9]+s$" $tmp/perf/events.log && ! grep -q "want to proceed" $tmp/perf/events.log'
 check "launch prompt: short single-purpose commands, a refused one is not sent again" 'grep -q "mỗi lệnh shell ngắn" $skill/open-session.sh && grep -q "bị từ chối thì không gửi lại" $skill/open-session.sh'
 printf 'Do you want to proceed?\n\xe2\x9d\xaf 1. Yes\n  2. No\n\xe2\x9c\xbb Working... (esc to interrupt)\n' > $tmp/screen-fixture
@@ -1455,30 +1456,30 @@ rm -f $tmp/watch-prompt-mA/prompt-*; out=$($w prompt-mA --once); check "watch pr
 printf 'echo Do you want to proceed?\nDo you want to proceed?\nran fine\nmore output\n' > $tmp/screen-fixture
 out=$($w prompt-mA --once); check "watch prompt: the phrase as tool output with no menu → no PROMPT" '[ -z "$out" ]'
 printf 'cat y\n\nDo you want to make this edit to z?\n\xe2\x9d\xaf 1. Yes\n  2. No\n' > $tmp/screen-fixture
-out=$($w prompt-mA --once); check "watch prompt: an edit prompt with its menu wakes" '[ "$out" = "PROMPT $np Do you want to make this edit to z?" ]'
+out=$($w prompt-mA --once); check "watch prompt: an edit prompt with its menu wakes" '[ "$out" = "PROMPT $np Do you want to make this edit to z?$na" ]'
 rm -f $tmp/watch-prompt-mA/asked-*; printf 'all done\n' > $tmp/screen-fixture; $w prompt-mA --once >/dev/null; $w prompt-mA --once >/dev/null
 check "watch prompt: a prompt recorded by the old watch (no asked- file) is cleared too" '[ -z "$(print -l $tmp/watch-prompt-mA/prompt-*(N))" ]'
 printf 'Do you want to proceed?\n\xe2\x9d\xaf 1. Yes\n  2. No\n\n> \n  ? for shortcuts\n' > $tmp/screen-fixture
 out=$($w prompt-mA --once); check "watch prompt: a quoted menu above an idle input box → no PROMPT" '[ -z "$out" ]'
 printf 'Do you want to proceed?\no\2401. Yes\n  2. No\n' > $tmp/screen-fixture
-out=$($w prompt-mA --once); check "watch prompt: a real screen-4.00 menu line (o + no-break space) → PROMPT" '[ "$out" = "PROMPT $np Do you want to proceed?" ]'
+out=$($w prompt-mA --once); check "watch prompt: a real screen-4.00 menu line (o + no-break space) → PROMPT" '[ "$out" = "PROMPT $np Do you want to proceed?$na" ]'
 printf 'Do you want to proceed?\no\2401. Yes\n  2. No\n\no\240Ch\n  bypass permissions on (shift+tab to cycle)\n' > $tmp/screen-fixture
 rm -f $tmp/watch-prompt-mA/prompt-*; out=$($w prompt-mA --once); check "watch prompt: a quoted menu above a real idle input line + footer → no PROMPT" '[ -z "$out" ]'
 printf 'Do you want to proceed?\no\2401. Yes\n  2. No\n\no\n' > $tmp/screen-fixture
 rm -f $tmp/watch-prompt-mA/prompt-*; out=$($w prompt-mA --once); check "watch prompt: a quoted menu above an empty input line → no PROMPT" '[ -z "$out" ]'
 out=$($w prompt-mB --once); check "watch prompt: another master's session is not reported" '[ -z "$out" ]'
 printf 'Accessing workspace:\n /x/y\n\n\xe2\x9d\xaf No, exit\n  Yes, I trust this folder\n\nEnter to confirm\n' > $tmp/screen-fixture
-rm -f $tmp/watch-prompt-mA/prompt-*; out=$($w prompt-mA --once); check "watch prompt: the folder-trust dialog → PROMPT" '[ "$out" = "PROMPT $np folder-trust dialog (Yes, I trust this folder / No, exit)" ]'
+rm -f $tmp/watch-prompt-mA/prompt-*; out=$($w prompt-mA --once); check "watch prompt: the folder-trust dialog → PROMPT" '[ "$out" = "PROMPT $np folder-trust dialog (Yes, I trust this folder / No, exit)$na" ]'
 printf 'Message from schuco-lead held for approval\n\n\xe2\x9d\xaf Deny\n  Deliver\n' > $tmp/screen-fixture
-rm -f $tmp/watch-prompt-mA/prompt-*; out=$($w prompt-mA --once); check "watch prompt: the held-message dialog (Deny / Deliver) → PROMPT" '[ "$out" = "PROMPT $np held message dialog (Deny / Deliver)" ]'
+rm -f $tmp/watch-prompt-mA/prompt-*; out=$($w prompt-mA --once); check "watch prompt: the held-message dialog (Deny / Deliver) → PROMPT" '[ "$out" = "PROMPT $np held message dialog (Deny / Deliver)$na" ]'
 printf 'grep said: Yes, I trust this folder and No, exit\nalso Deliver it or Deny it\n' > $tmp/screen-fixture
 rm -f $tmp/watch-prompt-mA/prompt-*; out=$($w prompt-mA --once); check "watch prompt: the dialog words inside tool output → no PROMPT" '[ -z "$out" ]'
 printf 'Accessing workspace:\n\no\240No, exit\n  Yes, I trust this folder\n' > $tmp/screen-fixture
-rm -f $tmp/watch-prompt-mA/prompt-*; out=$($w prompt-mA --once); check "watch prompt: the folder-trust dialog as screen 4.00 draws it → PROMPT" '[ "$out" = "PROMPT $np folder-trust dialog (Yes, I trust this folder / No, exit)" ]'
+rm -f $tmp/watch-prompt-mA/prompt-*; out=$($w prompt-mA --once); check "watch prompt: the folder-trust dialog as screen 4.00 draws it → PROMPT" '[ "$out" = "PROMPT $np folder-trust dialog (Yes, I trust this folder / No, exit)$na" ]'
 printf '  Deny\n  Deliver\n\no\240\n  ? for shortcuts\n' > $tmp/screen-fixture
 rm -f $tmp/watch-prompt-mA/prompt-*; out=$($w prompt-mA --once); check "watch prompt: a quoted Deny/Deliver above an idle input box → no PROMPT" '[ -z "$out" ]'
 printf 'Do you trust the files in this folder?\n\n\xe2\x9d\xaf 1. Yes, I trust this folder\n  2. No, exit\n' > $tmp/screen-fixture
-rm -f $tmp/watch-prompt-mA/prompt-*; out=$($w prompt-mA --once); check "watch prompt: the numbered folder-trust dialog → PROMPT" '[ "$out" = "PROMPT $np folder-trust dialog (Yes, I trust this folder / No, exit)" ]'
+rm -f $tmp/watch-prompt-mA/prompt-*; out=$($w prompt-mA --once); check "watch prompt: the numbered folder-trust dialog → PROMPT" '[ "$out" = "PROMPT $np folder-trust dialog (Yes, I trust this folder / No, exit)$na" ]'
 export MASTER_SCREEN=$tmp/no-ui; kill $(ps -axo pid=,command= | awk -v n="claude -n $np" 'index($0,n) && !/awk/ {print $1}') 2>/dev/null
 : > $tmp/windows.log; rm -f $tmp/session-masters.log $tmp/screen-fixture; rm -rf $tmp/watch-prompt-m*
 
@@ -2098,6 +2099,94 @@ check "SKILL.md and ref/sessions.md: the heavy rule names the exception" '[ $(gr
 wait $lpids 2>/dev/null
 rm -rf "${lw:?}"
 # skill-heavy-nest end
+
+# skill-no-screen-typing: Andy never has to open a session's screen to type a word (30/12)
+# (a) the shapes Claude Code cannot read are refused before it asks
+while IFS=$'\t' read -r want gc; do
+  gc=${gc//\\n/$'\n'}; got=$([ -n "$(sg "$gc")" ] && echo DENY || echo allow)
+  check "guard shape: $want ${gc//$'\n'/\\n}" '[ $got = $want ]'
+done < $skill/tests/guard-shape-cases.tsv
+out=$(sg 'echo ${#${=F}}')
+check "guard shape: the reason says split it, and that nothing ran" '[[ $out == *"split it: one plain command per call, edits with the Edit tool"* && $out == *"Nothing in this command ran"* ]]'
+# (b) master's own hook: no key typed into a session's screen
+nh=$tmp/nst-home; mkdir -p $nh/.claude/skills; ln -s $skill $nh/.claude/skills/master
+mhook=$(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["hooks"]["PreToolUse"][0]["hooks"][0]["command"])' $skill/master-settings.json 2>/dev/null)
+mg() { python3 -I -c 'import json,sys;print(json.dumps({"tool_name":"Bash","tool_input":{"command":sys.argv[1]}}))' "$1" | HOME=$nh sh -c "$mhook"; }
+while IFS=$'\t' read -r want gc; do
+  gc=${gc//\\n/$'\n'}; o=$(mg "$gc" 2>&1); rc=$?; got=$([[ $o == *'"permissionDecision": "deny"'* ]] && echo DENY || echo allow)
+  check "master guard: $want ${gc//$'\n'/\\n}" '[ -n "$mhook" ] && [ $got = $want ] && [ $rc = 0 ]'
+done < $skill/tests/guard-master-cases.tsv
+o=$(mg 'screen -S eds -p 0 -X stuff 1'); check "master guard: the reason says ask Andy in your own chat" '[[ $o == *"ask Andy in your own chat"* && $o == *"andy-word"* ]]'
+o=$(print -r -- 'not json' | HOME=$nh sh -c "$mhook" 2>&1); rc=$?
+check "master guard: input it cannot read → says so, does not block" '[ -n "$mhook" ] && [ $rc = 1 ] && [[ $o == *"not checked"* ]]'
+o=$(print -r -- '{}' | HOME=$tmp/nst-nowhere sh -c "$mhook" 2>&1); rc=$?
+check "master guard: script missing → says so, does not block (never exit 2)" '[ -n "$mhook" ] && [ $rc = 1 ] && [[ $o == *"not checked"* ]]'
+python3 -I - $skill/master-settings.json <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+cmd = d["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+assert d == {"env": {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "75"},
+             "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": cmd, "timeout": 10}]}]}}
+PY
+check "master-settings.json: the env value and one PreToolUse hook, nothing else" '[ $? = 0 ]'
+# (c) close-session types /exit only into a plain input line it has read
+cat > $stub/screen-nst <<'STUB'
+#!/bin/zsh
+d=${0:h:h}
+[ "$1" = -ls ] && { printf '\t123.%s\t(Detached)\n' "$(cat $d/nst-name)"; exit 0; }
+print -r -- "$*" >> $d/nst-calls
+[[ "$*" == *"-X hardcopy"* ]] && { cp $d/nst-screen ${@[-1]}; exit 0; }
+[[ "$*" == *"-X stuff /exit"* ]] && cp $d/nst-after $d/nst-screen
+[[ "$*" == *"-X stuff "$'\r'* || "$*" == *"-X quit"* ]] && kill $(cat $d/nst-pid)
+exit 0
+STUB
+chmod +x $stub/screen-nst
+rule='\000\000\000\000\000\000\000\000\000\000\000\000'
+box() { printf "  done.\n$rule probe-nst $rule\n$1\n$rule$rule\n  probe-nst · Sonnet\n  bypass permissions on (shift+tab to cycle)\n"; }
+nst() {  # <case>: run close-session on a fake claude; $tmp/nst-screen and nst-after are set by the caller
+  print -r -- probe-nst-$1-$$ > $tmp/nst-name; rm -f $tmp/nst-calls
+  zsh -c "exec -a 'claude -n probe-nst-$1-$$ --model x' sleep 60" & print $! > $tmp/nst-pid; sleep 0.5
+  out=$(MASTER_SCREEN=$stub/screen-nst $skill/close-session.sh probe-nst-$1-$$ 2>&1); rc=$?
+  calls=$(cat $tmp/nst-calls 2>/dev/null); kill $(cat $tmp/nst-pid) 2>/dev/null
+}
+box 'o\240' > $tmp/nst-screen; box 'o\240/exit' > $tmp/nst-after; nst plain
+check "close: a plain input line → /exit, then Enter" '[[ $calls == *"-X stuff /exit"* && $calls == *"-X stuff "$'"'"'\r'"'"'* && $rc = 0 && $out == "closed probe-nst-plain-"* ]]'
+printf '──────────────\n❯ \n──────────────\n  ? for shortcuts\n' > $tmp/nst-screen; printf '──────────────\n❯ /exit\n──────────────\n' > $tmp/nst-after; nst utf8
+check "close: the same drawn in UTF-8 → /exit, then Enter" '[[ $calls == *"-X stuff /exit"* && $calls == *"-X stuff "$'"'"'\r'"'"'* && $rc = 0 ]]'
+printf " Bash command\n Do you want to proceed?\n o\240 1. Yes\n   2. No\n Esc to cancel\n" > $tmp/nst-screen; nst menu
+check "close: a question menu → no key, only quit" '[[ $calls != *"-X stuff"* && $calls == *"-X quit"* && $rc = 0 ]]'
+box 'o\240 1. Yes, do it' > $tmp/nst-screen; nst menubox
+check "close: a numbered choice between two rules → no key" '[[ $calls != *"-X stuff"* && $calls == *"-X quit"* ]]'
+printf 'Do you trust this folder?\no\240No, exit\n  Yes, I trust this folder\n' > $tmp/nst-screen; nst trust
+check "close: the folder-trust dialog → no key" '[[ $calls != *"-X stuff"* && $calls == *"-X quit"* ]]'
+: > $tmp/nst-screen; nst empty
+check "close: an empty hardcopy → no key, only quit" '[[ $calls != *"-X stuff"* && $calls == *"-X quit"* && $rc = 0 ]]'
+box 'o\240half typed words' > $tmp/nst-screen; nst typed
+check "close: text already in the input line → no key" '[[ $calls != *"-X stuff"* && $calls == *"-X quit"* ]]'
+box 'o\240' > $tmp/nst-screen; printf ' Do you want to proceed?\n o\240 1. Yes\n' > $tmp/nst-after; nst race
+check "close: a prompt that appears after /exit → no Enter" '[[ $calls == *"-X stuff /exit"* && $calls != *"-X stuff "$'"'"'\r'"'"'* && $calls == *"-X quit"* ]]'
+# the iTerm / Terminal.app branch: the same rule
+cat > $stub/osa-nst <<'STUB'
+#!/bin/zsh
+d=${0:h:h}
+print -r -- "$*" >> $d/nst-osa
+[[ "$*" == *contents* ]] && { cat $d/nst-screen; exit 0; }
+[[ "$*" == *"write text"* ]] && { kill $(cat $d/nst-pid); echo hit; }
+exit 0
+STUB
+chmod +x $stub/osa-nst
+nsto() {
+  rm -f $tmp/nst-osa; zsh -c "exec -a 'claude -n probe-nsto-$1-$$ --model x' sleep 40" & print $! > $tmp/nst-pid; sleep 0.5
+  out=$(MASTER_SCREEN=$stub/screen-noop MASTER_OSASCRIPT=$stub/osa-nst $skill/close-session.sh probe-nsto-$1-$$ 2>&1); rc=$?; calls=$(cat $tmp/nst-osa); kill $(cat $tmp/nst-pid) 2>/dev/null; }
+printf '──────────────\n❯ \n──────────────\n' > $tmp/nst-screen; nsto plain
+check "close (window): a plain input line → write text /exit" '[[ $calls == *"write text"* && $rc = 0 ]]'
+printf ' Do you want to proceed?\n ❯ 1. Yes\n   2. No\n' > $tmp/nst-screen; nsto menu
+check "close (window): a question menu → nothing typed, window left open" '[[ $calls != *"write text"* && $calls != *"do script"* && $rc = 1 && $out == *"nothing typed"* ]]'
+# (d) watch, the ref files and the brief template
+check "ref/watch.md §PROMPT: no Esc, no answer, ask Andy" 'w_=$(sed -n "/^## §PROMPT/,/^## §[^P]/p" $skill/ref/watch.md); [[ $w_ == *"do not press Esc or answer"* && $w_ == *"andy-word"* && $w_ != *"decline it"* ]]'
+check "ref/sessions.md §andy-word: ask in own chat, quote with time, keep the work, no yes = wait" 'a_=$(sed -n "/^## §andy-word/,/^## §[^a]/p" $skill/ref/sessions.md); [[ $a_ == *"your own chat"* && $a_ == *"quote"*"time"* && $a_ == *"patch"* && $a_ == *"No yes"* && $a_ == *"exactly the steps"* ]]'
+check "SKILL.md brief template says one plain command, once" '[ $(grep -c "one plain command per call" $skill/SKILL.md) = 1 ]'
+# skill-no-screen-typing end
 
 # before the cleanup quits them: the suite itself leaves no screen session (open-session.sh under a stub screen makes none)
 sl=$(screens_left | tr '\n' ' ')

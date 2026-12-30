@@ -1,10 +1,11 @@
 # Created by Andy
 # The rules of session-guard.sh (kept apart so its quotes need no shell escaping). Prints the deny reason, or nothing.
 import json, os, re, sys, time
+MASTER = sys.argv[1:] == ["master"]   # master's own hook (master-settings.json): only the screen rule
 try:
     d = json.load(sys.stdin)
 except Exception:
-    sys.exit(0)
+    sys.exit(1 if MASTER else 0)   # master's hook says "not checked" on 1 and lets the command run
 if d.get("tool_name") != "Bash":
     sys.exit(0)
 c = (d.get("tool_input") or {}).get("command") or ""
@@ -65,6 +66,157 @@ def strip_heredocs(s):
             line_start = i + 1
         out.append(ch); i += 1
     return s if pending else "".join(out)
+# Master types no key into a session's screen (30/12: it pressed Esc on a permission prompt, the session took that as Andy's no
+# and stood still five hours). Text without a key in it (close-session's '/exit' on its own) passes.
+WRAPPERS = {"then", "do", "else", "elif", "if", "while", "until", "!", "{", "command", "time", "exec", "nohup", "nice", "sudo",
+            "env", "xargs", "timeout", "gtimeout", "eval", "noglob", "builtin"}
+def ansi_c(t):   # the value of $'...'
+    def one(m):
+        e = m.group(1)
+        if e[0] in "xu":
+            return chr(int(e[1:], 16))
+        if e[0] in "01234567":
+            return chr(int(e, 8))
+        if e[0] == "c":
+            return chr(ord(e[1].upper()) ^ 64)
+        return {"e": "\x1b", "E": "\x1b", "n": "\n", "r": "\r", "t": "\t", "a": "\a", "b": "\b"}.get(e, e)
+    return re.sub(r"\\(x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|[0-7]{1,3}|c.|.)", one, t, flags=re.S)
+def commands(s):
+    """The simple commands of a command line, each a list of (word, holds an expansion)."""
+    cmds, cur, w, dyn, has, i, n = [], [], [], False, False, 0, len(s)
+    def end_word():
+        nonlocal w, dyn, has
+        if has:
+            cur.append(("".join(w), dyn))
+        w, dyn, has = [], False, False
+    def end_cmd():
+        nonlocal cur
+        end_word()
+        if cur:
+            cmds.append(cur)
+        cur = []
+    while i < n:
+        ch = s[i]
+        if ch in " \t":
+            end_word(); i += 1
+        elif ch == "#" and not has:
+            j = s.find("\n", i); i = n if j < 0 else j
+        elif s.startswith("$(", i) or ch == "`":
+            dyn, has = True, True; end_cmd(); i += 2 if ch == "$" else 1
+        elif ch in ";&|()\n":
+            end_cmd(); i += 1
+        elif ch == "\\":
+            if s[i + 1:i + 2] != "\n":
+                w.append(s[i + 1:i + 2]); has = True
+            i += 2
+        elif s.startswith("$'", i):
+            m = re.compile(r"(?:\\.|[^'\\])*", re.S).match(s, i + 2)
+            w.append(ansi_c(m.group(0))); has = True; i = m.end() + 1
+        elif ch == "'":
+            j = s.find("'", i + 1); j = n if j < 0 else j
+            w.append(s[i + 1:j]); has = True; i = j + 1
+        elif ch == '"':
+            m = re.compile(r'(?:\\.|[^"\\])*', re.S).match(s, i + 1)
+            body = m.group(0)
+            dyn = dyn or bool(re.search(r"(?<!\\)(?:\$[\w{(@*#?]|`)", body))
+            w.append(re.sub(r'\\([$`"\\\n])', r"\1", body)); has = True; i = m.end() + 1
+        else:
+            dyn = dyn or ch == "$"
+            w.append(ch); has = True; i += 1
+    end_cmd()
+    return cmds
+def presses_key(text):
+    return bool(re.search(r"[\x00-\x1f\x7f]", text)                     # Esc, Enter, any control key
+                or re.search(r"\\(?:[0-7]|[enrtx]|c)|\^[@-_a-z?]", text)   # the same in screen's own spelling
+                or re.fullmatch(r"\s*(?:y|yes|n|no|\d+)\s*", text, re.I))  # an answer
+def types_into_screen(s):
+    for cmd in commands(s):
+        k = 0
+        while k < len(cmd) and (re.match(r"[A-Za-z_]\w*=", cmd[k][0]) or os.path.basename(cmd[k][0]) in WRAPPERS
+                                or (k and re.fullmatch(r"-\S*|\d+[smhd]?", cmd[k][0]))):
+            k += 1
+        if k == len(cmd):
+            continue
+        name = os.path.basename(cmd[k][0])
+        vals = [v for v, _ in cmd[k:]]
+        if name in ("sh", "bash", "zsh") and "-c" in vals[:-1] and types_into_screen(vals[vals.index("-c") + 1]):
+            return True
+        if name != "screen" and not cmd[k][1]:
+            continue
+        for j in range(k, len(cmd) - 1):
+            if cmd[j][0] != "-X":
+                continue
+            payload = cmd[j + 2:]
+            if cmd[j + 1][0] == "eval" and any("stuff" in v for v, _ in payload):
+                return True
+            if cmd[j + 1][0] == "stuff" and (not payload or any(x for _, x in payload)
+                                             or presses_key("".join(v for v, _ in payload))):
+                return True
+    return False
+# Claude Code asks for permission, bypass mode or not, when its parser cannot read a command (30/12 a session stood five hours).
+# The shapes seen there: a zsh flag ${(…)…} and a ${ inside ${ (${#${=F}}); probed one by one. Refused before it asks, never
+# rewritten. Text the outer shell does not expand ('...', $'...', comments, a quoted heredoc) passes.
+UNREADABLE = re.compile(r"\$\{(?:\(|#?\$[{(])")
+def unreadable_shape(s):
+    i, n, stack, pending = 0, len(s), [], []
+    while i < n:
+        ch = s[i]
+        if ch == "\\":
+            i += 2; continue
+        if UNREADABLE.match(s, i):
+            return True
+        if stack and stack[-1] == '"':
+            if ch == '"':
+                stack.pop()
+            elif s.startswith("$(", i):
+                stack.append("("); i += 1
+            i += 1; continue
+        if s.startswith("$'", i):
+            i = re.compile(r"(?:\\.|[^'\\])*", re.S).match(s, i + 2).end() + 1; continue
+        if ch == "'":
+            j = s.find("'", i + 1); i = n if j < 0 else j + 1; continue
+        if ch == "#" and (i == 0 or s[i - 1] in " \t\n;&|("):
+            j = s.find("\n", i); i = n if j < 0 else j; continue
+        if s.startswith("((", i):   # arithmetic: its << is a shift, not a heredoc
+            j = s.find("))", i)
+            if j >= 0:
+                if UNREADABLE.search(s, i, j):
+                    return True
+                i = j + 2; continue
+        if s.startswith("<<<", i):
+            i += 3; continue
+        if s.startswith("<<", i):
+            m = re.compile(r"""<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|(\\?)([^\s;&|<>()'"]+))""").match(s, i)
+            if m:
+                g = m.groups()
+                pending.append((next(x for x in (g[1], g[2], g[4]) if x is not None), g[4] is not None and not g[3]))
+                i = m.end(); continue
+        if ch == '"' or ch == "(":
+            stack.append(ch)
+        elif ch == ")" and stack and stack[-1] == "(":
+            stack.pop()
+        elif ch == "\n" and pending:
+            i += 1
+            for term, expands in pending:
+                while i < n:
+                    j = s.find("\n", i); j = n if j < 0 else j
+                    ln = s[i:j]; i = j + 1
+                    if ln.strip(" \t") == term:
+                        break
+                    if expands and UNREADABLE.search(re.sub(r"\\.", "", ln)):
+                        return True
+            pending = []
+            continue
+        i += 1
+    return False
+none_ran = " Nothing in this command ran, not even what was chained before it (a commit, a push): run the rest again without this part."
+if MASTER:
+    if types_into_screen(strip_heredocs(c)):
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason":
+            "Do not type into a session's screen (no Esc, no Enter, no answer): a prompt there is not yours to answer. "
+            "Do not press anything; ask Andy in your own chat (ref/sessions.md §andy-word)." + none_ran}}))
+    sys.exit(0)
+unreadable = unreadable_shape(c)
 c = strip_heredocs(c)
 raw = c   # with its quotes: the SQL of a database command stands in them
 # Code inside `sh -c "..."` counts; any other quoted text (a commit message, a grep pattern) does not.
@@ -77,7 +229,6 @@ c = re.sub(r"'[^']*'", "''", c)
 # the start of a simple command: line or separator, then any wrappers (sudo -n, env -i X=1, nice -n 5, time, command, then, do…)
 wrap = r"(?:then|do|else|!|command|time|exec|nohup|nice(?:\s+-n\s*-?\d+)?|sudo(?:\s+-\S+)*|env(?:\s+-\S+)*(?:\s+\w+=\S*)*|xargs(?:\s+-\S+)*|timeout\s+\S+)"
 start = r"(?:^|[;&|(`{]|\$\()\s*(?:" + wrap + r"\s+)*"
-none_ran = " Nothing in this command ran, not even what was chained before it (a commit, a push): run the rest again without this part."
 killer = re.search(start + r"(?:/usr/bin/|/bin/)?(?:pkill|killall)\b", c, re.M) \
     or re.search(r"\bpgrep\b[^;&\n]*\|\s*xargs\s+(?:-\S+\s+)*kill\b", c) \
     or re.search(start + r"kill\b[^;&\n]*(?:\$\(|`)\s*pgrep\b", c, re.M)
@@ -134,3 +285,5 @@ elif re.search(wt_rm, c, re.M) and not (wt_targets and all(scratch.search(t) and
     print("Do not remove worktrees yourself: git-ignored test inputs were lost that way (03/12). Report done; master removes the worktree after checking its ignored files. (A scratch worktree of your own under /private/tmp or the scratchpad may go: give its literal path.)" + none_ran)
 elif rm_var:
     print('rm with a bare variable: if it is empty the path becomes /… . Write "${VAR:?}"/name (stops when VAR is empty) or a literal absolute path, and keep the rm in its own call.' + none_ran)
+elif unreadable:
+    print("Claude Code would stop on a permission prompt at ${(…) or a ${ inside ${ (it cannot read them) and the session would stand until somebody answers: split it: one plain command per call, edits with the Edit tool (or put the logic in a script file and run that)." + none_ran)
