@@ -1054,7 +1054,18 @@ sed -i '' 's|^case "\$\*" in|echo "$FOO $*" >> "$(dirname "$0")/calls"\ncase "$*
 printf 'engine/*\tnpx vitest run\n' > $lm; PATH=$lb/bin:$PATH lg --fresh
 check "gates rerun: vitest by file and title; a rerun that ran no test is not called green" '[[ $out == *"red again alone: FAIL  test/real.test.ts > s > a (1)"* && $out == *"green alone (load or order): FAIL  test/load.test.ts > s > b"* && $out == *"not run alone (the rerun did not show the test, exit 0): FAIL  test/gone.test.ts > s > c"* ]]'
 printf 'engine/*\tFOO=keep npx vitest run --project unit\n' > $lm; : > $lb/bin/calls; PATH=$lb/bin:$PATH lg --fresh
-check "gates rerun: keeps the command's options and environment; the title is matched whole" 'grep -qF "keep vitest run --project unit test/real.test.ts -t ^s\ a\ \(1\)$" $lb/bin/calls || { cat $lb/bin/calls; false; }'
+check "gates rerun: keeps the command's options and environment; the title is matched whole" 'grep -qF "keep vitest run --project unit test/real.test.ts -t ^s( > | )a\ \(1\)$" $lb/bin/calls || { cat $lb/bin/calls; false; }'
+# 31/12: vitest 5 joins suite and test with " > ", older ones with a space: 43 of 99 reruns matched nothing
+check "gates rerun: the title pattern finds the test in either way vitest joins the names, and no other" 'python3 -I -c "import re,sys; t=re.search(r\"real\\.test\\.ts -t (.*)\", open(sys.argv[1]).read()).group(1); sys.exit(not (re.match(t, \"s > a (1)\") and re.match(t, \"s a (1)\") and not re.match(t, \"s > a (1) b\") and not re.match(t, \"x s > a (1)\")))" $lb/bin/calls'
+# 31/12: a rerun that ran 0 tests is no proof of green, also when the runner says "0 passed"
+cp $lb/bin/npx $lb/npx.keep
+printf '#!/bin/sh\ncase "$*" in *test/zero.test.ts*) echo "      Tests  0 passed (0)"; exit 0;; esac\nprintf " FAIL  test/zero.test.ts > s > z\\n"; exit 1\n' > $lb/bin/npx
+printf 'engine/*\tnpx vitest run\n' > $lm; PATH=$lb/bin:$PATH lg --fresh
+check "gates rerun: vitest that says 0 passed is not run, not green" '[[ $out == *"not run alone (the rerun did not show the test, exit 0): FAIL  test/zero.test.ts > s > z"* && $out != *"green alone"* ]]'
+mv $lb/npx.keep $lb/bin/npx
+printf '#!/bin/sh\ncase "$*" in *t.py::test_two*) echo "10 passed in 0.01s"; exit 0;; *::*) echo "0 passed, 1 deselected in 0.01s"; exit 0;; esac\necho "FAILED tests/t.py::test_z - boom"; echo "FAILED tests/t.py::test_two - boom"; exit 1\n' > $lb/bin/pytest; chmod +x $lb/bin/pytest
+printf 'engine/*\tpytest -q\n' > $lm; PATH=$lb/bin:$PATH lg --fresh
+check "gates rerun: pytest that says 0 passed is not run, 10 passed is green" '[[ $out == *"not run alone (the rerun did not show the test, exit 0): FAILED tests/t.py::test_z"* && $out == *"green alone (load or order): FAILED tests/t.py::test_two"* ]]'
 cat > $lb/bin/node <<'EOF'
 #!/bin/sh
 echo "node $*" >> "$(dirname "$0")/calls"
@@ -1066,7 +1077,7 @@ check "gates rerun: a chain of two node runs is not run again" '[[ $out == *"not
 printf '#!/bin/sh\necho "$FOO $*" >> "$(dirname "$0")/calls"\nprintf " FAIL  test/real.test.ts > s > a\\n"; exit 1\n' > $lb/bin/npm; chmod +x $lb/bin/npm
 printf '{"scripts":{"test":"vitest run"}}\n' > $lr/package.json; lc "it: package"
 printf 'engine/*\tFOO=keep npm test -- --project unit\n' > $lm; : > $lb/bin/calls; PATH=$lb/bin:$PATH lg --fresh
-check "gates rerun: npm behind an environment word, with one -- only" 'grep -qF "keep test -- --project unit test/real.test.ts -t ^s\ a$" $lb/bin/calls || { cat $lb/bin/calls; false; }'
+check "gates rerun: npm behind an environment word, with one -- only" 'grep -qF "keep test -- --project unit test/real.test.ts -t ^s( > | )a$" $lb/bin/calls || { cat $lb/bin/calls; false; }'
 # preflight (29/12: three full runs lost because backend, tools/pm-metrics or engine-ts had no node_modules)
 mkdir -p $lr/pkg/sub $lr/lib $lr/tool $lr/ws/one
 printf '{"devDependencies":{"tsx":"1"}}\n' > $lr/pkg/package.json; echo '{}' > $lr/pkg/package-lock.json

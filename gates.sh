@@ -183,11 +183,12 @@ def plan(name):
     plain = not re.search(r"[;&|<>]", rest)
     v = re.match(r"^FAIL\s+(?:\|[^|]*\|\s+)?(\S+\.[cm]?[jt]sx?)(?:\s+>\s+(.*)|\s+\[.*\])?$", name)
     if v and plain and vitest_here():
-        title = " ".join(v.group(2).split(" > ")) if v.group(2) else ""
-        pick = f" -t {shlex.quote('^' + re.escape(title) + '$')}" if title else ""
+        # vitest 5 joins suite and test with " > ", older ones with a space
+        title = "( > | )".join(re.escape(t) for t in v.group(2).split(" > ")) if v.group(2) else ""
+        pick = f" -t {shlex.quote('^' + title + '$')}" if title else ""
         sep = " --" if re.match(r"(\w+=\S*\s+)*npm ", rest) and not re.search(r"\s--(\s|$)", rest) else ""
         return (f"{cd}{rest}{sep} {shlex.quote(v.group(1))}{pick}",
-                r"^\s*Tests\s+\d+ passed", r"^\s*(Tests\s+.*\d+ failed|FAIL\s)")
+                r"^\s*Tests\s+[1-9]\d* passed", r"^\s*(Tests\s+.*\d+ failed|FAIL\s)")
     u = re.match(r"^(?:FAIL|ERROR): (\w+) \(([\w.]+)\)", name)
     if u:
         dotted = u.group(2) if u.group(2).endswith("." + u.group(1)) else u.group(2) + "." + u.group(1)
@@ -226,7 +227,7 @@ def plan(name):
             if not w.startswith("-") and before not in takes_path and (w.endswith(".py") or "::" in w or os.path.isdir(os.path.join(folder, w))):
                 kept = re.sub(rf"\s+{re.escape(w)}(?=\s|$)", "", kept, count=1)
             before = w
-        return (f"{cd}{kept} {shlex.quote(p.group(1))}", r"\b\d+ passed\b", r"\b\d+ (failed|error)")
+        return (f"{cd}{kept} {shlex.quote(p.group(1))}", r"\b[1-9]\d* passed\b", r"\b[1-9]\d* (failed|error)")
     n = re.match(r"^✖ (.*?)(?: \([\d.]+ ?ms\))?$", name)
     if n and plain and len(re.findall(r"(?<!\S)--test(?!\S)", rest)) == 1:
         title = n.group(1)
