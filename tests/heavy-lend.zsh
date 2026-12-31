@@ -9,7 +9,7 @@ if [ -z "$MASTER_TEST_RUN" ]; then
   printf 'free=90\npressure=1\nswap=0\nsegments=0\ndisk=100000\n' > $tmp/mem.fake; export MASTER_MEM_FAKE=$tmp/mem.fake
   mkdir -p $tmp/tidy/{scratch,projects,sessions,memory}
   export MASTER_TIDY_SCRATCH=$tmp/tidy/scratch MASTER_TIDY_PROJECTS=$tmp/tidy/projects MASTER_TIDY_SESSIONS=$tmp/tidy/sessions MASTER_TIDY_MEMORY=$tmp/tidy/memory MASTER_TIDY_FREE_GB=0
-  check() { if eval "$2"; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL $1"; fi; }
+  check() { if () { eval "$1"; } "$2"; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL $1"; fi; }
   soon() { local i; for i in {1..100}; do eval "$1" 2>/dev/null && return 0; sleep 0.1; done; return 1; }
   trap 'kill $hl_pids 2>/dev/null; rm -rf $tmp' EXIT
 fi

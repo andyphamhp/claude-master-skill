@@ -57,7 +57,14 @@ export MASTER_WATCH_CLAUDE_RE='run\.sh'   # watch.sh: the test run stands in for
 export MASTER_CLAUDE_MATCH=zsh   # on-compact.sh wants a claude pid; here the test shell stands in for it
 export MASTER_CLAUDE_CMD='claude -n probe --autocompact 200k'   # profile.sh --load: the claude it checks (the real one may lack it)
 pass=0; fail=0
-check() { if eval "$2"; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL $1"; fi; }
+check() { if () { eval "$1"; } "$2"; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL $1"; fi; }
+
+# a body that leaves by itself (for … || return 1) is counted: until 31/12 it left check too, neither ok nor FAIL
+for s in run.sh tidy.sh heavy-lend.zsh; do
+  helper=$(grep -m1 -E '^ *check\(\) \{' $skill/tests/$s)
+  out=$(eval "$helper"; pass=0; fail=0; check a 'return 1' >/dev/null; check b 'return 0'; check c 'false' >/dev/null; print -r -- "$pass $fail")
+  check "the check helper of $s counts a body that returns" '[ "$out" = "1 2" ]'
+done
 
 for s in $skill/*.sh $skill/tests/*.sh; do check "syntax ${s:t}" "zsh -n $s"; done
 

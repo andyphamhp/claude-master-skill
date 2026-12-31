@@ -6,7 +6,7 @@
 if [ -z "$MASTER_TEST_RUN" ]; then
   td_alone=1; skill=${0:A:h:h}; tmp=$(mktemp -d) && [ -d "$tmp" ] || exit 1; unset -m 'MASTER_*'; pass=0; fail=0
   export MASTER_TEST_RUN=$$-$RANDOM MASTER_STATE_DIR=$tmp
-  check() { if eval "$2"; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL $1"; fi; }
+  check() { if () { eval "$1"; } "$2"; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL $1"; fi; }
   trap 'kill ${(f)"$(cat $tmp/td-pids 2>/dev/null)"} 2>/dev/null; rm -rf $tmp' EXIT
 fi
 tg() { git -C $1 -c user.email=t@t -c user.name=t "${@:2}"; }
