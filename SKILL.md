@@ -279,7 +279,7 @@ Details and mechanics: ref/sessions.md (open-session.sh and heavy.sh print a poi
   **Guarded, not only told** (Andy 29/12: "dặn thì có thể quên", "Update master skill nhé, không dặn"). A rule that matters is code: a
   product rule = a test in the gates; a way-of-working rule = a block in `session-guard.py` with cases in `tests/`. A rule broken
   once becomes one the same day; "tell the sessions" is never the whole fix. Until it is built, name it to Andy as "only told".
-  Doors only master opens, never as a routine: `allow.sh land <item>` when it is that item's turn (`--clear` on its report);
+  Doors only master opens, never as a routine: `allow.sh land <folder or session name>` when it is that item's turn (`--clear` on its report);
   `allow.sh db-write <item> <minutes> "<why>"` for a deploy's migration or a write Andy approved in words; `allow.sh list`.
   Implementer sessions run with `session-guard.sh` (open-session.sh loads it): `pkill` / `killall` and `git worktree remove` are
   refused.
