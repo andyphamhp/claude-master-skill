@@ -124,6 +124,12 @@ Only this project: other projects' folders, sessions and processes are a count, 
 the rest to Andy in one line. Branches on origin are Andy's word. "not checked" = nothing of that kind was removed: read the reason.
 Remote sessions left open → the runner's own cleaning (ref/sessions.md §cloud), never by hand one by one.
 What may go, exactly: the top of `tidy.py`.
+An item's folders go only when a commit of its own is in main, or a squash with the same content. A name ending in `-keep`, a path
+that a text, the memory or a live session names, and a git copy all stay. To keep a folder, name its full path in a text or call it `*-keep`.
+The last lines are for Andy, in Vietnamese and in one message: what came free, what stays and why, what only Andy can decide
+(unfinished worktrees, scratch folders with a git copy, old caches). `tidy.py` never removes those by itself.
+Not seen by any script: who booted a simulator, who downloaded a browser (`~/Library/Caches/ms-playwright`): name them, no more.
+Profile lines it reads: `Temp names`, `Cache names`, and `Generated files` for worktree-done.sh (ref/scripts.md).
 
 ## §TIMEOUT
 `TIMEOUT`: the watch ran `--max-hours` (default 12) without an event. Do the heartbeat work and start it again if anything is

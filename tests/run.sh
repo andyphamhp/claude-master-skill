@@ -48,7 +48,7 @@ export MASTER_CLAUDE_BIN=/usr/bin/false
 export MASTER_STATE_DIR=$tmp MASTER_NO_ORPHANS=1
 # tidy.sh: every folder it reads is an empty fake one, and the real disk (often under 30 GB) raises no TIDY in the other watch tests
 mkdir -p $tmp/tidy/{scratch,projects,sessions,memory}
-export MASTER_TIDY_SCRATCH=$tmp/tidy/scratch MASTER_TIDY_PROJECTS=$tmp/tidy/projects MASTER_TIDY_SESSIONS=$tmp/tidy/sessions MASTER_TIDY_MEMORY=$tmp/tidy/memory MASTER_TIDY_FREE_GB=0 MASTER_TIDY_ITEM_MIN_S=0
+export MASTER_TIDY_SCRATCH=$tmp/tidy/scratch MASTER_TIDY_PROJECTS=$tmp/tidy/projects MASTER_TIDY_SESSIONS=$tmp/tidy/sessions MASTER_TIDY_MEMORY=$tmp/tidy/memory MASTER_TIDY_TMP=$tmp/tidy/tmp MASTER_TIDY_CACHE=$tmp/tidy/cache MASTER_TIDY_FREE_GB=0 MASTER_TIDY_ITEM_MIN_S=0
 print -r -- "{\"pid\":$$,\"sessionId\":\"probe\",\"cwd\":\"/\",\"name\":\"someone\"}" > $tmp/tidy/sessions/someone.json
 # memory: the tests see a Mac with plenty of it, whatever the real one is doing, and `sweep` may stop only processes of these tests
 printf 'free=90\npressure=1\nswap=0\nsegments=0\ndisk=100000\n' > $tmp/mem.fake; export MASTER_MEM_FAKE=$tmp/mem.fake MASTER_MEM_ITEMS="^probe-mem-$$\$"

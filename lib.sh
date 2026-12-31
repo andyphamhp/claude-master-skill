@@ -6,6 +6,7 @@
 # boot_epoch                  seconds since 1970 at the last boot (MASTER_BOOT_EPOCH overrides it, tests)
 # older_than_boot <path>      true when the path was last changed before the last boot (its pid / owner cannot be alive any more)
 # profile_key <profile> <Key> one profile value (see below)
+# profile_list <profile> <Key>  the comma separated values of such a line, one per line, without backticks
 # state_lock / state_unlock   one small mkdir lock for the read-modify-write of windows.log and repos.log; a lock older than 60 s is
 #                             taken over, and nobody waits more than 10 s (then it goes on without the lock, never forever)
 project_of() { local c; c=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && { c=${c:A}; [[ ${c:t} = .git ]] && echo ${c:h} || echo $c; } || echo ${1:A}; }
@@ -40,6 +41,11 @@ profile_key() {
   l=${l#*$2}; l=${l#\*\*}; l=${l#:}; l=${l#\*\*}
   if [[ $l == *'`'*'`'* ]]; then l=${l#*\`}; print -r -- "${l%%\`*}"; return; fi
   l="${l#"${l%%[![:space:]]*}"}"; l="${l%"${l##*[![:space:]]}"}"; print -r -- "$l"
+}
+
+profile_list() {
+  local l=$(grep -m1 -E "^[-*[:space:]]*(\*\*)?$2(\*\*)?:" $1 2>/dev/null)
+  print -r -- "${l#*:}" | tr -d '`*' | tr ',' '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep .
 }
 
 # Minutes for which the job in a heavy slot has used next to no CPU, in REPLY; fails when that is not known (its guard, mem-guard.py,

@@ -4,23 +4,48 @@
 What --do removes; ALL conditions of a kind must hold, and anything that cannot be read counts as "keep":
   scratch    <root>/s/<12 digits> or <root>/<encoded cwd>/<session id>. The owner is the session whose transcript records the
              folder as its own scratchpad (attachment.snapshot.scratchpadDirectory; a mention is no ownership), or whose id is
-             the folder's name. Every owner worked in this repo or its <repo>-wt, has ended, and neither its transcript nor any
-             file inside changed for 7 days; no session of another project records it, no live session names it; no process has a
+             the folder's name. Every owner worked in this repo or its <repo>-wt, has ended, no live session is named like its item or works in that worktree, and neither its transcript nor any
+             file inside changed for 7 days (a copy that brought its old date along counts from the copy); it holds no *-keep folder; no session of another project records it, no live session names it; no process has a
              file open there or names it; no link of a worktree or of another scratch folder leads there; no text of the repo
              (all worktrees, unmerged branches, stashes), of master's state or memory holds its id; it holds no mount and no git
              checkout (a build's package checkout without commits or edits of its own does not count). Sessions, processes and the
              folder itself are looked at again right before each removal; links, texts and what live sessions name again when
              that look is 5 minutes old: one written since is missed.
              NOT seen: a text that names a file there without the folder's id ("$scratchpad/x").
+             --item: at once, not after 7 days, when the item has landed: its worktree is gone, and every branch andy-<date>-<item>,
+             here and on origin, and every andy-<date>-<item>-<more>, is in origin's main, as commits or squashed (worktree-done.sh
+             --same); and at least one commit made on it is there: a research without one may have its only result in this folder.
+             A name used twice: that commit must be on the branch with the newest date.
+             All else as above; it says why a folder stays.
+  browser profile   a folder below such a scratch folder with Chrome's "Local State" file beside its "Default" folder (never by its
+             name), whose top level holds only what Chrome writes there. An hour after its session ended is enough (--item: at once):
+             owners, their item, links, open files and git checkouts as above, but a text, a process or a live session keeps it only when it
+             names the profile itself, not just the scratch folder around it. What lies next to it (pictures, logs, downloads)
+             stays. The small com.google.Chrome.* folder in the temp folder that its SingletonSocket link names goes with it.
   worktree   directly under <repo>-wt, no live session named like it or working in it, and worktree-done.sh --careful agrees.
+  slim       build folders in a worktree under <repo>-wt that stays: node_modules beside a tracked lockfile; dist, dist-demo, .wrangler,
+             .vite, .turbo, .next, .cache, coverage beside a tracked package.json; .build beside a tracked Package.swift; __pycache__,
+             .pytest_cache. Only what git ignores and holds no tracked file; never a link or what a link leads to, never under
+             docs/evidence or tools/cad-import/work, no locked worktree. No live session named like the worktree or working in it, no
+             process works in it or names it, its sessions, commits, open changes and the folder itself unchanged for 24 hours
+             (--item: the folder itself for 10 minutes); no text, memory or live session names it from the worktree's name on (NOT seen:
+             "web/dist/x" alone, a cd in two steps, in a loop or to a variable and a path); no live session started elsewhere went into the worktree in that time (cd, npm -C, --prefix, a variable, its
+             own folder; naming it is not enough: master's session names nearly all). .wrangler holds the local test database.
+  temp       top level of the temp folder, ours, named with a prefix from the profile's "Temp names" (6 characters or more), unchanged
+             for a day, not in use, no link leads there, no git checkout, no text, memory or live session names it.
   branch     local, merged into origin's main, named andy-<date>-<item> (item-open.sh's name), not checked out, no live session of
-             that item. Its commit is logged: `git branch <name> <sha>` brings it back.
+             that item; one without a commit of its own only after the item's scratch folder. Its commit is logged: `git branch <name> <sha>` brings it back.
              Commits only the reflog of a worktree or branch has are first kept under refs/tidy/<name>/<sha>, or it stays.
   process    parent gone, an hour old (10 minutes for --item), a program that only serves or runs unit tests (see server()) or
              headless Chrome, any other job is only listed; started by an ended session of this project (its environment says
              which) whose own process is gone. Stopped by exact pid. Never claude, screen or a watcher.
+--list <file>: the same report with every path, its size, whose it is and why, the largest first; no removal. Each path in it has a space
+inside, so neither a session that reads the list nor a text that holds it names, and so keeps, what is listed.
+NOT seen, of any kind: a name written in other letters (A for a) in a text or a command (a link is seen); a live session's saved
+tool results; a link that itself lies in the temp folder or deeper than linked() looks.
+Only named, never removed: old folders in ~/.cache with a prefix from the profile's "Cache names".
 Never: origin branches, another project's or unknown owner's things (counted as "owner unknown"), *-keep folders."""
-import collections, fcntl, json, mmap, os, re, shutil, stat, subprocess, sys, time
+import collections, fcntl, json, mmap, os, re, shutil, stat, subprocess, sys, time, unicodedata, urllib.parse
 
 HOME = os.path.expanduser("~")
 UID = os.getuid()
@@ -32,6 +57,19 @@ UUID_TAIL = re.compile(rb"-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")  #
 DIGITS = bytes(48 if 48 <= i <= 57 else 32 for i in range(256))
 NOT_TEXT = re.compile(r"\.(png|jpe?g|gif|webp|pdf|dxf|dwg|zip|gz|mp4|mov|m4a|ico|woff2?|glb|ipa|bin|wasm)$", re.I)
 CHROME = ("Google Chrome", "Google Chrome for Testing", "Chromium", "chrome-headless-shell")
+# what Chrome writes at the top of a profile (117 real ones of 31/12, and the usual others); anything else there keeps the folder
+PROFILE = re.compile(r"""Local\ State|Default|(Guest|System)\ Profile|Last\ (Version|Browser)|First\ Run|Variations.*|Safe\ Browsing.*|DevToolsActivePort
+    |Singleton(Lock|Cookie|Socket)|RunningChromeVersion|BrowserMetrics.*|Crashpad|CrashpadMetrics.*|chrome_debug\.log|\.DS_Store|(Gr|Graphite(Dawn)?)?ShaderCache
+    |GraphiteDawnCache|GPUPersistentCache|segmentation_platform|extensions_crx_cache|component_crx_cache|optimization_guide_model_store
+    |OptimizationGuideModelsManifest|OptGuidePredictionModels|OptGuideOnDeviceModel|OptGuideOnDeviceClassifierModel|OptimizationHints|OnDeviceHeadSuggestModel|NativeMessagingHosts
+    |ChromeFeatureState|ZxcvbnData|WidevineCdm|WasmTtsEngine|TrustTokenKeyCommitments|Subresource\ Filter|SafetyTips|SSLErrorAssistant
+    |RecoveryImproved|PKIMetadata|OriginTrials|MEIPreload|FileTypePolicies|Crowd\ Deny|CertificateRevocation|CaptchaProviders
+    |AmountExtractionHeuristicRegexes|ActorSafetyLists|FirstPartySetsPreloaded|hyphen-data|Webstore\ Downloads|Consent\ To\ Send\ Stats""", re.X)
+SOCKETS = re.compile(r"(com\.google\.Chrome|org\.chromium\.Chromium)\.[A-Za-z0-9]{6}")
+LOCKS = ("package-lock.json", "yarn.lock", "pnpm-lock.yaml")
+BUILT = {"node_modules": LOCKS, ".build": ("Package.swift",), "__pycache__": (), ".pytest_cache": (),
+         **dict.fromkeys(("dist", "dist-demo", ".wrangler", ".vite", ".turbo", ".next", ".cache", "coverage"), ("package.json",))}
+INPUTS = ("docs/evidence", "tools/cad-import/work")  # what lies there cannot be built again (03/12: test inputs lost)
 NEVER = re.compile(r"claude|screen|tmux|watch|daemon", re.I)
 
 
@@ -52,7 +90,9 @@ def number(name, default):
 
 def run(*args, ok=(0,), data=None):
     try:
-        r = subprocess.run(args, capture_output=True, input=data, timeout=300)
+        # in another locale lsof and ps write a name with other letters as \\x.., and it would not be found
+        env = {**{k: v for k, v in os.environ.items() if k != "LC_ALL"}, "LC_CTYPE": "en_US.UTF-8"}
+        r = subprocess.run(args, capture_output=True, input=data, timeout=300, env=env)
     except (OSError, subprocess.TimeoutExpired) as e:
         raise Unsure(f"{os.path.basename(args[0])} did not work ({type(e).__name__})")
     if r.returncode not in ok:
@@ -70,6 +110,12 @@ def encoded(path):
 
 def under(path, folder):
     return path == folder or path.startswith(folder + "/")
+
+
+def fold(path):
+    """One spelling for all that lead to the same place on this disk: capital or not, an accent as one letter or two, Data's own path."""
+    path = unicodedata.normalize("NFC", unicodedata.normalize("NFC", path).casefold())
+    return path.removeprefix("/system/volumes/data") if path.startswith("/system/volumes/data/") else path
 
 
 def hops(link):
@@ -171,6 +217,51 @@ def ids_in(data):
     return found
 
 
+def needle(path, folder):
+    """How any text names a place in a scratch folder: from the folder's id on."""
+    return os.path.basename(folder) + path[len(folder):]
+
+
+def forms(name):
+    """The ways a text, a command or a transcript writes a name: as it is, for a shell, that again inside JSON, in a link."""
+    found = set()
+    for form in ("NFC", "NFD"):
+        n = unicodedata.normalize(form, name)
+        shell = re.sub(r"([^\w/.@%+=:,-])", r"\\\1", n)
+        found |= {n, shell, shell.replace("\\", "\\\\"), urllib.parse.quote(n), n.replace(" ", "%20"), json.dumps(n)[1:-1]}
+    return found
+
+
+def odd(path):
+    """lsof and ps write a backslash or a control character another way, so whether it is in use cannot be told."""
+    return "\\" in path or not path.isprintable()
+
+
+def set_aside(path, folder):
+    """Is it, or lies it in, a *-keep folder below this one?"""
+    return any(p.endswith("-keep") for p in path[len(folder):].split("/"))
+
+
+def looker(parts):
+    """ids_in, and which of these places the bytes name (path -> its scratch folder or worktree, or itself in the temp folder)."""
+    by = collections.defaultdict(list)
+    for path, folder in parts.items():
+        for name in forms(needle(path, folder)):
+            by[name.split("/")[0]].append((name.encode(), path))
+    plain = {k for k in by if not re.fullmatch(r"\d{12}|" + UUID, k)}  # ids_in does not know these
+
+    def look(data):
+        found, places = ids_in(data), set()
+        for i in found & by.keys() | plain:
+            at, longest = data.find(i.encode()), max(len(name) for name, _ in by[i])
+            while at >= 0:
+                there = data[at:at + longest]
+                places.update(path for name, path in by[i] if there.startswith(name))
+                at = data.find(i.encode(), at + 1)
+        return found | places
+    return look
+
+
 def matches(path, look):
     """What look finds in a file, read without loading it."""
     with open(path, "rb") as h:
@@ -184,6 +275,27 @@ def size(kb):
     return f"{kb / 1048576:.1f} GB" if kb >= 1048576 else f"{kb // 1024} MB" if kb >= 1024 else f"{kb} KB"
 
 
+WENT = re.compile(rb"""(?:(?:\b|\\[nrt])(?:cd|pushd|p?npm\ +-C)\ +|--prefix[ =]|\w=|"cwd":\s*)\\*["']?[^\s"';&|]{0,200}$""", re.X)
+STAMP = re.compile(rb'"timestamp":"([^"]*)"')
+
+
+def visited(data, base, names, since):
+    """Which of these folders of <base> a transcript goes into (cd, --prefix, a variable, its own folder), in a line not older than
+    since (UTC, as the transcript writes it); a line without a time counts."""
+    found, line, young = set(), (0, 0), False
+    for m in re.finditer(re.escape(base.encode()) + rb"/([A-Za-z0-9._-]+)", data):
+        name = m[1].decode()
+        if name not in names or name in found or not WENT.search(data[max(0, m.start() - 260):m.start()]):
+            continue
+        if not line[0] <= m.start() < line[1]:
+            end = data.find(b"\n", m.end())
+            line = (data.rfind(b"\n", 0, m.start()) + 1, len(data) if end < 0 else end)
+            young = max(STAMP.findall(data[line[0]:line[1]]), default=b"9") >= since
+        if young:
+            found.add(name)
+    return found
+
+
 def du(*paths):
     """KB. du's exit code is not used: a file that disappears meanwhile must not hide the size."""
     r = subprocess.run(["du", "-skxc", *paths], capture_output=True, text=True).stdout.split("\n")
@@ -191,8 +303,8 @@ def du(*paths):
 
 
 class Tidy:
-    def __init__(self, master, repo, do, item):
-        self.master, self.do, self.item = master, do, item
+    def __init__(self, master, repo, do, item, listing=""):
+        self.master, self.do, self.item, self.listing = master, do, item, listing
         self.repo = os.path.realpath(repo)
         self.wt = self.repo + "-wt"
         self.now = number("NOW", time.time())
@@ -201,11 +313,82 @@ class Tidy:
         self.projects = setting("PROJECTS", HOME + "/.claude/projects")
         self.registry = setting("SESSIONS", HOME + "/.claude/sessions")
         self.memory = setting("MEMORY", f"{HOME}/.claude/projects/{encoded(self.repo)}/memory")
+        self.cache = setting("CACHE", HOME + "/.cache")
+        self.tmp = setting("TMP", os.environ.get("TMPDIR") or "/tmp")
         self.here = os.path.dirname(os.path.realpath(__file__))
         self.state = os.environ.get("MASTER_STATE_DIR") or self.here + "/state"
-        self.bad, self.freed, self.done = 0, 0, 0
+        self.bad, self.freed, self.done, self.going = 0, 0, 0, set()
+        self.may, self.stays, self.decide, self.leaving = 0, [], [], set()  # for the last lines
+        self.rows, self.loose = [], []  # for --list: (KB, path, whose, why); what no finished session owns
+
+    def shown(self, path):
+        """A path to print: a space in each id, after a worktree's name and in a name in the temp folder, so that looker finds nothing in it."""
+        path = re.sub(rf"({re.escape(self.wt)}/[^/\s]+)/", r"\1 /", path)  # before the ids: these two know the path as it is
+        path = re.sub(rf"({re.escape(self.tmp)}/[^/]{{3}})", r"\1 ", path)
+        return re.sub(r"(\d{4})(\d{8})(?!\d)", r"\1 \2", re.sub(UUID, lambda m: m[0][:-12] + " " + m[0][-12:], path))
+
+    def whose(self, ids):
+        return f"{self.item_of(ids)}, session {' '.join(i[:8] for i in sorted(ids))}"
+
+    def ended(self, ids):
+        last = max(os.stat(self.sessions[i]["file"]).st_mtime for i in ids)
+        return "session ended " + time.strftime("%d/%m %H:%M", time.localtime(last))
+
+    def write_list(self, path):
+        lines = [f"Clean-up list, {time.strftime('%d/%m/%Y %H:%M', time.localtime(self.now))}. Nothing was removed. Each path has a space inside: "
+                 "copied as it is it protects nothing; to keep something, take the space out first.",
+                 "", f"May go, a finished session or item of ours ({size(sum(r[0] for r in self.rows))}): size, path, whose, why"]
+        table = lambda rows: ["\t".join((f"{size(r[0]):>8}", *map(self.shown, r[1:]))) for r in sorted(rows, key=lambda r: (-r[0], r[1]))] or ["nothing"]
+        lines += table(self.rows)
+        lines += ["", "Not tied to a finished session: size, path, whose, why"] + table(self.loose)
+        with open(path, "x", encoding="utf-8") as h:
+            h.write("\n".join(lines) + "\n")
 
     # ---- what is known
+
+    def profile_list(self, key):
+        """The comma separated values of a line of the project's profile; [] without one."""
+        r = subprocess.run([self.here + "/profile.sh", self.repo], capture_output=True, text=True)
+        try:
+            with open(r.stdout.strip(), encoding="utf-8") as h:
+                line = next((m[1] for m in (re.match(rf"[-*\s]*{key}\**:(.*)", line) for line in h) if m), "")
+        except OSError:
+            return []
+        return [v for v in (re.sub(r"[`*]", "", v).strip() for v in line.split(",")) if v]
+
+    def landed(self):
+        """Why this item cannot be told to have landed, or ""."""
+        if os.path.lexists(f"{self.wt}/{self.item}"):
+            return "its worktree is still there"
+        def mine(*more):
+            refs = text("git", "-C", self.repo, "for-each-ref", *more, "--format=%(refname)", "refs/heads", "refs/remotes/origin").split("\n")
+            names = ((r, BRANCH.fullmatch(re.sub(r"^refs/(heads|remotes/origin)/", "", r))) for r in refs)
+            return {r: m[1] for r, m in names if m and (m[1] == self.item or m[1].startswith(self.item + "-"))}  # also <item>-part-2
+        main = self.main_ref()
+        found, squashed = mine(), False
+        day = lambda ref: re.search(r"/andy-(\d{4}-\d\d-\d\d)-", ref)[1]
+        named = [r for r, name in found.items() if name == self.item]
+        if not named:
+            return "no branch of it is left to tell"
+        newest = {r for r in named if day(r) == max(map(day, named))}  # the name was used before: that one's work tells nothing
+        for ref in sorted(found.keys() - mine("--merged", main).keys()):
+            branch = re.sub(r"^refs/(heads|remotes/origin)/", "", ref)
+            if subprocess.run([self.here + "/worktree-done.sh", "--same", self.repo, ref], capture_output=True).returncode:
+                return f"{branch} is not in main"
+            squashed = squashed or ref in newest
+        return "" if squashed or any(self.own_commit(r, main) for r in newest) else "no commit of its own is in main"
+
+    def own_commit(self, ref, main):
+        """Did this branch make a commit that is in main, as it was or rebased? A branch that never had one is "in main" too."""
+        if not ref.startswith("refs/heads/"):
+            return False  # only the local branch knows what was committed on it
+        for line in text("git", "-C", self.repo, "log", "-g", "--format=%H %gs", ref, "--").splitlines():
+            sha, what = line.split(" ", 1)
+            if re.match(r"(commit( \((amend|initial)\))?|cherry-pick):", what):
+                rest = text("git", "-C", self.repo, "cherry", main, sha, sha + "^" if " (initial)" not in what else main).split("\n")
+                if not any(line.startswith("+") for line in rest):
+                    return True
+        return False
 
     def live_sessions(self):
         """session id -> (name, cwd) of every live session, any project (their ids only protect). Read again before a removal."""
@@ -268,9 +451,16 @@ class Tidy:
                         path = max(path, twin["file"], key=lambda p: os.stat(p).st_mtime)
                     self.sessions[f[:-6]] = {"file": path, "cwd": cwd, "pads": pads}
 
-    def others(self, live):
-        """(ids of folders that sessions of other projects record as theirs, ids that a live session names). They only protect."""
-        foreign, named = set(), set()
+    def others(self, live, parts, visit=0):
+        """(ids of folders that sessions of other projects record as theirs, ids and parts that a live session names). They only protect.
+        visit: also "cd <worktree>" for each worktree of the parts that a live session went into in the last so many seconds."""
+        foreign, named, see = set(), set(), looker(parts)
+        trees = {os.path.basename(w) for w in parts.values()} if visit else set()
+        since = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(self.now - visit)).encode()
+
+        def look(data):
+            went = visited(data, os.path.basename(self.wt), trees, since) if trees else ()
+            return see(data) | {f"cd {self.wt}/{name}" for name in went}
         for d in os.listdir(self.projects):
             if not os.path.isdir(f"{self.projects}/{d}"):
                 continue
@@ -283,11 +473,11 @@ class Tidy:
                         if sid in self.sessions:  # the same session also worked elsewhere
                             foreign.update({sid}, *(ids_in(pad.encode()) for pad in self.sessions[sid]["pads"]))
                     if sid in live:
-                        named.update(matches(path, ids_in))
+                        named.update(matches(path, look))
                         for folder, _, names in os.walk(f"{self.projects}/{d}/{sid}"):  # its subagents
                             for name in names:
                                 if name.endswith(".jsonl"):
-                                    named.update(matches(f"{folder}/{name}", ids_in))
+                                    named.update(matches(f"{folder}/{name}", look))
         return foreign, named
 
     def open_files(self):
@@ -317,10 +507,10 @@ class Tidy:
                 return ref
         raise Unsure("no origin/main")
 
-    def cited(self, ids):
-        """Which of these ids stand in a text of the project. Each distinct file version is read once, however many branches hold it."""
-        hits = set()
-        scan = lambda data: hits.update(ids_in(data))
+    def cited(self, ids, parts):
+        """Which of these ids and parts stand in a text of the project. Each distinct file version is read once, however many branches hold it."""
+        hits, look = set(), looker(parts)
+        scan = lambda data: hits.update(look(data))
         main, trees = self.main_ref(), [w for w in self.worktrees() if os.path.isdir(w)]
         refs = text("git", "-C", self.repo, "for-each-ref", "--format=%(objectname)", "--no-merged", main, "refs/heads", "refs/remotes").split()
         refs += [text("git", "-C", w, "rev-parse", "HEAD").strip() for w in trees] + [main]
@@ -353,7 +543,7 @@ class Tidy:
             elif os.path.isfile(f) and not NOT_TEXT.search(f):
                 with open(f, "rb") as h:
                     scan(h.read())
-        return hits & ids
+        return hits & (ids | set(parts))
 
     def linked(self):
         """[(link, every path it passes)] in the first levels of every worktree and of the scratch folders (any owner's: it only
@@ -383,13 +573,13 @@ class Tidy:
         """Its line is in the log already: written before the removal, so that a log that cannot be written stops it."""
         self.done += 1
         self.freed += kb
-        if self.item:
+        if self.item and kind != "slim" and not kind.startswith("browser "):  # dozens of those: one line at their end
             print(f"tidy: {kind} {what} removed ({why})")
 
     def failed(self, kind, what, why):
         self.log(kind, what, 0, "NOT removed: " + why)
         self.bad = 1
-        print(f"tidy: {kind} {what} not removed: {why}")
+        print(f"tidy: {kind} {self.shown(what)} not removed: {why}")
 
     def part(self, name, work):
         try:
@@ -399,13 +589,16 @@ class Tidy:
             print(f"{name}: not checked to the end, nothing more removed: {e}")
         except OSError as e:
             self.bad = 1
-            print(f"{name}: not checked, nothing more removed: {type(e).__name__} {e.filename or ''}")
+            print(f"{name}: not checked, nothing more removed: {type(e).__name__} {self.shown(str(e.filename or ''))}")
 
     # ---- scratch folders
 
-    def look_inside(self, folder):
-        """(KB, reason to keep or "")."""
-        limit, device, blocks, why = self.now - self.days * 86400, os.lstat(folder).st_dev, 0, ""
+    def look_inside(self, folder, quiet=None):
+        """(KB, reason to keep or ""). quiet: the seconds nothing in it may have changed, 0 = any; default the days of a scratch folder."""
+        span = f"{self.days} days" if quiet is None else f"{quiet // 60} minutes"
+        limit, top, blocks, why = self.now - (self.days * 86400 if quiet is None else quiet), os.lstat(folder), 0, ""
+        if quiet != 0 and max(top.st_mtime, top.st_ctime) > limit:  # an empty one just made, or something in it just removed
+            return 0, f"changed in the last {span}"
         todo = [folder]
         while todo:
             path = todo.pop()
@@ -415,12 +608,14 @@ class Tidy:
                     s = e.stat(follow_symlinks=False)
                     names.append(e.name)
                     blocks += s.st_blocks
-                    if max(s.st_mtime, s.st_ctime) > limit:
-                        return blocks // 2, f"changed in the last {self.days} days"
-                    if s.st_dev != device:
+                    if quiet != 0 and max(s.st_mtime, s.st_ctime) > limit:
+                        return blocks // 2, f"changed in the last {span}"
+                    if s.st_dev != top.st_dev:
                         return blocks // 2, "holds a mount"
                     if stat.S_ISDIR(s.st_mode):
                         todo.append(e.path)
+                        if e.name.endswith("-keep"):
+                            why = "holds a *-keep folder"
             if (".git" in names or {"HEAD", "objects", "refs"} <= set(names)) and not self.package(path):
                 why = "holds a git checkout"
         return blocks // 2, why
@@ -438,9 +633,10 @@ class Tidy:
         r = subprocess.run(["git", "--git-dir", path + "/.git", "rev-list", "-1", "HEAD", "--all", "--reflog", "--not", "--remotes"], capture_output=True)
         return r.returncode == 0 and not r.stdout
 
-    def in_use(self, folder):
+    def in_use(self, folder, name=""):
         """Read anew: a process that works in the folder or names it."""
-        return os.path.basename(folder) in text("ps", "-axww", "-o", "command=") or any(under(p, folder) for _, _, p in self.open_files())
+        commands = text("ps", "-axww", "-o", "command=")
+        return any(n in commands for n in forms(name or os.path.basename(folder))) or any(under(p, folder) for _, _, p in self.open_files())
 
     def owned_folders(self):
         """folder -> ids of its owners in this project, for both layouts; and how many folders have no owner here."""
@@ -472,34 +668,46 @@ class Tidy:
                 del owners[folder]
         return {f: ids for f, ids in owners.items() if os.path.lexists(f)}, unknown
 
-    def session_busy(self, ids, live):
+    def session_busy(self, ids, live, quiet=None):
+        """quiet: the seconds since it ended that are enough; default the days of a scratch folder."""
         for sid in ids:
             if sid in live:
                 return "session alive"
-            if os.stat(self.sessions[sid]["file"]).st_mtime > self.now - self.days * 86400:
-                return f"session ended less than {self.days} days ago"
+            cwd = self.sessions[sid]["cwd"]
+            item = cwd[len(self.wt) + 1:].split("/")[0] if cwd.startswith(self.wt + "/") else ""
+            if item and any(n == item or under(c, self.wt + "/" + item) for n, c in live.values()):
+                return "a live session works on the same item"  # an item goes on in a new session: what the first one left is its source
+            if quiet != 0 and os.stat(self.sessions[sid]["file"]).st_mtime > self.now - (self.days * 86400 if quiet is None else quiet):
+                return f"session ended less than {f'{self.days} days' if quiet is None else f'{quiet // 60} minutes'} ago"
         return ""
 
-    def referred(self, folders, live):
-        """A function: why something elsewhere still needs a folder, or "". What it knows is as old as this call."""
-        foreign, named = self.others(live)
-        links, cited = self.linked(), self.cited({os.path.basename(f) for f in folders})
+    def referred(self, folders, live, parts={}, visit=0):
+        """A function: why something elsewhere still needs a folder, or a part of one (path -> its folder), or "". What it knows is
+        as old as this call."""
+        foreign, named = self.others(live, parts, visit)
+        links, cited = [(fold(link), list(map(fold, way))) for link, way in self.linked()], self.cited({os.path.basename(f) for f in folders}, parts)
 
         def why(folder):
-            name = os.path.basename(folder)
-            return ("owner not clear" if name in self.unclear or name in foreign else "a live session names it" if name in named
-                    else "cited in a text" if name in cited
-                    else "a link leads to it" if any(not under(link, folder) and any(under(to, folder) for to in way) for link, way in links) else "")
+            name = os.path.basename(parts.get(folder, folder))
+            key, at = folder if folder in parts else name, fold(folder)
+            return ("owner not clear" if name in self.unclear or name in foreign else "a live session names it" if key in named
+                    else "a live session works in the worktree" if f"cd {parts.get(folder)}" in named
+                    else "cited in a text" if key in cited
+                    else "a link leads to it" if any(not under(link, at) and any(under(to, at) for to in way) for link, way in links) else "")
         return why
 
     def scratch(self):
         if not os.path.isdir(self.root):
-            return print("scratch folders of ended sessions: 0 may go")
+            return None if self.item else print("scratch folders of ended sessions: 0 may go")
+        quiet = 0 if self.item else None
         owners, unknown = self.owned_folders()
+        stays = self.item and owners and self.landed()
+        if stays:
+            return print(f"tidy: scratch folder of {self.item} stays until {self.days} days after its session: {stays}")
         live, keep, left = self.live_sessions(), collections.Counter(), {}
         for folder, ids in owners.items():
             s = os.lstat(folder)
-            why = self.session_busy(ids, live)
+            why = self.session_busy(ids, live, quiet)
             if not stat.S_ISDIR(s.st_mode) or s.st_uid != UID or os.path.realpath(folder) != folder:
                 why = "not a plain folder of ours"
             if why:
@@ -516,7 +724,7 @@ class Tidy:
                 why = "in use by a process"
             if not why:
                 try:
-                    kb, why = self.look_inside(folder)
+                    kb, why = self.look_inside(folder, quiet)
                 except OSError:
                     why, kb = "cannot be read", 0
             if why:
@@ -524,37 +732,178 @@ class Tidy:
                 if "git" in why:
                     checkouts.append((kb, folder))
             else:
+                self.going.add(folder)
                 go.append((folder, ids, kb, max(os.stat(self.sessions[i]["file"]).st_mtime for i in ids)))
+        self.may += sum(g[2] for g in go)
+        self.rows += [(kb, folder, self.whose(ids), f"{self.ended(ids)}; nothing changed for {self.days} days, not cited, not in use") for folder, ids, kb, _ in go]
+        if self.item:
+            for why, n in keep.items():
+                print(f"tidy: {n} scratch folder{'s' if n > 1 else ''} of {self.item} left: {why}")
+            return self.scratch_go(go, left, looked, referred, quiet) if self.do and go else None
+        if keep:
+            self.stays.append(f"{sum(keep.values())} scratch folders ({keep.most_common(1)[0][0]}{', ...' if len(keep) > 1 else ''})")
+        if checkouts:
+            self.decide.append(f"{len(checkouts)} scratch folders with a git copy in them ({size(sum(kb for kb, _ in checkouts))}), listed above")
         oldest = f", oldest {int((self.now - min(g[3] for g in go)) / 86400)} days" if go else ""
         print(f"scratch folders of ended sessions: {len(go)} may go ({size(sum(g[2] for g in go))}{oldest})"
               + (f"; kept {sum(keep.values())}: " + ", ".join(f"{n} {w}" for w, n in keep.most_common()) if keep else ""))
         for kb, folder in sorted(checkouts, reverse=True)[:3]:
-            print(f"  look by hand, holds a git checkout: {folder} ({size(kb)})")
+            print(f"  look by hand, holds a git checkout: {self.shown(folder)} ({size(kb)})")
         short = shutil.disk_usage(self.root).free < number("FREE_GB", 30) << 30
         recent = [f for f, ids in owners.items() if self.session_busy(ids, live).startswith("session ended")] if short else []
         if recent:
             print(f"  of sessions ended less than {self.days} days ago: {size(du(*recent))}")
+        if unknown and self.listing:
+            foreign = self.others(live, {})[0]
+            theirs = [f for f in unknown if os.path.basename(f) in foreign or os.path.dirname(f) == self.root]
+            self.loose += [(du(f), f, "nobody", "no transcript says whose scratch folder it is; stays") for f in unknown if f not in theirs]
+            if theirs:
+                self.loose.append((du(*theirs), f"{len(theirs)} scratch folder{'s' if len(theirs) > 1 else ''}", "other projects", "not looked into; stays"))
         if unknown:
             print(f"scratch folders of other projects or owner unknown: {len(unknown)}, left alone")
             if short:
                 print(f"other projects: {size(du(*unknown))}")
-        for folder, ids, kb, _ in go if self.do else []:
+        if self.do and go:
+            self.scratch_go(go, left, looked, referred, quiet)
+        return None
+
+    def scratch_go(self, go, left, looked, referred, quiet):
+        for folder, ids, kb, _ in go:
             if time.monotonic() - looked >= number("LOOK_S", 300):
                 looked, referred = time.monotonic(), self.referred(left, self.live_sessions())
             try:  # again, right before
-                why = referred(folder) or self.session_busy(ids, self.live_sessions()) or self.in_use(folder) and "in use by a process" or self.look_inside(folder)[1]
+                why = (referred(folder) or self.session_busy(ids, self.live_sessions(), quiet) or self.in_use(folder) and "in use by a process"
+                       or self.look_inside(folder, quiet)[1])
             except FileNotFoundError:
                 why = "it changed"
             if why or os.path.realpath(folder) != folder:
                 self.failed("scratch", folder, why or "it changed")
                 continue
-            why = f"session {' '.join(sorted(ids))} ended, nothing changed for {self.days} days, not cited, not in use"
-            self.log("scratch", folder, kb, why)
-            r = subprocess.run(["rm", "-rfx", folder], capture_output=True, text=True)
-            if r.returncode or os.path.lexists(folder):
-                self.failed("scratch", folder, "rm did not remove all of it")
+            since = f"{self.item} is in main" if self.item else f"nothing changed for {self.days} days"
+            why = f"session {' '.join(sorted(ids))} ended, {since}, not cited, not in use"
+            self.drop("scratch", folder, kb, why)
+
+    def drop(self, kind, folder, kb, why):
+        self.log(kind, folder, kb, why)
+        r = subprocess.run(["rm", "-rfx", "--", folder], capture_output=True, text=True)
+        if r.returncode or os.path.lexists(folder):
+            self.failed(kind, folder, "rm did not remove all of it")
+            return False
+        self.removed(kind, folder, kb, why)
+        return True
+
+    # ---- browser profiles in scratch folders that stay
+
+    def find_profiles(self, folder):
+        """The profiles below a scratch folder; no link is followed, the folder and its scratchpad are never one themselves."""
+        found, todo = [], [folder]
+        while todo:
+            path = todo.pop()
+            try:
+                entries = {e.name: e for e in os.scandir(path)}
+            except OSError:
+                continue  # it cannot be read: nothing in it goes
+            state, default = entries.get("Local State"), entries.get("Default")
+            if (state and default and state.is_file(follow_symlinks=False) and default.is_dir(follow_symlinks=False)
+                    and path not in (folder, folder + "/scratchpad")):
+                found.append(path)
             else:
-                self.removed("scratch", folder, kb, why)
+                todo += [e.path for e in entries.values() if e.is_dir(follow_symlinks=False) and e.name not in ("node_modules", ".git")]
+        return found
+
+    def sockets(self, profile):
+        """The folder in the temp folder that this profile's SingletonSocket link names, when it holds nothing but Chrome's two entries."""
+        try:
+            folder = os.path.dirname(os.readlink(profile + "/SingletonSocket"))
+            real = os.path.realpath(folder)
+            if (SOCKETS.fullmatch(os.path.basename(folder)) and os.path.dirname(real) == self.tmp and not os.path.islink(folder)
+                    and os.lstat(real).st_uid == UID and set(os.listdir(real)) <= {"SingletonCookie", "SingletonSocket"}):
+                return real
+        except OSError:
+            pass
+        return ""
+
+    def profile_why(self, path, folder, ids, live, quiet):
+        """(why this profile stays, by itself and its session, or "", its KB)."""
+        why = ("in a *-keep folder" if set_aside(path, folder) else "its name cannot be looked up among the open files" if odd(path)
+               else self.session_busy(ids, live, quiet))
+        if why:
+            return why, 0
+        names = os.listdir(path)
+        lock = path + "/SingletonLock"  # a link "<host>-<pid>"
+        pid = os.readlink(lock).rpartition("-")[2] if os.path.islink(lock) else ""
+        if any(not PROFILE.fullmatch(n) for n in names):
+            return "holds more than a profile", 0
+        if pid.isdecimal() and alive(pid):
+            return "its Chrome still runs", 0
+        if os.lstat(path).st_uid != UID or os.path.realpath(path) != path:
+            return "not a plain folder of ours", 0
+        kb, why = self.look_inside(path, quiet)
+        return why, kb
+
+    def item_of(self, ids):
+        """The item a session worked on, by its folder."""
+        cwd = self.sessions[sorted(ids)[0]]["cwd"]
+        return cwd[len(self.wt) + 1:].split("/")[0] if cwd.startswith(self.wt + "/") else os.path.basename(self.repo)
+
+    def browser(self):
+        if not os.path.isdir(self.root):
+            return
+        quiet = 0 if self.item else number("PROFILE_MIN_S", 3600)
+        live, keep, parts, sizes = self.live_sessions(), collections.Counter(), {}, {}
+        owners = {f: ids for f, ids in self.owned_folders()[0].items()
+                  if f not in self.going and stat.S_ISDIR(os.lstat(f).st_mode) and os.lstat(f).st_uid == UID and os.path.realpath(f) == f}
+        for folder, ids in owners.items():
+            for path in self.find_profiles(folder):
+                try:
+                    why, sizes[path] = self.profile_why(path, folder, ids, live, quiet)
+                except OSError:
+                    why = "cannot be read"
+                if why:
+                    keep[why] += 1
+                else:
+                    parts[path] = folder
+        looked, referred = time.monotonic(), self.referred(set(parts.values()), live, parts) if parts else None
+        commands, opened = (text("ps", "-axww", "-o", "command="), [p for _, _, p in self.open_files()]) if parts else ("", [])
+        go = []
+        for path, folder in parts.items():
+            why = referred(path) or (any(n in commands for n in forms(needle(path, folder))) or any(under(p, path) for p in opened)) and "in use by a process"
+            if why:
+                keep[why] += 1
+            else:
+                go.append(path)
+        self.may += sum(sizes[p] for p in go)
+        self.rows += [(sizes[p], p, self.whose(owners[parts[p]]), f"Chrome profile, {self.ended(owners[parts[p]])}; not in use, no text names it") for p in go]
+        by = collections.defaultdict(list)
+        for path in go:
+            by[self.item_of(owners[parts[path]])].append(sizes[path])
+        # no path is printed: a live session that reads one in this report would then "name it"
+        if not self.item:
+            most = sorted(by.items(), key=lambda b: -sum(b[1]))
+            print(f"browser profiles left by ended sessions: {len(go)} may go ({size(sum(sizes[p] for p in go))})"
+                  + (": " + ", ".join(f"{name} {len(kbs)} ({size(sum(kbs))})" for name, kbs in most) if most else "")
+                  + (f"; kept {sum(keep.values())}: " + ", ".join(f"{n} {w}" for w, n in keep.most_common()) if keep else ""))
+        done = freed = 0
+        for path in go if self.do else []:
+            folder = parts[path]
+            if time.monotonic() - looked >= number("LOOK_S", 300):
+                looked, referred = time.monotonic(), self.referred(set(parts.values()), self.live_sessions(), parts)
+            try:  # again, right before
+                why = (referred(path) or self.in_use(path, needle(path, folder)) and "in use by a process"
+                       or self.profile_why(path, folder, owners[folder], self.live_sessions(), quiet)[0])
+            except FileNotFoundError:
+                why = "it changed"
+            if why:
+                self.failed("browser profile", path, why)
+                continue
+            sockets = self.sockets(path)
+            why = f"Chrome profile of ended session {' '.join(sorted(owners[folder]))}, not in use, no text names it"
+            if self.drop("browser profile", path, sizes[path], why):
+                done, freed = done + 1, freed + sizes[path]
+                if sockets and not self.in_use(sockets):
+                    self.drop("browser socket", sockets, 0, "of the profile just removed")
+        if self.item and done:
+            print(f"tidy: {done} browser profile{'s' if done > 1 else ''} of {self.item} removed ({size(freed)})")
 
     # ---- worktrees, branches
 
@@ -566,14 +915,22 @@ class Tidy:
                 continue
             if os.path.dirname(os.path.realpath(w)) != self.wt:
                 kept.append(f"{name}: outside {os.path.basename(self.wt)}, owner unknown")
+                self.loose += [(du(w), w, "nobody", f"a worktree outside {os.path.basename(self.wt)}; stays")] if self.listing else []
             elif any(n == name or under(c, w) for n, c in live.values()):
                 kept.append(f"{name}: session alive")
             else:
                 out = text(self.here + "/worktree-done.sh", w, "--careful", "--dry", ok=(0, 1, 3)).strip()
                 if out.startswith("would remove "):
                     go.append((w, du(w)))
+                    self.rows.append((*reversed(go[-1]), name, "worktree: its work is in main, nothing uncommitted, no live session or process in it"))
                 else:
                     kept.append(f"{name}: {out.split(': ', 1)[-1]}")
+        self.may, self.leaving = self.may + sum(k for _, k in go), {w for w, _ in go}
+        if kept:
+            self.stays.append(f"{len(kept)} worktrees (reasons above)")
+        open_work = [k.split(":")[0] for k in kept if re.search(r": (not in |uncommitted)", k)]
+        if open_work:
+            self.decide.append(f"is the unfinished work in {len(open_work)} worktrees still wanted: {', '.join(open_work)}")
         print(f"worktrees: {len(go)} may go ({size(sum(k for _, k in go))})" + "".join(f" {os.path.basename(w)}" for w, _ in go)
               + (f"; kept {len(kept)} ({'; '.join(kept)})" if kept else ""))
         for w, kb in go if self.do else []:
@@ -588,6 +945,161 @@ class Tidy:
             else:
                 self.failed("worktree", w, out.split(": ", 1)[-1])
 
+    # ---- build folders in worktrees that stay
+
+    def built(self, w):
+        """The folders in a worktree that a build or an install writes again; and the files git calls changed or new."""
+        git = lambda *a: text("git", "--no-optional-locks", "-C", w, *a).split("\0")
+        tracked, found, changed = set(git("ls-files", "-z")), [], []
+        for line in git("status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignored=matching"):
+            at = line[3:].rstrip("/")
+            if line[:2] != "!!":
+                changed += [f"{w}/{at}"] if at else []
+                continue
+            beside, path = BUILT.get(os.path.basename(at)), f"{w}/{at}"
+            if (beside is None or not line.endswith("/") or any(under(at, i) for i in INPUTS) or os.path.realpath(path) != path
+                    or beside and not any(os.path.join(os.path.dirname(at), b) in tracked for b in beside)
+                    or any(t.startswith(at + "/") for t in tracked)):
+                continue
+            found.append(path)
+        return found, changed
+
+    def tree_busy(self, w, quiet, changed):
+        """Why nothing may be taken from this worktree now, or ""."""
+        if any(n == os.path.basename(w) or under(c, w) for n, c in self.live_sessions().values()):
+            return "session alive"
+        if re.search(re.escape(w) + r"(?![A-Za-z0-9._-])", text("ps", "-axww", "-o", "command="), re.I) or any(under(p, w) for _, _, p in self.open_files()):
+            return "in use by a process"
+        used = [s["file"] for s in self.sessions.values() if under(s["cwd"], w)]
+        used += [text("git", "-C", w, "rev-parse", "--absolute-git-dir").strip() + "/logs/HEAD", *changed]
+        if quiet and any(os.lstat(f).st_mtime > self.now - quiet for f in used if os.path.lexists(f)):
+            return f"used in the last {quiet // 3600} hours"
+        return ""
+
+    def slim(self):
+        quiet = 0 if self.item else number("SLIM_H", 24) * 3600
+        fresh = quiet or number("ITEM_SLIM_S", 600)  # one written a moment ago is somebody's, also when its item is done
+        listed = text("git", "-C", self.repo, "worktree", "list", "--porcelain")
+        locked = {b.split("\n")[0][9:] for b in listed.split("\n\n") if re.search(r"^locked", b, re.M)}
+        keep, go, parts = collections.Counter(), {}, {}
+        for w in self.worktrees():
+            name = os.path.basename(w)
+            if (w in locked | self.leaving or os.path.dirname(w) != self.wt or name.endswith("-keep") or not os.path.isdir(w)
+                    or os.path.realpath(w) != w or self.item and name != self.item):
+                continue
+            if self.item and text(self.here + "/worktree-done.sh", w, "--dry", ok=(0, 1, 3)).startswith("would remove "):
+                return  # item-close.sh removes all of it next
+            found, changed = self.built(w)
+            why = found and self.tree_busy(w, quiet, changed)
+            if why:
+                keep[why] += len(found)
+                continue
+            parts.update(dict.fromkeys(found, w))
+        looked, referred = time.monotonic(), self.referred((), self.live_sessions(), parts, fresh) if parts else None
+        for path, w in parts.items():
+            kb, why = self.built_why(path, w, fresh, referred)
+            if why:
+                keep[why] += 1
+            else:
+                go.setdefault(w, []).append((path, kb))
+        total = {w: sum(kb for _, kb in rows) for w, rows in go.items()}
+        self.may += sum(total.values())
+        self.rows += [(kb, path, os.path.basename(w), "build folder, written again by an install or a build; the worktree stays") for w, rows in go.items() for path, kb in rows]
+        if not self.item:
+            print(f"build folders in worktrees that stay: {sum(map(len, go.values()))} may go ({size(sum(total.values()))})"
+                  + (": " + ", ".join(f"{os.path.basename(w)} {len(go[w])} ({size(total[w])})" for w in sorted(go, key=lambda w: -total[w])) if go else "")
+                  + (f"; kept {sum(keep.values())}: " + ", ".join(f"{n} {w}" for w, n in keep.most_common()) if keep else ""))
+        for w, rows in go.items() if self.do else []:
+            for path, kb in rows:
+                if time.monotonic() - looked >= number("LOOK_S", 300):
+                    looked, referred = time.monotonic(), self.referred((), self.live_sessions(), parts, fresh)
+                try:  # again, right before
+                    found, changed = self.built(w)
+                    why = "it changed" if path not in found else self.tree_busy(w, quiet, changed) or self.built_why(path, w, fresh, referred)[1]
+                except FileNotFoundError:
+                    why = "it changed"
+                if why:
+                    self.failed("slim", path, why)
+                else:
+                    self.drop("slim", path, kb, "git ignores it and a build or an install writes it again; the worktree stays")
+
+    def built_why(self, path, folder, quiet, referred):
+        why = ("in a *-keep folder" if set_aside(path, folder) else "its name cannot be looked up among the open files" if odd(path)
+               else referred(path))
+        if why:
+            return 0, why
+        try:
+            return self.look_inside(path, quiet)
+        except OSError:
+            return 0, "cannot be read"
+
+    # ---- our own names in the temp folder, old caches
+
+    def temp_why(self, path, referred):
+        s = os.lstat(path)
+        if s.st_uid != UID or not (stat.S_ISDIR(s.st_mode) or stat.S_ISREG(s.st_mode)):
+            return 0, "not a plain file or folder of ours"
+        if max(s.st_mtime, s.st_ctime) > self.now - 86400:  # a copy may bring its old date along
+            return 0, "changed in the last day"
+        if odd(path):
+            return 0, "its name cannot be looked up among the open files"
+        kb, why = self.built_why(path, self.tmp, 86400, referred) if stat.S_ISDIR(s.st_mode) else (s.st_blocks // 2, referred(path))
+        return kb, why or self.in_use(path) and "in use by a process" or ""
+
+    def temp(self):
+        names = tuple(n for n in self.profile_list("Temp names") if re.fullmatch(r"[A-Za-z0-9][\w.-]{5,}", n))
+        found = [f"{self.tmp}/{f}" for f in sorted(os.listdir(self.tmp)) if f.startswith(names)] if names and os.path.isdir(self.tmp) else []
+        if not found:
+            return
+        parts = {path: path for path in found}
+        looked, referred, keep, go = time.monotonic(), self.referred((), self.live_sessions(), parts), collections.Counter(), []
+        for path in found:
+            try:
+                kb, why = self.temp_why(path, referred)
+            except FileNotFoundError:
+                continue
+            if why:
+                keep[why] += 1
+            else:
+                go.append((path, kb))
+        self.may += sum(kb for _, kb in go)
+        self.loose += [(kb, path, "this project, by its name", "in the temp folder, unchanged for a day, not in use; may go") for path, kb in go]
+        if keep:
+            self.stays.append(f"{sum(keep.values())} of our folders in the temp folder (in use or new)")
+        print(f"temp folder, names of this project: {len(go)} may go ({size(sum(kb for _, kb in go))})"
+              + (f"; kept {sum(keep.values())}: " + ", ".join(f"{n} {w}" for w, n in keep.most_common()) if keep else ""))
+        for path, kb in go if self.do else []:
+            if time.monotonic() - looked >= number("LOOK_S", 300):
+                looked, referred = time.monotonic(), self.referred((), self.live_sessions(), parts)
+            try:
+                why = self.temp_why(path, referred)[1]
+            except FileNotFoundError:
+                continue  # its own program removed it
+            if why:
+                self.failed("temp", path, why)
+            else:
+                self.drop("temp", path, kb, "a name of this project, unchanged for a day, not in use")
+
+    def caches(self):
+        names = tuple(n for n in self.profile_list("Cache names") if re.fullmatch(r"[A-Za-z0-9][\w.-]{2,}", n))
+        if not names or not os.path.isdir(self.cache):
+            return
+        old, trees, limit = [], [os.path.realpath(w) for w in self.worktrees()], self.now - self.days * 86400
+        for f in sorted(os.listdir(self.cache)):
+            path = f"{self.cache}/{f}"
+            if f.startswith(names) and os.path.isdir(path) and not os.path.islink(path) and not any(under(w, path) for w in trees):
+                if max(os.lstat(p).st_mtime for p in [path] + [f"{path}/{x}" for x in os.listdir(path)]) < limit:
+                    old.append(path)
+        self.loose += [(du(path), path, "this project, by its name", f"cache, unchanged for {self.days} days; stays until Andy decides") for path in old] if self.listing else []
+        if old:
+            self.decide.append(f"may these old caches go ({size(du(*old))}): " + ", ".join(old))
+
+    def last_lines(self):
+        print(f"Freed {size(self.freed)}." if self.do else f"{size(self.may)} may go, nothing removed.")
+        print("Stays: " + ("; ".join(self.stays) or "nothing of this project") + ".")
+        if self.decide:
+            print("For Andy to decide: " + "; ".join(self.decide) + ".")
+
     def keep_commits(self, name):
         """A branch's reflog goes with it: as keep_commits in worktree-done.sh, for the commits only that reflog has."""
         git = lambda *a: subprocess.run(["git", "-C", self.repo, *a], capture_output=True, text=True)
@@ -601,7 +1113,9 @@ class Tidy:
     def branch(self):
         ref, live = self.main_ref(), {n for n, _ in self.live_sessions().values()}
         out = text("git", "-C", self.repo, "for-each-ref", "--merged", ref, "--format=%(refname:short)%09%(objectname)%09%(committerdate:unix)%09%(worktreepath)", "refs/heads")
-        go, unknown = [], []
+        go, unknown, tells = [], [], 0
+        folders = self.owned_folders()[0] if os.path.isdir(self.root) else {}
+        waits = {self.item_of([i]) for f, ids in folders.items() if self.do or f not in self.going for i in ids}  # --do: what is still there
         for line in out.splitlines():
             name, sha, when, tree = line.split("\t")
             m = BRANCH.fullmatch(name)
@@ -609,11 +1123,18 @@ class Tidy:
                 continue
             if not m:
                 unknown.append(name)
-            elif m[1] not in live and (not self.item or m[1] == self.item):
+            elif m[1] in live or self.item and m[1] != self.item:
+                continue
+            elif m[1] in waits and not self.own_commit("refs/heads/" + name, ref):
+                tells += 1  # without it an older branch of that name would say: landed
+            else:
                 go.append((name, sha, int(when)))
+        self.rows += [(0, "branch " + name, BRANCH.fullmatch(name)[1], f"merged into main, was {sha[:9]}") for name, sha, _ in go]
+        self.loose += [(0, "branch " + name, "nobody", "merged, but not a name of ours; stays") for name in unknown]
         if not self.item:
             oldest = f" (oldest {int((self.now - min(g[2] for g in go)) / 86400)} days)" if go else ""
-            print(f"merged branches: {len(go)} may go{oldest}" + (f"; owner unknown, left: {', '.join(unknown)}" if unknown else ""))
+            print(f"merged branches: {len(go)} may go{oldest}" + (f"; {tells} without a commit of its own, its scratch folder is still there" if tells else "")
+                  + (f"; owner unknown, left: {', '.join(unknown)}" if unknown else ""))
         for name, sha, _ in go if self.do else []:
             now = text("git", "-C", self.repo, "for-each-ref", "--merged", ref, "--format=%(objectname)%(worktreepath)", "refs/heads/" + name).strip()
             why = f"merged into {ref[13:]}, was {sha}"
@@ -670,6 +1191,8 @@ class Tidy:
                 go.append((pid, start, seconds, words[0], ids.pop()))
             elif ours and ended or under(cwd.get(pid, ""), self.repo) or cwd.get(pid, "").startswith(self.wt + "/"):
                 other.append(f"{pid} {words[0]}")
+        self.rows += [(0, f"process {pid} {name}", self.whose({sid}), "a server or test run whose session ended") for pid, _, _, name, sid in go]
+        self.loose += [(0, "process " + o, "nobody", "no known server, or its session is not clear; stays") for o in other]
         if not self.item:
             oldest = f" (oldest {max(g[2] for g in go) // 3600} h)" if go else ""
             print(f"processes whose session ended: {len(go)} may go{oldest}" + "".join(f" {g[0]} {g[3]}" for g in go)
@@ -704,6 +1227,11 @@ class Tidy:
             pass
         lost = sorted(n for n, c in self.live_sessions().values() if n in names and c and not os.path.isdir(c))
         print(f"sessions of {self.master} open without their folder: {len(lost)}" + (f" ({', '.join(lost)}): close-session.sh" if lost else ""))
+        loose = [d for d in os.listdir(self.tmp) if SOCKETS.fullmatch(d)] if os.path.isdir(self.tmp) else []
+        if loose:  # nothing in one says whose it is; Andy's own Chrome has one too
+            kb = du(*(f"{self.tmp}/{d}" for d in loose))
+            self.loose.append((kb, f"{len(loose)} small Chrome folder{'s' if len(loose) > 1 else ''} in {self.tmp}", "nobody", "one goes only with the profile that names it"))
+            print(f"small Chrome folders in the temp folder: {len(loose)} ({size(kb)}), those no profile names stay: owner unknown")
         sims = len(re.findall(r"^\S*launchd_sim\b", text("ps", "-axww", "-o", "command="), re.M))
         if sims:
             print(f"simulators booted: {sims}, owner unknown")
@@ -730,42 +1258,75 @@ class Tidy:
             self.read_transcripts()
         except (Unsure, OSError) as e:
             sys.exit(f"tidy: nothing checked or removed: {e}")
+        self.part("scratch folders", self.scratch)  # before the branch goes: it tells that the item landed
+        self.part("browser profiles", self.browser)
         if not self.item:
-            self.part("scratch folders", self.scratch)
             self.part("worktrees", self.worktree)
         self.part("merged branches", self.branch)
         self.part("processes", self.process)
-        if not self.item:
+        self.part("build folders", self.slim)
+        if self.item:
+            if self.freed:
+                print(f"tidy: {self.item} gave back {size(self.freed)}")
+        else:
+            self.part("temp folder", self.temp)
+            self.part("caches", self.caches)
             self.part("other", self.rest)
             if self.do:
                 print(f"removed {self.done} ({size(self.freed)}), each in {self.state}/tidy.log")
+            self.last_lines()
+        if self.listing:
+            self.write_list(self.listing)
+            print(f"the list with paths: {self.listing}")
         return self.bad
 
 
 def main():
-    usage = "usage: tidy.sh <master> --repo <repo> [--do] [--item <item>]"
+    usage = "usage: tidy.sh <master> --repo <repo> [--do] [--item <item>] | --list <new file>"
     args, values, do = sys.argv[1:], {}, False
     master = args.pop(0) if args and not args[0].startswith("-") else ""
     while args:
         a = args.pop(0)
         if a == "--do":
             do = True
-        elif a in ("--repo", "--item") and args:
+        elif a in ("--repo", "--item", "--list") and args:
             values[a] = args.pop(0)
         else:
             sys.exit(print(usage) or 2)
     repo, item = values.get("--repo", ""), values.get("--item", "")
     if not master or not os.path.isdir(repo) or ("--item" in values and not re.fullmatch(r"[A-Za-z0-9_-]+", item)):
         sys.exit(print(usage) or 2)
+    listing = os.path.abspath(values["--list"]) if values.get("--list") else ""
+    if "--list" in values and (do or item or not os.path.isdir(os.path.dirname(listing))):
+        sys.exit(print(usage) or 2)
+    if listing and os.path.lexists(listing):
+        sys.exit(print(f"tidy: {listing} exists: give a new file") or 2)
     if not os.path.isdir(os.path.realpath(repo) + "/.git"):
         sys.exit(print("tidy: --repo takes the main checkout") or 2)
-    tidy = Tidy(master, repo, do, item)
+    tidy = Tidy(master, repo, do, item, listing)
     os.makedirs(tidy.state, exist_ok=True)
     with open(tidy.state + "/tidy.lock", "w", encoding="utf-8") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            sys.exit("tidy: another run is at work")
+        until = time.monotonic() + (number("WAIT_S", 45) if item else 0)  # the end of an item comes once: it waits for the daily run
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() >= until:
+                    sys.exit("tidy: another run is at work")
+                time.sleep(0.5)
+        if not item:   # what landed from elsewhere is only known after a fetch (item-close.sh has just made one)
+            try:
+                ssh = os.environ.get("GIT_SSH_COMMAND") or subprocess.run(["git", "-C", repo, "config", "core.sshCommand"],
+                                                                          capture_output=True, text=True).stdout.strip() or "ssh"
+                ssh += " -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15"
+                bad = subprocess.run(["git", "-C", repo, "-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=15", "fetch", "-q", "origin"],
+                                     stdin=subprocess.DEVNULL, capture_output=True, timeout=120,
+                                     env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_SSH_COMMAND": ssh}).returncode
+            except (OSError, subprocess.TimeoutExpired):
+                bad = 1
+            if bad:
+                os.environ["MASTER_NO_ORIGIN"] = "1"   # worktree-done.sh: do not wait for it once more per worktree and branch
         sys.exit(tidy.all())
 
 

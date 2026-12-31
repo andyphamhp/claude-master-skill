@@ -5,8 +5,9 @@
 # usage: item-close.sh <item> <master>
 # Steps: close-session.sh <item>; remove the profile's "Worktree links" in ../<repo>-wt/<item>, each only when it is a symlink;
 # `git merge --ff-only` to origin's main when the tree is clean and HEAD is already in it (27/12: a landed worktree was kept
-# because its copy of an index file was older); worktree-done.sh; tidy.sh --item (the item's merged local branch
-# and the servers its ended sessions left running). Nothing else is ever deleted.
+# because its copy of an index file was older); worktree-done.sh; tidy.sh --item (the item's merged local branch,
+# the servers its ended sessions left running, their scratch folders once the item is in main; a worktree that has to stay gives
+# back what a build or an install writes again). Nothing else is ever deleted.
 # Prints one line per step that did not go through, then worktree-done's line and what tidy.sh removed; exit code = worktree-done's.
 # A session another master opened, or one that does not exit, stops everything (exit 1).
 [ $# = 2 ] || { echo "usage: item-close.sh <item> <master>"; exit 2; }

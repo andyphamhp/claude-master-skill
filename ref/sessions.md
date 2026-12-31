@@ -189,8 +189,9 @@ A collision that happens anyway: stop the later session, tell Andy, record it on
 - An item in its own worktree, from the main checkout: `~/.claude/skills/master/item-close.sh <item> <master id>`. In order:
   close-session.sh; remove the profile's `Worktree links`, each only when it is a symlink (never by hand); fast-forward to
   origin's main when the tree is clean and its HEAD is already in it; worktree-done.sh; `tidy.sh --item` (its merged local branch,
-  the servers its sessions left). It deletes nothing else and prints one
-  line for each step that did not go through. The single steps below are for other sessions.
+  the servers its sessions left, at once its scratch folder when it has landed and no done file, brief or evidence names a path
+  in it, and what can be built again in a worktree that stays: details in ref/watch.md §TIDY). It deletes nothing else and
+  prints one line for each step that did not go through. The single steps below are for other sessions.
 - A screen or iTerm session: `~/.claude/skills/master/close-session.sh <name>` (sends `/exit`, waits; a screen that will not exit is
   quit, an iTerm one is left and Andy told).
   After closing (also when the session was already gone) it looks at what still works inside that session's worktree: headless
@@ -204,8 +205,11 @@ A collision that happens anyway: stop the later session, tell Andy, record it on
   with `, suspects <k> (<pid> <age>s <cwd>; …)` and master names them to Andy in one line. Also at the end of every master turn
   that opened or closed a window (the sweep also frees the repo locks of sessions that ended).
 - The item's worktree: `~/.claude/skills/master/worktree-done.sh <worktree>` once the item is accepted (lone master / lead) or has
-  landed (site). It removes the worktree only when its HEAD is in main, nothing is uncommitted or untracked, every git-ignored file
-  is disposable (node_modules, build output, caches) and no process works in it; otherwise it prints `kept <wt>: <why>` and master
+  landed (site). It removes the worktree only when its HEAD is in main (or the branch stands on origin at the same commit and
+  main has, or had since, each of its changed files with the same content and did not take it back; main here must be origin's
+  newest, else fetch first; the branch on origin stays), nothing is uncommitted or untracked (a changed file of the profile's
+  `Generated files`, exact names only, does not count: a build writes it again), git hides no edit (skip-worktree), every
+  git-ignored file is disposable (node_modules, build output, caches) with no git clone inside, and no process works in it; otherwise it prints `kept <wt>: <why>` and master
   copies out what matters (evidence, test inputs) or names it in the digest. `worktree-done.sh --sweep <repo>` at every checkpoint
   removes the rest (review 08-12/12: 19 worktrees of landed items left, disk down to 8 GB).
 - **DerivedData** (19/12: xcodebuild runs in session scratchpads left GBs of DerivedData each, the disk went under 10 GB). Chosen
