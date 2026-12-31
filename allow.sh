@@ -3,10 +3,11 @@
 # Permits that session-guard.py asks for. A rule written only in a brief was broken again and again (28-29/12), so the guard blocks
 # and master opens the door for one item. Only master runs this; a session that is blocked asks master.
 # usage: allow.sh land <item>                              this item is the one lander: only it may push to main
-#        allow.sh land --clear                             nobody may push to main
+#        allow.sh land --clear | land <item> --clear       nobody may push to main; with <item> only when it is the lander
 #        allow.sh db-write <item> <minutes> "<why: Andy's words + time, or the deploy brief>"   writes to the live database
 #        allow.sh db-write <item> --clear
 #        allow.sh list
+# An argument it does not know changes nothing (31/12: `land <item> --clear` opened the permit again).
 # <item> is the worktree folder the session works in, or the session's name: its folder is looked up. The guard reads the folder, so a
 # name that is neither opens nothing (31/12: `land frozen-tab-saves`, the session worked in local-save-full, its push was refused).
 # Tests: MASTER_ALLOW_DIR (the permits), MASTER_ALLOW_WT (the worktrees), MASTER_TIDY_SESSIONS (Claude Code's session files).
@@ -46,16 +47,27 @@ PY
   [[ $r == "ok "* ]] || { echo "FAILED ${r#no }. Nothing opened."; exit 1; }
   item=${${r#ok }%% *}; who=${${r#ok }#* }; note=${who:+ (session $who works there)}
 }
+extra() { [ $# = 0 ] || { echo "FAILED unknown argument: $* . Nothing changed."; exit 2; }; }
 case "$1" in
   land)
     [ -n "$2" ] || usage
-    if [ "$2" = --clear ]; then rm -f $d/lander; echo "lander: nobody"; exit 0; fi
-    ok "$2"; folder "$2"; old=$(cat $d/lander 2>/dev/null)
+    old=$(cat $d/lander 2>/dev/null)
+    if [ "$2" = --clear ]; then extra "${@:3}"; rm -f "${d:?}/lander"; echo "lander: nobody"; exit 0; fi
+    ok "$2"
+    if [ "$3" = --clear ]; then
+      extra "${@:4}"
+      # the name as written first: its folder may be gone by now
+      [ -z "$old" ] || [ "$old" = "$2" ] || [ "$(folder "$2" >/dev/null; print -r -- "$item")" = "$old" ] || {
+        echo "FAILED $old is the lander, not $2: still open. To close it: allow.sh land $old --clear"; exit 1; }
+      rm -f "${d:?}/lander"; echo "lander: nobody"; exit 0
+    fi
+    extra "${@:3}"; folder "$2"
     [ -n "$old" ] && [ "$old" != "$item" ] && { echo "FAILED $old is the lander: wait for its report, then allow.sh land --clear"; exit 1; }
     print -r -- "$item" > $d/lander; echo "lander: $item$note";;
   db-write)
     ok "$2"
     if [ "$3" = --clear ]; then
+      extra "${@:4}"
       # the name as written first: its folder may be gone by now. Then the permit opened for the session of that name: it may have moved
       # to another folder since. Last the folder it is in, unless that permit was opened for somebody else.
       item=$2
@@ -68,9 +80,11 @@ case "$1" in
       echo "FAILED db-write $2 is not open; open: ${(j:, :)open}"; exit 1
     fi
     [[ "$3" = <1-240> ]] && [ -n "$4" ] || usage
+    extra "${@:5}"
     folder "$2"
     print -rl -- "$(( $(date +%s) + $3 * 60 )) ${4//$'\n'/ }" $who > $d/db-write.$item; echo "db-write $item: open for $3 min$note";;
   list)
+    extra "${@:2}"
     echo "lander: $(cat $d/lander 2>/dev/null || echo nobody)"; now=$(date +%s)
     for f in $d/db-write.*(N); do read -r t why < $f; [ $t -gt $now ] && echo "db-write ${f:t:s/db-write.//}: $(( (t - now) / 60 )) min left, $why" || rm -f $f; done;;
   *) usage;;

@@ -39,3 +39,25 @@ aw_r db-write open-loading --clear; aw_r db-write open-loading 60 "deploy brief"
 check "allow names: the list shows the reason alone" '[[ $out == *"db-write open-loading: "*"min left, deploy brief" ]]'
 aw_r db-write open-loading --clear; print -l "9999999999 x" other-session > $aw/permits/db-write.open-loading
 aw_r db-write frozen-tab-saves --clear; check "allow names: … and never one that was opened for another session" '[ $rc = 1 ] && [[ $out == FAILED*open-loading* ]] && [ -e $aw/permits/db-write.open-loading ]'
+# 31/12: `land <item> --clear` ignored --clear and opened the permit again
+aw_s $$ frozen-tab-saves $aw/schuco-wt/local-save-full
+aw_r land open-loading; aw_r land open-loading --clear
+check "allow land --clear: under the lander's name it closes" '[ $rc = 0 ] && [ "$out" = "lander: nobody" ] && [ ! -e $aw/permits/lander ]'
+check "allow land --clear: … and that session may no longer push to main" '[ -n "$(aw_g open-loading "git push origin HEAD:main")" ]'
+aw_r land frozen-tab-saves; aw_r land frozen-tab-saves --clear
+check "allow land --clear: the session's name closes the permit of its folder" '[ $rc = 0 ] && [ ! -e $aw/permits/lander ]'
+aw_r land open-loading; aw_r land deploy-20 --clear
+check "allow land --clear: somebody else is the lander: fails, says who, stays open" '[ $rc = 1 ] && [[ $out == FAILED*open-loading*deploy-20* ]] && [ "$(<$aw/permits/lander)" = open-loading ]'
+aw_r land nobody-here --clear
+check "allow land --clear: a name nobody has fails and leaves the lander" '[ $rc = 1 ] && [[ $out == FAILED*open-loading* ]] && [ "$(<$aw/permits/lander)" = open-loading ]'
+print removed > $aw/permits/lander; aw_r land removed --clear
+check "allow land --clear: a lander whose folder is gone can still be closed" '[ $rc = 0 ] && [ ! -e $aw/permits/lander ]'
+aw_r land open-loading --clear; check "allow land --clear: nobody is the lander: says so, no failure" '[ $rc = 0 ] && [ "$out" = "lander: nobody" ]'
+# an argument it does not know changes nothing
+aw_r land open-loading --close; check "allow: land with an unknown extra argument fails and opens nothing" '[ $rc = 2 ] && [[ $out == *"--close"* ]] && [ ! -e $aw/permits/lander ]'
+aw_r land open-loading; aw_r land --clear open-loading; check "allow: land --clear with a name behind it fails and closes nothing" '[ $rc = 2 ] && [ -e $aw/permits/lander ]'
+aw_r land open-loading --clear now; check "allow: a word after land <item> --clear fails too" '[ $rc = 2 ] && [ -e $aw/permits/lander ]'
+aw_r land --clear
+aw_r db-write deploy-20 60 deploy brief; check "allow: db-write with a reason that is not quoted fails and opens nothing" '[ $rc = 2 ] && [[ $out == *"brief"* ]] && [[ "$(<$aw/permits/db-write.deploy-20)" == "9999999999 x"* ]]'
+aw_r db-write deploy-20 --clear now; check "allow: db-write --clear with a word behind it fails and closes nothing" '[ $rc = 2 ] && [ -e $aw/permits/db-write.deploy-20 ]'
+aw_r list all; check "allow: list with an argument fails" '[ $rc = 2 ]'
