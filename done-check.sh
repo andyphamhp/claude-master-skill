@@ -15,9 +15,9 @@
 #      landed), the base is the parent of the oldest commit naming <item> in the last 300 of <hash>.
 #   1. scope: every file changed in <base>...<hash> matches the brief's "Files:" line(s) (comma- or space-separated globs; {a,b} is expanded);
 #      a brief without a "Files:" line fails (master writes one in every brief that changes code)
-#   2. review: the newest <item>.review*.md / <item>.run*.review.md says verdict ok in its last verdict statement (a docs-only change, *.md and docs/, needs
-#      none); nothing but docs (*.md, docs/) changed after
-#      it: after the "head <hash>" it names, or else after the review file's own time
+#   2. review: all reviews of the item together (31/12): <item>.review*.md, <item>.run*.review.md, <item>.<word>.review.md. The last
+#      one says verdict ok in its last verdict statement, an earlier no is answered by a later ok that saw newer code, every commit with code lies in the range one of them was given, and
+#      no code came after the last. A docs-only change (*.md, docs/) needs none. How a range is found: review-cover.py
 #   3. gates: with --map, the receipt verifies for <hash> (gates.sh verify); reused passes are printed under the ok line
 #   4. done file <item>.done.md exists; every "evidence: <path>[, <path>…]" line names files that exist ("evidence: none (<why>)" is allowed);
 #      at least one evidence line. A picture under docs/evidence that is not on this disk counts when docs/evidence/R2-INDEX.tsv
@@ -220,43 +220,28 @@ else
   fi
 fi
 
-# 2. review: the highest run number (<item>.runN.review.md; <item>.review.md is run 1), then the job stamp, then the file
-# time (19/12: by file time alone it took run5 although run6 was the last; a checkout gives every file the same time)
-rv=""; best=""
-for f in $briefs/($item.review*.md|$item.run*.review.md)(N.); do
-  t=${f:t}; n=1; [[ $t =~ '\.run([0-9]+)\.review\.md$' || $t =~ '\.review[-.]?([0-9]+)\.md$' ]] && n=$match[1]
-  st=$(head -5 $f | grep -o -E '[0-9]{8}-[0-9]{6}' | head -1); st=${st//-/}
-  [ -z "$st" ] && st=$(date -r $(stat -f %m $f) +%Y%m%d%H%M%S)
-  k=$(printf '%06d%s' $n $st); [[ -z $best || $k > $best ]] && { best=$k; rv=$f; }
-done
+# 2. review: all the item's review files together (review-cover.py says which they are, their order and what none of them saw)
+rcov=("${(@f)$(print -l -- $own | python3 -I $skill/review-cover.py $repo $item $hash $base $briefs "$skipre" || echo "FAIL review-cover.py stopped with an error: the reviews are not checked")}")
+rv=${${(M)rcov:#last$'\t'*}#last$'\t'}
 code=0; for f in ${(f)changed}; do [[ $f == *.md || $f == docs/* ]] || { code=1; break; }; done
 if [ -z "$rv" ]; then [ $code = 1 ] && fails+=("FAIL no review file $item.review*.md")
 else
-  review_ok $rv || fails+=("FAIL review ${rv:t} is not verdict ok")
-  rhead=$(head -5 $rv | grep -o -E 'head[ =:]+[0-9a-f]{7,40}' | head -1 | grep -o -E '[0-9a-f]{7,40}$')
-  # the branch's own commits after the review: after the "head <hash>" it names, else after its own time (a "YYYYMMDD-HHMMSS"
-  # job stamp or "YYYY-MM-DD HH:MM" in its header, else the file's time), compared with each commit's AUTHOR time (a rebase
-  # keeps it). Merges count only their own resolution changes.
-  if [ -n "$rhead" ] && git -C $repo rev-parse -q --verify "$rhead^{commit}" >/dev/null; then
-    commits=$(git -C $repo rev-list $rhead..$hash --not $base 2>/dev/null)
-  else
-    stamp=$(head -5 $rv | grep -o -E '[0-9]{8}-[0-9]{6}' | head -1)
-    if [ -n "$stamp" ]; then since=$(date -j -f '%Y%m%d-%H%M%S' $stamp +%s 2>/dev/null)
-    else stamp=$(head -5 $rv | grep -o -E '[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}' | head -1)
-      [ -n "$stamp" ] && since=$(date -j -f '%Y-%m-%d %H:%M' "$stamp" +%s 2>/dev/null); fi
-    [ -z "$since" ] && since=$(stat -f %m $rv)
-    commits=$(git -C $repo log --format='%at %H' $base..$hash 2>/dev/null | awk -v t=$since '$1 > t {print $2}')
-  fi
-  after=$(for c in ${(f)commits}; do [ $picked = 1 ] && (( ! ${mine[(Ie)$c]} )) && continue; files_of $c; done | sort -u | grep -v -E "$skipre")
-  for f in ${(f)after}; do
-    [[ $f == *.md || $f == docs/* ]] && continue
-    fails+=("FAIL changed after the review (${rv:t}): $f — review again")
+  # a review stands in for the earlier ones, except those it cannot answer for (review-cover.py names them)
+  standing=()
+  for line in ${(M)rcov:#review$'\t'*}; do
+    part=("${(@ps:\t:)line}"); unanswered=("${(@)part[3,-1]}"); standing=(${standing:*unanswered})
+    review_ok $part[2] || standing+=($part[2])
+  done
+  for p in $standing; do
+    [ $p = $rv ] && fails+=("FAIL review ${p:t} is not verdict ok") || \
+      fails+=("FAIL review ${p:t} is not verdict ok, and ${rv:t} does not answer it: no new code can be told in it. A numbered run (<item>.runN.review.md) over the whole answers it")
   done
 fi
+fails+=(${(M)rcov:#FAIL *}); said=(${${(M)rcov:#note *}#note })
 
 # 3. gates
 if [ -n "$map" ]; then
-  if g=$($skill/gates.sh verify $briefs/$item.gates.json $repo $hash --map $map --base $base); then reused=(${(M)${(f)g}:#reused:*})
+  if g=$($skill/gates.sh verify $briefs/$item.gates.json $repo $hash --map $map --base $base); then reused=(${(f)g}); reused=(${reused:#gates verified *})
   else fails+=(${(f)g}); fi
 fi
 
@@ -300,5 +285,5 @@ if git -C $repo remote get-url origin >/dev/null 2>&1; then
   fi
 else note+=" (no origin remote: landing not checked)"; fi
 
-if [ ${#fails} -eq 0 ]; then echo "done-check ok $item @${hash:0:8}$note"; [ ${#reused} -eq 0 ] || printf '%s\n' "${reused[@]}"; exit 0; fi
-printf '%s\n' "${fails[@]}"; echo "done-check FAIL $item (${#fails} problems)"; exit 1
+if [ ${#fails} -eq 0 ]; then echo "done-check ok $item @${hash:0:8}$note"; for l in $said $reused; do print -r -- "$l"; done; exit 0; fi
+printf '%s\n' "${fails[@]}"; for l in $said; do print -r -- "$l"; done; echo "done-check FAIL $item (${#fails} problems)"; exit 1
