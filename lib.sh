@@ -13,7 +13,7 @@ project_of() { local c; c=$(git -C "$1" rev-parse --path-format=absolute --git-c
 project_name() { local p=$MASTER_PROJECT; [ -n "$p" ] || { p=$(project_of $PWD); p=${p:t}; }; print -r -- ${p:l}; }
 boot_epoch() {
   [ -n "$MASTER_BOOT_EPOCH" ] && { echo $MASTER_BOOT_EPOCH; return; }
-  sysctl -n kern.boottime 2>/dev/null | sed -n 's/.*sec = \([0-9]*\).*/\1/p'
+  sysctl -n kern.boottime 2>/dev/null | sed -n 's/^[^0-9]*\([0-9]*\).*/\1/p'   # { sec = 1798656661, usec = 778869 }: the first number
 }
 older_than_boot() {
   local b=$(boot_epoch) m

@@ -15,6 +15,10 @@
 #     role unknown (host <h> …)             the table lists other hosts, not this one: ask Andy once, work as nothing
 #     read <file>                           one per file: role/lead-site.md + role/lead.md or role/site.md; ref/metrics.md when the
 #                                           profile has a "## Metrics" section
+#     RESTART: …                            this Mac started again after this master's last checkpoint (31/12: four sessions were dead,
+#                                           the board said they ran): the master's sessions without a process, their worktrees with
+#                                           uncommitted or unpushed work, a crash report if there is one. One line, until the next
+#                                           checkpoint is written. Read only.
 #   The host is `scutil --get LocalHostName` (MASTER_HOST overrides it, tests); the role is the first word of the row's Role cell.
 #     LINT compaction: …                    the claude process this runs under (CLAUDE_PID, else the first claude ancestor) was not
 #                                           started with --autocompact, i.e. not by start-master.sh: it compacts on the global
@@ -33,6 +37,25 @@ for p in ${main:+$main/$f} $d/$f ${top:+$top/$f}; do
   [ -f $p ] && { found=$p; break; }
 done
 [ -z "$found" ] && { echo "no profile"; exit 1; }
+restarted() {  # <master name>
+  local st=${MASTER_STATE_DIR:-$sk/state} c n w k b r dead=() work=() blind=() crash; typeset -U work
+  c=$st/checkpoint-$1.md; . $sk/lib.sh; [ -f $c ] && older_than_boot $c || return 0
+  b=$(boot_epoch); r=$(ps -axww -o command= 2>/dev/null) || return 0
+  # only a claude itself, and its first -n: a later one may stand in the text it was started with
+  r=$(print -r -- "$r" | awk '{i = $1 ~ /(^|\/)node$/ ? 2 : 1; if ($i ~ /(^|\/)claude$/) for (j = i + 1; j < NF; j++) if ($j == "-n") {print $(j + 1); break}}')
+  while read -r n _; do
+    [ -n "$n" ] || continue
+    print -r -- "$r" | grep -qxF -- "$n" && continue
+    dead+=($n)
+    w=$(awk -v n="$n" '$1 == n {sub(/^[^ ]+ /, ""); p = $0} END {print p}' $st/repos.log 2>/dev/null)
+    [ -d "$w" ] && git -C $w rev-parse --git-dir >/dev/null 2>&1 || { blind+=($n); continue; }
+    k=$(GIT_OPTIONAL_LOCKS=0 git -C $w status --porcelain 2>/dev/null | grep -c .); [ $k -gt 0 ] && work+=("$w ($k file${${k:#1}:+s} not committed)")
+    [ -n "$(git -C $w remote 2>/dev/null)" ] || continue
+    k=$(git -C $w rev-list --count HEAD --not --remotes 2>/dev/null); [ "${k:-0}" -gt 0 ] && work+=("$w ($k commit${${k:#1}:+s} not pushed)")
+  done < <(awk -v m="$1" '$2 == m && !s[$1]++' $st/session-masters.log 2>/dev/null)
+  crash=$(find ${MASTER_PANIC_DIR:-/Library/Logs/DiagnosticReports} -maxdepth 2 -name '*panic*' -newer $c 2>/dev/null | sort | tail -1)
+  echo "RESTART: this Mac started again $(date -r $b '+%d/%m %H:%M'), after the last checkpoint ($(date -r $c '+%d/%m %H:%M')). Sessions of the board that no longer run: ${${(j:, :)dead}:-none on record (a sweep since then took them off: read the board)}. Unsaved work in their folders (other branches and stashes not looked at): ${${(j:, :)work}:-none found}${blind:+; not checked, folder gone or not on record: ${(j:, :)blind}}. ${crash:+Crash report: $crash}${${crash:-no crash report}:#$crash}. Correct the board, then write a checkpoint."
+}
 if [ $load = 1 ]; then
   sk=${0:A:h}; host=${MASTER_HOST:-$(scutil --get LocalHostName 2>/dev/null || hostname -s)}
   echo "profile $found"
@@ -46,6 +69,9 @@ if [ $load = 1 ]; then
     esac
   fi
   grep -q '^## Metrics' $found && echo "read $sk/ref/metrics.md"
+  nm=$(print -r -- "$rows" | awk -F'|' -v h="$host" '{split($2, a, " "); if (a[1] == h) print $4}' | grep -o -E '[A-Za-z0-9][A-Za-z0-9_-]*' | head -1)
+  pj=${(L)${${main:-${top:-$d}}:t}}
+  restarted ${nm:-$pj-lead}
   ccmd=$MASTER_CLAUDE_CMD
   if [ -z "$ccmd" ]; then
     cp=$CLAUDE_PID
@@ -59,8 +85,6 @@ if [ $load = 1 ]; then
     [[ $cp == <-> ]] && ccmd=$(ps -o command= -p $cp 2>/dev/null)
   fi
   if [ -n "$ccmd" ] && [[ $ccmd != *" -n "* && $ccmd != *" --name "* && $ccmd != *" --name="* ]] && [[ $r != "" || -z "$rows" ]]; then
-    nm=$(print -r -- "$rows" | awk -F'|' -v h="$host" '{split($2, a, " "); if (a[1] == h) print $4}' | grep -o -E '[A-Za-z0-9][A-Za-z0-9_-]*' | head -1)
-    pj=${(L)${${main:-${top:-$d}}:t}}
     echo "NAME: this session has no project name (started by hand). Tell Andy once: Đổi tên session: gõ /rename ${nm:-$pj-lead}"
   fi
   [ -n "$ccmd" ] && [[ $ccmd != *--autocompact* ]] && echo "LINT compaction: this claude was not started with --autocompact (not by start-master.sh): it compacts on the global settings (~588k). Restart master with ~/.claude/skills/master/start-master.sh <name> at a quiet moment (ref/checkpoint.md §3)"

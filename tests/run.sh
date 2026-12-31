@@ -1420,6 +1420,32 @@ for f in ${(f)"$(MASTER_HOST=probe-host $skill/profile.sh --load $lp2 | sed -n '
 out=$(MASTER_CLAUDE_CMD="claude -n schuco-lead --remote-control" $skill/profile.sh --load $lp2)
 check "profile --load: a claude without --autocompact → LINT compaction" '[[ $out == *"LINT compaction: this claude was not started with --autocompact"* ]]'
 out=$($skill/profile.sh --load $lp2); check "profile --load: with --autocompact → no LINT" '[[ $out != *LINT* ]]'
+# 31/12: after a crash of the Mac four sessions were dead and the board still said they ran
+rs=$tmp/restart; mkdir -p $rs/state $rs/panics $lp2/.claude; printf '# p\n## Machines\n| Hostname | Role | Master name |\n|---|---|---|\n| probe-host | lead | probe-rl |\n' > $lp2/.claude/master-profile.md
+git init -q --bare $rs/o.git; for i in rs-dirty rs-clean rs-ahead; do git clone -q $rs/o.git $rs/$i 2>/dev/null; git -C $rs/$i -c user.email=t@t -c user.name=t commit -q --allow-empty -m a; git -C $rs/$i push -q origin HEAD:refs/heads/$i; git -C $rs/$i fetch -q; done
+echo x > $rs/rs-dirty/a; echo y > $rs/rs-dirty/b; git -C $rs/rs-ahead -c user.email=t@t -c user.name=t commit -q --allow-empty -m b
+printf 'rs-dirty probe-rl\nrs-clean probe-rl\nrs-ahead probe-rl\nrs-live probe-rl\nrs-other other-lead\n' > $rs/state/session-masters.log
+for i in rs-dirty rs-clean rs-ahead rs-live rs-other; do echo "$i $rs/$i"; done > $rs/state/repos.log
+echo c > $rs/state/checkpoint-probe-rl.md; now=$(date +%s)
+(exec -a "claude --model opus -n rs-live --autocompact 200k take over from claude -n rs-clean today" sleep 60) & rs_pid=$!
+rl() { out=$(MASTER_HOST=probe-host MASTER_STATE_DIR=$rs/state MASTER_PANIC_DIR=$rs/panics MASTER_BOOT_EPOCH=$1 $skill/profile.sh --load $lp2); line=$(print -r -- "$out" | grep '^RESTART'); }
+rl $((now - 600)); check "restart: a checkpoint written after the boot → no line" '[ -z "$line" ]'
+rl $((now + 600)); check "restart: one line with the time, the dead sessions of this master only, not the one that runs" '[ $(print -r -- "$line" | grep -c .) = 1 ] && [[ $line == *"$(date -r $((now + 600)) "+%d/%m %H:%M")"* && $line == *"rs-dirty, rs-clean, rs-ahead"* && $line != *rs-live* && $line != *rs-other* ]]'
+check "restart: names the worktree with open changes and the one with commits that are not on origin, not the clean one" '[[ $line == *"$rs/rs-dirty (2 files not committed)"* && $line == *"$rs/rs-ahead (1 commit not pushed)"* && $line != *"$rs/rs-clean"* ]]'
+check "restart: no crash report → says so" '[[ $line == *"no crash report"* ]]'
+echo p > $rs/panics/panic-full-probe.panic; touch -t 202601010000 $rs/panics/panic-full-old.panic
+rl $((now + 600)); check "restart: a crash report since the checkpoint is named, an old one is not" '[[ $line == *"$rs/panics/panic-full-probe.panic"* && $line != *panic-full-old* ]]'
+# a review found (31/12): macOS moves older reports to Retired/; a folder that is gone was silent; "none" read as "all is well"
+mkdir -p $rs/panics/Retired; mv $rs/panics/panic-full-probe.panic $rs/panics/Retired/; echo "rs-gone probe-rl" >> $rs/state/session-masters.log; echo "rs-gone $rs/rs-gone" >> $rs/state/repos.log
+rl $((now + 600)); check "restart: a report in Retired/ is found; a session whose folder is gone is said to be not checked" '[[ $line == *"$rs/panics/Retired/panic-full-probe.panic"* && $line == *"; not checked, folder gone or not on record: rs-gone."* ]]'
+git init -q $rs/rs-lone; git -C $rs/rs-lone -c user.email=t@t -c user.name=t commit -q --allow-empty -m a; echo "rs-lone probe-rl" >> $rs/state/session-masters.log; echo "rs-lone $rs/rs-lone" >> $rs/state/repos.log
+rl $((now + 600)); check "restart: in a repo without a remote no commit counts as not pushed" '[[ $line == *rs-lone* && $line != *"$rs/rs-lone"* ]]'
+echo "rs-twin probe-rl" >> $rs/state/session-masters.log; echo "rs-twin $rs/rs-dirty" >> $rs/state/repos.log
+rl $((now + 600)); check "restart: two dead sessions in one folder: the folder once" '[[ $line == *rs-twin* && $line == *rs-dirty\ \(* && ${line#*rs-dirty \(} != *rs-dirty\ \(* ]]'
+mv $rs/state/session-masters.log $rs/sm.log; rl $((now + 600)); check "restart: no session on record → says so, and does not say all is well" '[[ $line == *"no longer run: none on record"*"read the board"* && $line == *"none found"* ]]'; mv $rs/sm.log $rs/state/session-masters.log
+b=$(unset MASTER_BOOT_EPOCH; . $skill/lib.sh; boot_epoch); check "restart: the real boot time is one number in the past" '[[ $b == <1000000000-> ]] && [ $b -le $(date +%s) ]'
+rm "${rs:?}/state/checkpoint-probe-rl.md"; rl $((now + 600)); check "restart: no checkpoint yet → no line" '[ -z "$line" ]'
+kill $rs_pid 2>/dev/null
 rm -rf $lp2
 # start-master.sh: master compacts near ~400k (Andy 28/12); open-session.sh: sessions near ~150k (review 08-12/12), the global settings untouched
 out=$(MASTER_DRY=1 $skill/start-master.sh probe-lead --remote-control); check "start-master: autocompact window + master settings, extra args kept" '[ "$out" = "claude -n probe-lead --autocompact 534k --settings $skill/master-settings.json --remote-control" ]'
