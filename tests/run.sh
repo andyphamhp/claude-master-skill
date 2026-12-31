@@ -1376,6 +1376,7 @@ print "1 old" > $MASTER_ALLOW_DIR/db-write.deploy-12; check "allow: an expired p
 $skill/allow.sh list >/dev/null; check "allow: list drops expired permits" '[ ! -e $MASTER_ALLOW_DIR/db-write.deploy-12 ]'
 unset MASTER_ALLOW_DIR MASTER_ALLOW_WT
 source $skill/tests/allow.zsh   # a permit is written for a folder the guard can meet
+source $skill/tests/guard-npm.zsh   # no npm install through a linked node_modules, and the hint about Node
 python3 -I -m py_compile $skill/session-guard.py 2>/dev/null; check "session-guard.py compiles" '[ $? = 0 ]'; rm -rf $skill/__pycache__
 
 # --- stability fixes (hook cap, stale pids, wake rules, heavy groups, locks, pruning) ---

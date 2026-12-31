@@ -12,14 +12,24 @@ c = (d.get("tool_input") or {}).get("command") or ""
 # A heredoc body is text, not commands (15/12: a done file that quoted "git worktree remove" was denied).
 # Only a real one: `<<` outside quotes and $(( )), with its terminator line found; not when the line feeds a shell
 # (bash <<EOF, cat <<EOF | sh, ssh host <<EOF), whose body runs. Anything unclear keeps the body, so it is checked.
-SHELL_WORD = re.compile(r"(?:^|[\s/|;&(])(?:(?:ba|z|da|k|c|tc|fi)?sh|ssh)(?=[\s;&|)]|$)")
-def strip_heredocs(s):
+SHELL_WORD = re.compile(r"(?:^|[\s/|;&(])(?:(?:ba|z|da|k|c|tc|fi)?sh|ssh|su|eval)(?=[\s;&|)<>]|$)")
+BLOCK = re.compile(r"(?:^|[\s;&|])(?:done|fi|esac|end|\})(?=[\s;&|)<>]|$)|\(\s*\)|(?:^|[\s;&|])function\s")   # what a << after it feeds stands before it on the line
+def strip_heredocs(s, quoted=True):
+    """quoted=False leaves those inside "$( )" of double quotes: the SQL of a database command may stand in one."""
     out, i, n, q, pending, line_start = [], 0, len(s), None, [], 0
+    part, depth = 0, 0   # where the command list the heredoc belongs to starts: a shell word before it runs something else
+    inside = []   # the open "$( of double quotes, each with its count of open ( : in there a heredoc is a real one again
     while i < n:
         ch = s[i]
         if q:
             if ch == "\\" and q == '"' and i + 1 < n:
                 out.append(s[i:i + 2]); i += 2; continue
+            if q == '"' and s.startswith("$((", i) and s.find("))", i) >= 0:
+                j = s.find("))", i) + 2
+                out.append(s[i:j]); i = j; continue
+            if quoted and q == '"' and s.startswith("$(", i):
+                inside.append(0); q = None
+                out.append("$("); i += 2; continue
             if ch == q:
                 q = None
             out.append(ch); i += 1; continue
@@ -43,8 +53,21 @@ def strip_heredocs(s):
             term = next(x for x in (g[1], g[2], g[4]) if x is not None)
             pending.append((term, g[4] is not None and not g[3]))   # unquoted: $( ) and `` in the body run
             out.append("<<" + term); i += m.end(); continue
+        if inside and ch in "()":
+            inside[-1] += 1 if ch == "(" else -1
+            if inside[-1] < 0:
+                inside.pop(); q = '"'
+            out.append(ch); i += 1; continue
+        if not inside and not pending:
+            if ch in "()":
+                depth = max(0, depth + (1 if ch == "(" else -1))
+            elif not depth and (ch == ";" or s[i:i + 2] in ("&&", "||")):
+                k = i + (1 if ch == ";" else 2)
+                part = k
+                out.append(s[i:k]); i = k; continue
         if ch == "\n" and pending:
-            keep = bool(SHELL_WORD.search(s[line_start:i]))
+            line = s[line_start:i]
+            keep = bool(SHELL_WORD.search(line if BLOCK.search(line[:line.rfind("<<")]) else s[max(line_start, part):i]))
             out.append("\n"); i += 1
             for term, expands in pending:
                 while True:
@@ -81,12 +104,20 @@ def ansi_c(t):   # the value of $'...'
             return chr(ord(e[1].upper()[0]) ^ 64)
         return {"e": "\x1b", "E": "\x1b", "n": "\n", "r": "\r", "t": "\t", "a": "\a", "b": "\b"}.get(e, e)
     return re.sub(r"\\(x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|[0-7]{1,3}|c.|.)", one, t, flags=re.S)
-def commands(s):
+def commands(s, marks=False):
     """The simple commands of a command line, each a list of (word, holds an expansion), those inside $( ) and `` too.
-    A redirection and its target are not words of the command."""
+    A redirection and its target are not words of the command. marks: also None where a subshell starts, "$(" where a substitution
+    does (before the command it is a word of; the word holds a \0 there), False where one ends, and what stands between commands."""
     cmds, n = [], len(s)
+    def mark(what):
+        if marks:
+            cmds.append(what)
     def parse(i, stop):   # reads to the closing `stop` (")" or "`"), returns the index after it
         cur, w, dyn, has, skip, depth = [], [], False, False, False, 0
+        def put():
+            mark("$(")
+            if marks:
+                w.append("\0")
         def end_word():
             nonlocal w, dyn, has, skip
             if has:
@@ -114,12 +145,19 @@ def commands(s):
                 end_word()
                 i = re.compile(r"&?[<>]+[&|]?").match(s, i).end(); skip = True
             elif s.startswith("$(", i):
-                dyn, has = True, True; i = parse(i + 2, ")")
+                dyn, has = True, True; put(); i = parse(i + 2, ")"); mark(False)
             elif ch == "`":
-                dyn, has = True, True; i = parse(i + 1, "`")
+                dyn, has = True, True; put(); i = parse(i + 1, "`"); mark(False)
             elif ch in ";&|()\n":
-                depth += 1 if ch == "(" else -1 if ch == ")" and depth else 0
-                end_cmd(); i += 1
+                end_cmd()
+                op = s[i:i + 2] if s[i:i + 2] in ("&&", "||", ";;") else ch
+                i += len(op)
+                if ch not in "()":
+                    mark(op)
+                if ch == "(":
+                    depth += 1; mark(None)
+                elif ch == ")" and depth:
+                    depth -= 1; mark(False)
             elif ch == "\\":
                 if s[i + 1:i + 2] != "\n":
                     w.append(s[i + 1:i + 2]); has = True
@@ -136,9 +174,9 @@ def commands(s):
                     if s[i] == "\\" and i + 1 < n:
                         w.append(s[i + 1] if s[i + 1] in '$`"\\\n' else s[i:i + 2]); i += 2
                     elif s.startswith("$(", i):
-                        dyn = True; i = parse(i + 2, ")")
+                        dyn = True; put(); i = parse(i + 2, ")"); mark(False)
                     elif s[i] == "`":
-                        dyn = True; i = parse(i + 1, "`")
+                        dyn = True; put(); i = parse(i + 1, "`"); mark(False)
                     else:
                         dyn = dyn or bool(re.match(r"\$[\w{@*#?]", s[i:i + 2]))
                         w.append(s[i]); i += 1
@@ -254,6 +292,413 @@ def headless(s, cwd):
         if starts and "heavy.sh" not in code:
             return True
     return False
+# npm works on what node_modules points to: `npm ci` in a worktree whose folder is a link emptied the main checkout's (31/12).
+# Told as (link or "", hint or ""). The command is walked the way the shell would run it, as far as folders, loops and tests on
+# node_modules say which install runs where. Not told: a folder in a value this command does not hold ($X, $(…)), an install
+# started by a script.
+NPM_WRITES = {"ci", "clean-install", "ic", "install-clean", "install", "i", "in", "ins", "add", "install-test", "it", "install-ci-test", "cit",
+              "update", "up", "upgrade", "uninstall", "un", "unlink", "remove", "rm", "r", "prune", "dedupe", "ddp", "rebuild", "rb",
+              "link", "ln", "audit fix"}
+NPM_VALUE = {"--prefix", "-C", "--dir", "--cwd", "-w", "--workspace", "--filter", "-F", "--registry", "--cache", "--loglevel", "--userconfig",
+             "--omit", "--include", "--location", "--fetch-timeout", "--fetch-retries", "--maxsockets", "--tag", "--script-shell"}
+NPM_NOT_HERE = {"-g", "--global", "--dry-run", "--package-lock-only", "--lockfile-only", "--help", "-h", "--version", "-v"}
+RUNNERS = {"volta", "mise", "asdf", "fnm", "nvm"}   # they pick a Node, then run the rest
+WRAP_VALUE = {"env": {"-u", "--unset", "-C", "--chdir"}, "timeout": {"-s", "--signal", "-k", "--kill-after"}, "sudo": {"-u", "-g"},
+              "gtimeout": {"-s", "--signal", "-k", "--kill-after"}, "xargs": {"-I", "-n", "-P", "-L"}, "exec": {"-a"},
+              "taskpolicy": {"-c", "-d", "-g", "-t", "-l", "-p", "-m"}, "script": {"-t", "-T"},
+              **{r: {"--node", "--npm", "--using"} for r in RUNNERS}}
+SHELL_KEYS = {"if", "then", "elif", "else", "fi", "while", "until", "do", "done", "{", "}", "!"}
+FILE_TESTS = {"-d": os.path.isdir, "-e": os.path.exists, "-L": os.path.islink, "-h": os.path.islink, "-f": os.path.isfile, "-s": os.path.exists,
+              "-r": os.path.exists, "-x": os.path.exists}
+class Linked(Exception):
+    pass
+class Place:   # what a subshell gets a copy of
+    def __init__(self, cwd, known=None, picks=False, stack=(), back=None):
+        self.cwd, self.known, self.picks, self.stack, self.back = cwd, dict(known or {}), picks, list(stack), back
+    def copy(self):
+        return Place(self.cwd, self.known, self.picks, self.stack, self.back)
+    def value(self, word):   # None: holds a value that is not in this command
+        word = re.sub(r"\$(?:\{(\w+)(?::?\?[^}]*)?\}|(\w+))", lambda m: (self.cwd or "\0") if "PWD" in m.groups() else self.known.get(m.group(1) or m.group(2), "\0"), word)
+        return None if re.search(r"[\0$`]", word) else os.path.expanduser(word)
+    def path(self, word):
+        to = self.value(word)
+        return None if to is None or (self.cwd is None and not os.path.isabs(to)) else os.path.join(self.cwd or "", to)
+class NpmWalk:
+    def __init__(self, text):
+        self.text, self.steps, self.hint, self.hints, self.read = text, 2000, "", {}, {}   # steps: what all loops together may cost
+        self.gone, self.made, self.new = set(), set(), set()   # links removed, folders with an own package.json, folders made
+        self.links = {}   # links to a node_modules this command makes, and where they lead
+    def run(self, s, at):
+        if s not in self.read:
+            self.read[s] = self.tokens(s)
+        toks, ends = self.read[s]
+        return self.walk(toks, ends, 0, len(toks), at)
+    def tokens(self, s):
+        """commands() with the shell's own words apart, and for each opening one: where it ends (an `if` also: its branches)."""
+        toks, ends, opened = [], {}, []
+        def close(kinds, i):
+            if any(k in kinds for k, _, _ in opened):
+                while True:
+                    k, at, parts = opened.pop()
+                    ends[at] = (i, parts)
+                    if k in kinds:
+                        break
+        for t in commands(s, True):
+            if isinstance(t, list):
+                while t and (t[0][0] in SHELL_KEYS or (t[0][0] == "time" and len(t) > 1 and t[1][0] in SHELL_KEYS | {"for"})):
+                    w = t[0][0]; t = t[1:]
+                    if w in ("fi", "done", "}"):
+                        close({"fi": ("if",), "done": ("for", "while", "until"), "}": ("{",)}[w], len(toks))
+                    elif w in ("if", "while", "until", "{"):
+                        opened.append((w, len(toks), []))
+                    elif w in ("then", "elif", "else") and opened and opened[-1][0] == "if":
+                        opened[-1][2].append(len(toks))
+                    toks.append(w)
+                if not t:
+                    continue
+                if t[0][0] == "for":
+                    opened.append(("for", len(toks), []))
+            elif t in (None, "$("):
+                opened.append(("(", len(toks), []))
+            elif t is False:
+                close(("(",), len(toks))
+            toks.append(t)
+        for _, at, parts in opened:
+            ends[at] = (len(toks), parts)
+        return toks, ends
+    def unit(self, toks, ends, i):   # the index after the command, or the whole pipeline or block, that starts at i
+        n = len(toks)
+        while i < n:
+            if toks[i] in ("!", "\n"):
+                i += 1; continue
+            if toks[i] == "$(":   # stands before the command it is a word of
+                i = ends[i][0] + 1; continue
+            if i not in ends and (isinstance(toks[i], str) or toks[i] is False):
+                return i
+            i = ends[i][0] + 1 if i in ends else i + 1
+            if i >= n or toks[i] != "|":
+                break
+            i += 1
+        return min(i, n)
+    def walk(self, toks, ends, i, end, at, piped=None):
+        """Returns how the last command ended: True, False, or None when that cannot be known."""
+        ok, outer, piped = None, [], piped or set()
+        while i < end:
+            t = toks[i]
+            last = ends[i][0] if i in ends else i
+            if (isinstance(t, list) or t in ("{", "if", "while", "until")) and last + 1 < end and toks[last + 1] == "|" and i not in piped:
+                piped.add(i)   # all but the last part of a pipe run in a shell of their own
+                self.walk(toks, ends, i, last + 1, at.copy(), piped)
+                i = last + 1; continue
+            if t is None or t == "$(":
+                outer.append((t, at, ok)); at = at.copy()
+            elif t is False:
+                if outer:
+                    kind, at, before = outer.pop()
+                    ok = before if kind else ok
+            elif t in ("||", "&&"):
+                j = max(self.unit(toks, ends, i + 1), i + 1)
+                if ok is None:   # the right side may not have run: only `x && false` and `x || true` are sure
+                    right = self.walk(toks, ends, i + 1, min(j, end), at)
+                    ok = right if right is (t == "||") else None
+                if ok is not (t == "&&"):
+                    i = j; continue
+            elif t == "|":
+                ok = None
+            elif t == "!":
+                j = max(self.unit(toks, ends, i + 1), i + 1)
+                ok = self.walk(toks, ends, i + 1, min(j, end), at)
+                ok = None if ok is None else not ok
+                i = j; continue
+            elif t == "if":
+                close, parts = ends[i]
+                cuts, done, ok, test = [i, *parts, close], False, None, None
+                for a, b in zip(cuts, cuts[1:]):
+                    if done:
+                        break
+                    if toks[a] in ("if", "elif"):
+                        test = self.walk(toks, ends, a + 1, b, at)
+                    elif toks[a] == "else" or test is not False:
+                        self.walk(toks, ends, a + 1, b, at)
+                        done = test is True
+                i = close
+            elif isinstance(t, list) and t[0][0] == "for":
+                close, ok = ends[i][0], None
+                for v in self.loop_words(t, at):
+                    self.steps -= close - i
+                    if self.steps <= 0:
+                        v = None
+                    if len(t) > 1:
+                        at.known[t[1][0]] = "\0" if v is None else v
+                    self.walk(toks, ends, i + 1, close, at)
+                    if self.steps <= 0:
+                        break
+                i = close
+            elif isinstance(t, list):
+                ok = self.command([v for v, _ in t], at)
+            i += 1
+        return ok
+    def loop_words(self, t, at):
+        import glob, itertools
+        out = []
+        for v in [v for v, _ in t[3:]] if len(t) > 3 and t[2][0] == "in" else []:
+            to = at.path(v) if re.search(r"[*?\[]", v) else None
+            found = sorted(itertools.islice(glob.iglob(to), 200)) if to else []
+            out += found or [at.value(v)]
+        return out or [None]
+    def command(self, vals, at):
+        here, picks, k, name = at.cwd, False, 0, os.path.basename(vals[0])
+        if name in ("[", "[[", "test") or (name in FILE_TESTS and vals[-1] == "]]"):   # [[ a && b ]] comes in two parts
+            return self.file_test(vals if name not in FILE_TESTS else ["[[", *vals], at, True)
+        if name in ("ls", "readlink"):
+            plain = [v for v in vals[1:] if not v.startswith("-")]
+            return self.file_test(["test", "-L" if name == "readlink" else "-e", *plain], at)
+        if name in ("true", ":", "echo", "printf"):
+            return True
+        if name == "false":
+            return False
+        while k < len(vals):
+            m = re.match(r"([A-Za-z_]\w*)=(.*)", vals[k], re.S)
+            name = os.path.basename(vals[k])
+            if m:
+                at.known[m.group(1)] = at.value(m.group(2)) or "\0"
+                at.picks = at.picks or m.group(1) == "PATH"
+            elif name == "command" and re.match(r"-\w*[vV]", (vals[k + 1:] or [""])[0]):   # only asks where it is
+                return None
+            elif name == "eval":
+                self.run(" ".join(vals[k + 1:]), at); return None
+            elif name in RUNNERS or name in WRAPPERS or name in ("caffeinate", "heavy.sh", "corepack", "taskpolicy", "arch", "script", "export", "local", "declare", "typeset", "readonly"):
+                if name in ("nvm", "fnm"):
+                    at.picks = True
+                if name in RUNNERS:
+                    picks = True
+                    if (vals[k + 1:] or [""])[0] in ("run", "exec", "x"):
+                        k += 1
+                while k + 1 < len(vals) and vals[k + 1].startswith("-"):
+                    k += 1
+                    if vals[k] in WRAP_VALUE.get(name, ()) or (name == "script" and re.fullmatch(r"-[a-zA-Z]+[tT]", vals[k])):   # -qt 0
+                        k += 1
+                        if vals[k - 1] in ("-C", "--chdir") and k < len(vals):
+                            here = at.path(vals[k])
+                k += name == "script"   # its file
+            elif not (k and re.fullmatch(r"-\S*|v?\d[\d.]*[smhd]?|node@\S*", vals[k])):
+                break
+            k += 1
+        if k >= len(vals):
+            return True if re.match(r"\w+=|export$", vals[0]) and not any("\0" in v for v in vals) else None
+        prog, rest = os.path.basename(vals[k]), vals[k + 1:]
+        plain = [v for v in rest if not v.startswith("-")]
+        if prog == "popd" or (prog == "cd" and rest[-1:] == ["-"]):
+            at.cwd, at.back = (at.stack.pop() if at.stack else None) if prog == "popd" else at.back, at.cwd
+        elif prog in ("cd", "pushd"):
+            if prog == "pushd":
+                at.stack.append(at.cwd)
+            at.cwd, at.back = at.path(rest[-1] if rest else "~"), at.cwd
+            return True if at.cwd and (os.path.isdir(at.cwd) or os.path.normpath(at.cwd) in self.new) else None
+        elif prog == "mkdir":
+            for p in filter(None, map(at.path, plain)):
+                p = os.path.normpath(p)
+                while not os.path.lexists(p) and p not in self.new:
+                    self.new.add(p); p = os.path.dirname(p)
+        elif prog in ("rm", "unlink", "mv"):   # the link itself, not what `link/` points to
+            for p in filter(None, map(at.path, plain[:-1] if prog == "mv" else plain)):
+                p = os.path.normpath(p) if not p.endswith("/") else p
+                if os.path.basename(p) == "node_modules" and (os.path.islink(p) or p in self.links):
+                    self.gone.add(p); self.links.pop(p, None)
+        elif prog == "ln":
+            for p in filter(None, map(at.path, plain[-1:] if len(plain) > 1 else ["."])):
+                p = os.path.normpath(p)
+                self.gone -= {p, os.path.join(p, "node_modules")}
+                if plain and os.path.basename(plain[0].rstrip("/")) == "node_modules" and any(re.match(r"-\w*s|--symbolic", v) for v in rest):
+                    p = p if os.path.basename(p) == "node_modules" else os.path.join(p, "node_modules")
+                    self.links[p] = os.path.normpath(os.path.join(os.path.dirname(p), plain[0]))
+        elif prog in ("sh", "bash", "zsh"):
+            f = next((j for j, v in enumerate(rest) if re.fullmatch(r"-[a-zA-Z]*c", v)), None)
+            if f is not None and f + 1 < len(rest):
+                self.run(rest[f + 1], Place(here, at.known, at.picks or picks))
+        else:
+            if prog in ("npx", "bunx", "pnpx"):   # npx npm@10 ci, npx -p node@24 npm ci
+                j = 0
+                while j < len(rest) and rest[j].startswith("-"):
+                    if rest[j] in ("-c", "--call") and j + 1 < len(rest):
+                        self.run(rest[j + 1], Place(here, at.known, True)); return None
+                    j += 2 if rest[j] in ("-p", "--package") else 1
+                picks = picks or any(re.search(r"(?:^|=)node@", v) for v in rest[:j])
+                if j >= len(rest):
+                    return None
+                prog, rest = rest[j].split("@")[0], rest[j + 1:]
+            prog = re.sub(r"^(npm|pnpm|yarn|bun)@.*", r"\1", prog)   # corepack pnpm@9
+            if prog in ("npm", "pnpm", "yarn", "bun"):
+                self.package_manager(prog, rest, here, at, at.picks or picks)
+        return None
+    def file_test(self, vals, at, parts=False):   # only one plain test on something in node_modules, or a package.json that is there
+        a = vals[1:]
+        if vals[0] != "test":
+            if a[-1:] == [{"[": "]", "[[": "]]"}.get(vals[0])]:
+                a = a[:-1]
+            elif not (parts and vals[0] == "[["):
+                return None
+        no = a[:1] == ["!"]
+        a = a[no:]
+        p = at.path(a[1]) if len(a) == 2 and a[0] in FILE_TESTS else None
+        if p and os.path.basename(p) == "package.json" and os.path.isfile(p) and FILE_TESTS[a[0]](p):
+            return not no
+        if not p or "node_modules" not in p.split("/"):
+            return None
+        p = os.path.normpath(p)
+        return (not any(p == g or p.startswith(g + "/") for g in self.gone) and FILE_TESTS[a[0]](p)) != no
+    def package_manager(self, prog, rest, here, at, picks):
+        op, j, fixed, elsewhere = None, 0, False, False
+        while j < len(rest):
+            name, eq, val = rest[j].partition("=")
+            if name in NPM_VALUE and not (prog == "pnpm" and name == "-w"):   # there it means the root
+                if not eq:
+                    j += 1; val = rest[j] if j < len(rest) else ""
+                if name in ("--prefix", "-C", "--dir", "--cwd"):
+                    here, fixed = at.path(val), prog == "npm"   # npm takes that very folder, the others look up from it
+                elsewhere = elsewhere or (name, val) == ("--location", "global")
+            elif name in NPM_NOT_HERE:
+                elsewhere = elsewhere or val != "false"
+            elif (prog, op, name) == ("yarn", None, "workspace"):
+                j += 1
+            elif not name.startswith("-"):
+                op = rest[j] if op is None else "audit fix" if (op, rest[j]) == ("audit", "fix") else op
+            j += 1
+        if op is None and prog == "yarn":
+            op = "install"
+        if here is None or elsewhere:
+            return
+        up = here = os.path.normpath(here)
+        if op == "init":
+            self.made.add(here)
+        if op not in NPM_WRITES or (not fixed and self.brought(here)):
+            return
+        # npm's own way up: the nearest folder with a package.json or a node_modules
+        while not fixed and up not in self.made and os.path.join(up, "node_modules") not in self.links \
+                and not any(os.path.lexists(os.path.join(up, n)) for n in ("package.json", "node_modules")):
+            if up == os.path.dirname(up):
+                up = here; break
+            up = os.path.dirname(up)
+        if up in self.made and not os.path.lexists(os.path.join(up, "package.json")):
+            return
+        for top in (up, "" if fixed else workspace_root(up)):
+            link = os.path.join(top, "node_modules")
+            if top and link not in self.gone and (link in self.links or os.path.islink(link)):
+                raise Linked(link + " is a link to " + (self.links.get(link) or os.path.realpath(link)))
+        if not picks and not self.hint:
+            if up not in self.hints:
+                try:
+                    self.hints[up] = node_hint(up)
+                except Exception:   # a hint that fails never costs the refusal
+                    self.hints[up] = ""
+            self.hint = self.hints[up]
+    def brought(self, p):   # a folder that is not there yet and comes with its own package.json (a clone, a template, one written here)
+        if os.path.join(p, "node_modules") in self.links:
+            return False
+        if not os.path.lexists(os.path.join(p, "node_modules")):
+            for to in re.findall(r">\s*[\"']?([^\s\"'>]+)/package\.json", self.text):
+                to = os.path.expanduser(to)
+                if "$" in to:   # its last part must do
+                    same = os.path.basename(to) == os.path.basename(p)
+                elif os.path.isabs(to):
+                    same = os.path.realpath(to) == os.path.realpath(p)
+                else:
+                    same = p.endswith("/" + re.sub(r"^(?:\.\.?/)+", "", os.path.normpath(to)))
+                if same:
+                    return True
+        if os.path.isdir(p):
+            return False
+        top = p
+        while os.path.dirname(top) not in ("", top) and not os.path.lexists(os.path.dirname(top)):
+            top = os.path.dirname(top)
+        return bool(re.search(r"package\*?\.json", self.text)) if {p, top} & self.new else self.text.count(os.path.basename(top)) > 1
+def npm_install(s, cwd):
+    if not re.search(r"\b(?:p?npm|p?npx|yarn|bunx?)\b", s):
+        return "", ""
+    w = NpmWalk(s)
+    try:
+        w.run(s, Place(os.path.join(os.path.sep, cwd)))   # a call without a usable folder: nothing of ours is there
+    except Linked as e:
+        return str(e), ""
+    return "", w.hint
+def workspace_has(rel, patterns):   # as npm reads them: * stays inside one folder, ** does not, a later !pattern takes away
+    has = False
+    for p in patterns:
+        p = re.sub(r"^\./|/+$", "", p.lstrip("!")) if not p.startswith("!") else "!" + re.sub(r"^\./|/+$", "", p[1:])
+        rx = "".join({"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]", "{": "(?:", "}": ")", ",": "|"}.get(x, re.escape(x))
+                     for x in re.findall(r"\*\*/|\*\*|.", p.lstrip("!"), re.S))
+        if re.fullmatch(rx, rel):
+            has = not p.startswith("!")
+    return has
+def workspace_root(pkg):   # npm in a workspace member fills the node_modules of the root
+    up = os.path.dirname(pkg)
+    while up != os.path.dirname(up):
+        try:
+            with open(os.path.join(up, "package.json")) as f:
+                w = json.load(f).get("workspaces")
+            w = w.get("packages") if isinstance(w, dict) else w
+            if workspace_has(os.path.relpath(pkg, up), w or []):
+                return up
+        except (OSError, ValueError, AttributeError, TypeError):
+            pass
+        up = os.path.dirname(up)
+    return ""
+def node_fits(have, want):   # True also for a range this cannot read
+    for alt in want.split("||"):
+        ok = True
+        part = r"(\^|~|>=|>|<=|<|=)?\s*v?(\d+(?:\.\d+)*)(?:\.[xX*])*"
+        if not re.fullmatch(rf"\s*{part}(?:\s+{part})*\s*", alt):   # lts/*, 18 - 22, 20.0.0-rc.1
+            return True
+        for op, num in re.findall(part, alt):
+            w = [int(x) for x in num.split(".")]
+            cut = have[:len(w)]
+            ok = ok and {"<": have < w, "<=": cut <= w, ">": cut > w, "~": have >= w and have[:2][:len(w)] == w[:2]}.get(
+                op, have >= w and (op == ">=" or have[0] == w[0]))
+        if ok:
+            return True
+    return False
+NODE = []   # what `node --version` said, asked once
+def node_hint(pkg):
+    needs, up = [], pkg
+    while not needs:
+        for n in (".nvmrc", ".node-version"):
+            try:
+                needs.append((os.path.join(up, n), open(os.path.join(up, n)).read().strip())); break
+            except OSError:
+                pass
+        if up == os.path.dirname(up):
+            break
+        up = os.path.dirname(up)
+    def load(name):
+        try:
+            return json.load(open(os.path.join(pkg, name)))
+        except (OSError, ValueError):
+            return {}
+    if not needs:
+        own = load("package.json").get("engines")
+        own = own.get("node") if isinstance(own, dict) else None
+        needs = [("package.json", own)] if own else []
+    if not needs:   # what the packages it names itself ask for; npm only warns about it
+        packs = load("package-lock.json").get("packages") or {}
+        root = packs.get("") or {}
+        for n in {**(root.get("dependencies") or {}), **(root.get("devDependencies") or {})}:
+            e = (packs.get("node_modules/" + n) or {}).get("engines")
+            if isinstance(e, dict) and e.get("node"):
+                needs.append((n, e["node"]))
+    if not needs:
+        return ""
+    import subprocess
+    if not NODE:
+        NODE.append("")
+        NODE[0] = subprocess.run(["node", "--version"], capture_output=True, text=True, timeout=5).stdout.strip()
+    v = NODE[0]
+    m = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", v)
+    if not m:
+        return ""
+    have = [int(x) for x in m.groups()]
+    bad = [f"{who} asks for {want}" for who, want in needs if not node_fits(have, want)]
+    return f"This shell runs Node {v[1:]}, but {'; '.join(bad[:3])}. Installed with the wrong Node the tests can turn red later: " \
+           "put the right one first in PATH (ls ~/.nvm/versions/node) and install again." if bad else ""
 # Claude Code asks for permission, bypass mode or not, when its parser cannot read a command (30/12 a session stood five hours).
 # The shapes seen there: a zsh flag ${(…)…} and a ${ inside ${ (${#${=F}}); probed one by one. Refused before it asks, never
 # rewritten. Text the outer shell does not expand ('...', $'...', comments, a quoted heredoc) passes.
@@ -323,12 +768,16 @@ if MASTER:
             "Do not press anything; ask Andy in your own chat (ref/sessions.md §andy-word)." + none_ran}}))
     sys.exit(0)
 unreadable = unreadable_shape(c)
+raw = strip_heredocs(c, quoted=False)   # with its quotes: the SQL of a database command stands in them
 c = strip_heredocs(c)
 try:
     bare_browser = headless(c, str(d.get("cwd") or "."))
 except Exception:
     bare_browser = False
-raw = c   # with its quotes: the SQL of a database command stands in them
+try:
+    npm_link, npm_hint = npm_install(c, str(d.get("cwd") or "."))
+except Exception:
+    npm_link, npm_hint = "", ""
 # Code inside `sh -c "..."` counts; any other quoted text (a commit message, a grep pattern) does not.
 c = re.sub(r"""(-c\s+)(["'])(.*?)\2""", lambda m: m.group(1) + " ; " + m.group(3) + " ; ", c, flags=re.S)
 # cv: as the shell sees the words, double-quoted text kept (it expands $VAR), single-quoted text dropped
@@ -397,5 +846,11 @@ elif rm_var:
     print('rm with a bare variable: if it is empty the path becomes /… . Write "${VAR:?}"/name (stops when VAR is empty) or a literal absolute path, and keep the rm in its own call.' + none_ran)
 elif bare_browser:
     print("Headless Chrome and walks run only through heavy.sh: ~/.claude/skills/master/heavy.sh node walk.mjs . It holds the machine slot and stops a job that eats the memory (31/12: a walk took 55 GB and the whole Mac went down)." + none_ran)
+elif npm_link:
+    print(npm_link + ": npm would empty or change that folder for everybody who uses it "
+          "(31/12: the main checkout lost its packages). If this branch needs its own packages, take the link away first, in its own call "
+          "(rm with the literal path, no slash at the end), then run npm again; if it does not, use what is there." + none_ran)
 elif unreadable:
     print("Claude Code would stop on a permission prompt at ${(…) or a ${ inside ${ (it cannot read them) and the session would stand until somebody answers: split it: one plain command per call, edits with the Edit tool (or put the logic in a script file and run that)." + none_ran)
+elif npm_hint:
+    print("hint: " + npm_hint)   # session-guard.sh says it beside the command, which still runs

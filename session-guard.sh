@@ -9,10 +9,16 @@
 #     literal path under /private/tmp, /var/folders or a scratchpad is allowed: 15-16/12, 4 false denials)
 #   - rm with a bare $VAR (not "${VAR:?}"): 15-16/12 it raised permission prompts even in bypass mode, 4 declined by master
 #   - headless Chrome or a walk / replay script outside heavy.sh (31/12: one took 55 GB, kernel panic)
+#   - npm / pnpm / yarn that write through a node_modules that is a link (31/12: npm ci emptied the main checkout's folder)
+# It hints, and lets the command run: the shell's Node is not one that the packages take (31/12: installed with Node 20).
 # Heredoc bodies and quoted text are not commands. Every reason says nothing in the command ran (16/12: a chained commit was lost).
 # Anything else, a payload it cannot read, or any error: exit 0 with no output (never block a session by accident).
 input=$(cat)
 reason=$(print -r -- "$input" | python3 -I ${0:A:h}/session-guard.py 2>/dev/null)
 [ -z "$reason" ] && exit 0
+if [[ $reason == "hint: "* ]]; then
+  python3 -I -c 'import json, sys; print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": sys.argv[1]}}))' "${reason#hint: }"
+  exit 0
+fi
 python3 -I -c 'import json, sys; print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": sys.argv[1]}}))' "$reason"
 exit 0
