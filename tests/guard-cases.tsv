@@ -47,3 +47,25 @@ allow	cat > f.md <<'EOF'\n$(pkill -f node)\nEOF
 DENY	cat > f.md <<EOF\nit's `date`\nEOF\npkill -f node\necho 'x'
 DENY	cat > f.md <<EOF\nsee "`date`\nEOF\nrm -rf $X/*\necho "y"
 allow	cat > f.md <<EOF\nit's `date` and "$(whoami)\nEOF\necho 'x'
+DENY	"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --screenshot=a.png file:///a.html
+DENY	cd web/app && npx playwright test
+DENY	node docs/evidence/2026-12-31-x/walk.mjs
+DENY	sh -c "node docs/evidence/2026-12-31-x/walk.mjs"
+allow	~/.claude/skills/master/heavy.sh node docs/evidence/2026-12-31-x/walk.mjs
+allow	/Users/andypham/.claude/skills/master/heavy.sh npx playwright test
+allow	node --check docs/evidence/2026-12-31-x/walk.mjs
+allow	grep -n headless docs/evidence/2026-12-31-x/walk.mjs
+allow	git commit -m "walk.mjs starts Chrome --headless through heavy.sh"
+allow	cat docs/evidence/2026-12-31-x/walk.mjs
+DENY	open -na "Google Chrome" --args --headless=new file:///a.html
+DENY	pnpm exec playwright test
+DENY	yarn playwright test
+DENY	caffeinate -i node docs/evidence/2026-12-31-x/walk.mjs
+DENY	npx tsx docs/evidence/2026-12-31-x/walk.ts
+DENY	node docs/evidence/2026-12-31-x/walk-edit.mjs
+allow	node tools/ast-walk.js
+allow	npx playwright test --list
+allow	npx playwright test --help
+allow	node docs/evidence/2026-12-31-x/walk.mjs --help
+allow	npm run build
+allow	open -a "Google Chrome" https://example.com

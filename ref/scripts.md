@@ -26,6 +26,7 @@ All in `~/.claude/skills/master/`. They keep their state in `state/` (`windows.l
 | `master-settings.json` | master's own settings file (compaction env), loaded by start-master.sh |
 | `open-session.sh` / `close-session.sh` | start / close implementer sessions; `close-session.sh --sweep --master <master>` (ref/sessions.md) |
 | `heavy.sh` | heavy jobs through the machine's slots, worker fan-out capped; a nested one never waits for its parent (ref/sessions.md §heavy) |
+| `mem-guard.py` | memory: room before a heavy job, the cap while it runs, jobs outside heavy.sh (agent `com.andy.master-mem`) (ref/sessions.md §heavy, ref/machine.md) |
 | `checkpoint.sh` | tick / path / board / done (`done … site` for a site master) (ref/checkpoint.md) |
 | `on-compact.sh` | SessionStart hook (matcher compact): checkpoint, the rest of SKILL.md, the role files |
 | `perf-log.sh` / `perf-report.sh` / `perf-event.sh` | machine health (ref/machine.md) and what the tests cost (ref/sessions.md §heavy); perf-event.sh is the event helper, and `perf-event.sh landed\|review <item>` |

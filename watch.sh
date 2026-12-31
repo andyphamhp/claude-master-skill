@@ -56,6 +56,8 @@
 #                      $MASTER_DISK_MIN_GB (default 10): once per crossing, again only after it was 2 GB over (19/12: ENOSPC)
 #   SWEPT closed: <sessions> | SWEPT suspect: <pid age cwd>[; …]   close-session.sh --sweep (run here every 10 min) closed a session
 #                      of this master's, or lists a suspect process under one of this watch's --repo / --briefs dirs (new list only)
+#   MEMORY <numbers>   the Mac runs short of memory (free, swap, pressure): once per crossing, like DISK; or a line of the memory
+#                      guard: a job it stopped, a process that is not ours and grows (mem-guard.py, 31/12: kernel panic)
 #   HEAVY-STUCK <heavy.sh --status>; <n> waiting, …   every heavy slot is held, a job waits, no job started or ended for
 #                      $MASTER_HEAVY_STUCK_MIN (20) minutes and the holders use under $MASTER_HEAVY_IDLE_CPU (10) % CPU: once per stall
 #   DAILY <date>: the day's cloud-test report is due (21:00, also when nothing ran; a missed one comes at the next start, once;
@@ -63,7 +65,7 @@
 #   TIDY <date> | TIDY disk <n> GB free                tidy.sh is due: once a day from 08:00 (not on the first day), and at once when the
 #                      free space falls under $MASTER_TIDY_FREE_GB (30), once per crossing like DISK; not by --rebaseline
 #   TICK / TIMEOUT
-# In the loop (not --once / --rebaseline), a wake with a rare event (NOT STARTED, PROMPT, SWEPT, CHANNEL-ERROR, METRICS, DISK, HEAVY-STUCK, DAILY, TIDY, TIMEOUT) ends with one
+# In the loop (not --once / --rebaseline), a wake with a rare event (NOT STARTED, PROMPT, SWEPT, CHANNEL-ERROR, METRICS, DISK, MEMORY, HEAVY-STUCK, DAILY, TIDY, TIMEOUT) ends with one
 # more line, "see ~/.claude/skills/master/ref/watch.md §<EVENT> …": what to do for it lives there, not in SKILL.md.
 # Refuses a second watch for the same master: "ALREADY <pid>", exit 1. A pid file left by a dead watch (older than the last boot,
 # pid now another program, or a watch whose parent died: ppid 1, which is killed) never blocks a new one.
@@ -382,6 +384,18 @@ check() {
   elif [ -n "$mn" ] && [ ${mn%% *} -ge $(( min + 2097152 )) ]; then echo ok > $dk; fi
   [ $rebase = 0 ] && tidy_due ${mn%% *} && out+=("$REPLY")
   heavy_stuck && out+=("$REPLY")
+  # memory: "low" once until it is "ok" again ("mid" lies between, so a value at the limit does not wake master each minute)
+  local mem=$(/usr/bin/python3 $skill/mem-guard.py machine 2>/dev/null) mk=$st/memory
+  case $mem in
+    low$'\t'*) [ "$(cat $mk 2>/dev/null)" = low ] || out+=("MEMORY low: ${mem#*$'\t'}"); echo low > $mk ;;
+    ok$'\t'*) echo ok > $mk ;;
+  esac
+  local ma=$dir/heavy/mem-alerts mn_=0 seen_=$(cat $st/mem-alerts 2>/dev/null)
+  [ -f $ma ] && mn_=$(wc -l < $ma | tr -d ' ')
+  if [[ $seen_ == <-> ]] && [ $mn_ -gt $seen_ ]; then
+    out+=(${(f)"$(tail -n +$(( seen_ + 1 )) $ma | awk -F'\t' '{ print "MEMORY " $2 }')"})
+  fi
+  echo $mn_ > $st/mem-alerts       # the first check only notes where the file stands
   [ ${#out} -gt 0 ] && printf '%s\n' "${out[@]}"
   return $(( ${#out} == 0 ))
 }
@@ -408,7 +422,7 @@ channel() {
 # print a wake's lines; a rare event adds the pointer to its section of ref/watch.md
 emit() {
   print -r -- "$1"
-  local evs=(${(u)${(f)"$(print -r -- "$1" | awk '$1 ~ /^(PROMPT|SWEPT|CHANNEL-ERROR|METRICS|DISK|TIMEOUT|HEAVY-STUCK|DAILY|TIDY)$/ {print "§" $1} $1 == "NOT" && $2 == "STARTED" {print "§NOT-STARTED"}')"}})
+  local evs=(${(u)${(f)"$(print -r -- "$1" | awk '$1 ~ /^(PROMPT|SWEPT|CHANNEL-ERROR|METRICS|DISK|MEMORY|TIMEOUT|HEAVY-STUCK|DAILY|TIDY)$/ {print "§" $1} $1 == "NOT" && $2 == "STARTED" {print "§NOT-STARTED"}')"}})
   [ ${#evs} -gt 0 ] && echo "see ${MASTER_SKILL_REF:-~/.claude/skills/master/ref}/watch.md ${(j: :)evs}"
   return 0
 }

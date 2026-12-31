@@ -103,6 +103,16 @@ lock, so the kept slot does not let a second one run beside it.
 Exit 75 (no slot after an hour): the slots are held by something long; `heavy.sh --status` names it. Tell the session to wait, or
 ask the holder's session what it runs; never kill another session's job.
 
+**Memory** (31/12: a walk grew to 55 GB, the Mac panicked). Before the start: under 15 % free, pressure above normal, more than 12 GB of
+swap in use or under 10 GB of disk for swap to grow → the job waits and says why; after an hour (`MASTER_MEM_WAIT`) exit **77**,
+nothing ran, and a MEMORY line for master. While it runs `mem-guard.py` adds up the memory of its whole tree every second, detached children too. Over the cap of
+its kind, or the Mac near its limit and this job the largest → the tree is stopped by pid (TERM, 3 s, KILL): one line with the
+numbers and the largest process, a `mem-stop` event, exit **76**. In `gates.sh` both are a red gate, the line is in the log.
+Exit 76: do not run it again unchanged. Find what grows. A job that truly needs more: `MASTER_MEM_CAP=<MB> heavy.sh …`, said in the
+report; a kind that needs more for good: `MASTER_MEM_CAP_<KIND>` in machine.env (`mem-guard.py cap <kind>` prints the one in force).
+The measure is the footprint (what Activity Monitor calls Memory): resident size falls when macOS compresses a process, so a
+growing one looks small. `heavy-end` carries `mem_peak=<MB>`: set caps from that, not from a guess.
+
 **`gates.sh run` is called directly, without heavy.sh** (30/12: two sessions ran `heavy.sh gates.sh run …`, both slots were held
 by the outer jobs and nothing ran for 79 minutes). It takes a slot per command itself and stops with exit 2 under a live heavy.sh.
 Where a repo has them, saved-count and the review runner are also called directly: the runner queues by itself and saved-count is

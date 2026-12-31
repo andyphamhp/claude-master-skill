@@ -68,6 +68,19 @@ with nothing to lose; disposable build output such as dist-demo, .wrangler, Deri
 tell Andy one line: GB free before/after and the biggest folders left (`du -sh` of the repo's worktrees and the scratchpads of
 sessions that have ENDED, where their DerivedData sits). Never delete a live session's folder; never `rm` user data to make room.
 
+## §MEMORY
+Two lines (31/12: one walk took 55 GB in under 5 minutes and the Mac panicked).
+`MEMORY low: free <n>%, …, swap <n> GB, …, largest <process>`: the Mac is short of memory (free below `MASTER_MEM_MIN_FREE`, pressure
+critical, or swap over `MASTER_MEM_MAX_SWAP`). Once per crossing; again only after it was clearly normal. Master, the same turn: open no
+session and start no job; look who holds the memory (the line names the largest process). A job of ours: ask its session to stop it by
+its own pid. An app of Andy's: tell Andy in one line, never close it. New heavy jobs wait by themselves.
+`MEMORY stopped "<job>": …` or `MEMORY stopped a job of session <item> outside heavy.sh: …` (or `whose memory guard is gone: …`): the guard has already stopped it; the numbers and
+the largest process are in the line. Tell that session: do not start it again unchanged, find what grows, and run it through `heavy.sh`.
+`MEMORY a job of <item> did not run, no room in memory after <n>s: …`: heavy.sh gave up waiting (exit 77). Find who holds the memory, then tell
+that session to start the job again; a gate that ended with 77 did not run, it did not fail.
+`MEMORY <process> (pid <n>) holds … not a job of our sessions, so nothing was stopped`: only a report. Tell Andy when it is an app of theirs.
+The caps and the way to change one: ref/sessions.md §heavy.
+
 ## §HEAVY-STUCK
 `HEAVY-STUCK heavy 2/2: <pid label>, …; <n> waiting, no job started or ended for <m> min, holders <c>% CPU` (30/12 04:19-05:38:
 two sessions ran `heavy.sh gates.sh run …`, nothing ran for 79 minutes and "2/2" looked like work). Every slot is held, a job

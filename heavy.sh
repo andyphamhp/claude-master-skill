@@ -24,6 +24,11 @@
 # group lives, even when heavy.sh itself was killed with -9, so a survivor never runs beside a new job. INT / TERM / HUP go to the group.
 # A lock dir older than the last boot is stale (pids are reused after a reboot).
 # Waits at most $MASTER_HEAVY_WAIT seconds (default 3600) for a slot, then exits 75 with "heavy: no slot after …" (never runs unlimited).
+# MEMORY (kernel panic of 31/12 01:50, one walk took 55 GB; mem-guard.py has the measure and the limits, ref/sessions.md §heavy the
+# numbers). Before the start: little free memory, much swap or little free disk → the job waits without a slot and says why, at most
+# $MASTER_MEM_WAIT seconds (default 3600), then exits 77: nothing ran. While it runs a guard process sums the memory of its whole
+# tree every second, detached children too: over the cap of its kind, or the Mac near its limit → that tree is stopped, exit 76, one
+# line with the numbers, a mem-stop event. What a job leaves behind stays guarded until it is gone.
 # A slot is a dir slot-<n> holding the owner pid; a slot whose pid is gone is free (crashed jobs never hold a slot).
 # Per-machine limits (not in git): state/machine.env, e.g. MASTER_HEAVY_SLOTS=1 on a machine whose perf-report shows overload.
 # An env var set by the caller still wins (the file only fills what is unset).
@@ -148,8 +153,23 @@ get_xlock() {
   echo $$ > $l/pid; xlock=$l
 }
 proj=$(project_name)
+guard=${0:A:h}/mem-guard.py; mwaited=0; msaid=0; mmax=${MASTER_MEM_WAIT:-3600}; mstep=${MASTER_MEM_STEP:-10}
+[[ $mmax == <-> ]] || mmax=3600; [[ $mstep == <1-> ]] || mstep=10
+# Is there room for one more job? Not asked for a job nested in one that holds a slot: its parent would wait for it with the memory
+# it waits for. A guard that does not run (exit code above 1) never stops a job.
+mem_ready() {
+  local why p=${MASTER_HEAVY_HELD%% *} s=${MASTER_HEAVY_HELD#* }
+  [ -n "$p" ] && [ "$(cat $s/pid 2>/dev/null)" = "$p" ] && return 0
+  why=$(/usr/bin/python3 $guard ready 2>/dev/null); [ $? = 1 ] && [ -n "$why" ] || return 0
+  [ -n "$xlock" ] && { rm -rf $xlock; xlock=""; }
+  rm -f $dir/wait-$$        # not a wait for a slot: HEAVY-STUCK must not count it
+  [ $msaid = 0 ] && { echo "heavy: waiting for memory: $why" >&2; msaid=1; }
+  [ $mwaited -ge $mmax ] && { echo "heavy: no room in memory after ${mmax}s, nothing ran: $why; see ~/.claude/skills/master/ref/sessions.md §heavy" >&2; perf_event mem-refused "$(perf_item)" "${why}"; printf '%s\ta job of %s did not run, no room in memory after %ss: %s\n' "$(date +%FT%T)" "$(perf_item)" $mmax "$why" >> $dir/mem-alerts; exit 77; }
+  sleep $mstep; mwaited=$((mwaited + mstep)); return 1
+}
 while true; do
-  [ $xcode = 1 ] && [ -z "$xlock" ] && get_xlock
+  mem_ready || continue
+  [ $xcode = 1 ] && [ -z "$xlock" ] && { get_xlock; mem_ready || continue; }   # the wait for the lock can take an hour: ask again
   take "$@" && break
   take_nested && break
   # a job without a slot keeps no xcode lock: a slot holder may need it for a nested test (and the reserved project is not
@@ -193,18 +213,26 @@ fi
 lbl=${${(j: :)@}:0:60}; desc=$(perf_describe "${(j: :)@}")
 kind=${desc%%$'\t'*}; short=${desc#*$'\t'}; [ -n "$desc" ] || { kind=other; short=job; }
 load=$(sysctl -n vm.loadavg 2>/dev/null | awk '{ print $2 }')
-extra="project=${proj//[[:space:]]/_} item=$(perf_item) kind=$kind wait=${waited:-0} workers=$w load=${load:-0}"
-t0=$(date +%s); perf_event heavy-start "$short" "waited ${waited}s $extra"
+extra="project=${proj//[[:space:]]/_} item=$(perf_item) kind=$kind wait=$(( waited + mwaited )) workers=$w load=${load:-0}"
+t0=$(date +%s); perf_event heavy-start "$short" "waited $(( waited + mwaited ))s $extra"
 limit=${MASTER_HEAVY_MAX_RUN:-5400}
+# every process of the job carries this token, so one that lost its parent before the guard saw it is still known as the job's
+mfile=$dir/mem-$$.json; rm -f $mfile; mtoken=$$-$t0; mup=$MASTER_MEM_TOKENS; export MASTER_MEM_TOKENS=${mup:+$mup,}$mtoken
+# the guard says through a pipe that it stops the job, and when all of it is gone: a file would need room on the disk
+mpipe=$dir/mem-$$.pipe; rm -f $mpipe; mkfifo $mpipe 2>/dev/null || mpipe=/dev/null
+exec {mfd}<>$mpipe; [ $mpipe = /dev/null ] || rm -f $mpipe
 # the job is its own process group leader: GNU timeout makes itself one (`setopt monitor` would need a tty). stdin is kept as it is.
 # BSD timeout puts itself in its own group: on a terminal it needs --foreground or its terminal reads stop it (SIGTTIN)
 tcmd=$(command -v timeout || command -v gtimeout)
+# the job begins when its guard is watching ($mfile is there): what starts, forks and ends before that would never be seen. Without a
+# guard it begins after 2 seconds.
+gate=(/bin/sh -c 'i=0; while [ ! -e "$0" ] && [ $i -lt 40 ]; do sleep 0.05; i=$((i+1)); done; exec "$@"' $mfile)
 if [ -n "$tcmd" ]; then
   tmo=($tcmd -k 30); [ -t 0 ] && tmo+=(--foreground)
-  $tmo $limit nice -n ${MASTER_HEAVY_NICE:-10} "$@" <&0 &
+  $tmo $limit nice -n ${MASTER_HEAVY_NICE:-10} $gate "$@" <&0 {mfd}>&- &
 else
   echo "heavy: no timeout / gtimeout command: running without a run-time limit" >&2
-  nice -n ${MASTER_HEAVY_NICE:-10} "$@" <&0 &
+  nice -n ${MASTER_HEAVY_NICE:-10} $gate "$@" <&0 {mfd}>&- &
 fi
 child=$!
 for i in {1..20}; do
@@ -214,7 +242,22 @@ for i in {1..20}; do
   cpgid=""; sleep 0.1
 done
 [ -n "$cpgid" ] && for d in $mine $xlock; do [ -n "$d" ] && echo $cpgid > $d/pgid; done
+# its output goes to a file, never to ours: a caller reading our output to its end must not wait for the guard
+MASTER_MEM_TOKENS=$mup MASTER_MEM_TOKEN=$mtoken MASTER_MEM_SINCE=$t0 MASTER_MEM_TELL=3 /usr/bin/python3 $guard job $child ${cpgid:--} "$kind" "$short" $mfile </dev/null >/dev/null 2>>$dir/mem-guard.err 3>&$mfd &!
 wait $child; rc=$?
+seen=$(cat $mfile 2>/dev/null); peak=""; [[ $seen =~ '"peak": ([0-9]+)' ]] && peak=" mem_peak=$match[1]"
+why=""; IFS= read -r -t 0 -u $mfd why
+if [ -n "$why" ]; then
+  while [[ $why != 'done '* ]]; do IFS= read -r -t 15 -u $mfd why2 || break; why=$why2; done      # until the whole tree is gone
+  echo "heavy: ${why#done }" >&2
+  perf_event mem-stop "$short" "exit 76$peak $extra"; rc=76
+elif [[ $seen == *'"stopped": '* ]]; then      # the agent did it: the guard was gone
+  for i in {1..60}; do [[ $seen == *'"done": '* ]] && break; sleep 0.2; seen=$(cat $mfile 2>/dev/null); done   # until the whole tree is gone
+  echo "heavy: $(/usr/bin/python3 $guard verdict $mfile)" >&2
+  perf_event mem-stop "$short" "exit 76$peak $extra"; rc=76
+fi
+# what is left of the job is still watched, with these readings: then the guard removes them
+[[ $(cat $mfile 2>/dev/null) == *'"done": '* ]] && rm -f $mfile
 { [ $rc = 124 ] || { [ $rc = 137 ] && [ $(( $(date +%s) - t0 )) -ge $limit ]; }; } && echo "heavy: killed after the ${limit}s run limit: $lbl" >&2
-perf_event heavy-end "$short" "$(( $(date +%s) - t0 ))s exit $rc $extra"
+perf_event heavy-end "$short" "$(( $(date +%s) - t0 ))s exit $rc $extra$peak"
 exit $rc

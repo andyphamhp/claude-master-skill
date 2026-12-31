@@ -8,6 +8,7 @@
 #   - git worktree remove: close-session / master removes worktrees after checking ignored files (a scratch worktree with a
 #     literal path under /private/tmp, /var/folders or a scratchpad is allowed: 15-16/12, 4 false denials)
 #   - rm with a bare $VAR (not "${VAR:?}"): 15-16/12 it raised permission prompts even in bypass mode, 4 declined by master
+#   - headless Chrome or a walk / replay script outside heavy.sh (31/12: one took 55 GB, kernel panic)
 # Heredoc bodies and quoted text are not commands. Every reason says nothing in the command ran (16/12: a chained commit was lost).
 # Anything else, a payload it cannot read, or any error: exit 0 with no output (never block a session by accident).
 input=$(cat)

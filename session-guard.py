@@ -187,6 +187,73 @@ def types_into_screen(s):
                                            or presses_key("".join(v for v, _ in payload))):
                 return True
     return False
+# Headless Chrome and the evidence walks go through heavy.sh (31/12: a walk took 55 GB and the Mac with it; only heavy.sh has the slot,
+# the memory cap and the guard over the whole tree). Told by the browser's own --headless, by the walk / replay names, or by a script file
+# whose text starts a headless browser. Not told: a script that gets its browser through an import, a name in a variable,
+# `eval`, `npm run walk`, `node walk` without an extension; the
+# launchd agent of mem-guard.py watches those.
+def headless(s, cwd):
+    for cmd in commands(s):
+        vals = [v for v, _ in cmd]
+        k = 0
+        while k < len(cmd) and (re.match(r"[A-Za-z_]\w*=", vals[k]) or os.path.basename(vals[k]) in (*WRAPPERS, "caffeinate")
+                                or (k and re.fullmatch(r"-\S*|\d+[smhd]?", vals[k]))):
+            k += 1
+        if k == len(cmd):
+            continue
+        prog, rest = os.path.basename(vals[k]), vals[k + 1:]
+        if prog == "cd" and rest:
+            cwd = os.path.join(cwd, os.path.expanduser(rest[-1]))
+            continue
+        if prog in ("sh", "bash", "zsh"):
+            f = next((j for j, v in enumerate(rest) if re.fullmatch(r"-[a-zA-Z]*c", v)), None)
+            if f is not None:
+                if f + 1 < len(rest) and headless(rest[f + 1], cwd):
+                    return True
+                continue
+        script_run = re.fullmatch(r"node|tsx|bun|deno|(?:ba|z)?sh|python[\d.]*", prog) or re.search(r"\.(?:[cm]?js|py|sh)$", prog)
+        if any(v in ("--help", "--version") or (v in ("-h", "--list") and not script_run) for v in rest):
+            continue
+        if prog == "open" and any(v.startswith("--headless") for v in rest):
+            return True
+        if prog in ("npx", "bunx", "npm", "pnpm", "yarn"):
+            while rest and (rest[0] in ("exec", "dlx") or rest[0].startswith("-")):
+                rest = rest[1:]
+            if not rest:
+                continue
+            prog, rest = os.path.basename(rest[0]), rest[1:]
+            if prog == "playwright" and "test" in rest:
+                return True
+        if re.search(r"chrom(?:e|ium)", prog, re.I):
+            if "headless" in prog or any(v.startswith("--headless") for v in rest):
+                return True
+            continue
+        if re.fullmatch(r"node|tsx|bun|deno|(?:ba|z)?sh|python[\d.]*", prog):
+            if any(v in ("--check", "-n", "--version", "-c", "-e", "-m") for v in rest[:1]):
+                continue
+            script = next((v for v in rest if re.search(r"\.(?:[cm]?[jt]s|py|sh)$", v)), "")
+        elif re.search(r"\.(?:[cm]?js|py|sh)$", prog):
+            script = vals[k]
+        else:
+            continue
+        name = os.path.basename(script)
+        if not script or "/skills/master/" in script:
+            continue
+        if re.search(r"^walk(?:er)?(?:[-._\d][\w.-]*)?\.[cm]?[jt]s$|(?:^|[-.])replay\.[cm]?[jt]s$", name):
+            return True
+        try:
+            with open(os.path.join(cwd, os.path.expanduser(script)), errors="replace") as f:
+                body = f.read(400000)
+        except OSError:
+            continue
+        code = re.sub(r"^\s*#.*$" if re.search(r"\.(?:py|sh)$", script) else r"^\s*(?://|\*|/\*).*$", "", body, flags=re.M)
+        starts = re.search(r"[\"'`]\s*--headless\b", code) and re.search(r"spawn|exec|launch|popen|subprocess|webdriver|\brun\(|\bsystem\(|(?:chrom\w*|browser)\(", code, re.I)
+        starts = starts or re.search(r"\b(?:chromium|puppeteer)\.launch\(|\.launch\(\s*\{[^}]*\bheadless\b", code)
+        if script.endswith(".sh"):      # "$CHROME" "${args[@]}" with the flag further up
+            starts = starts or (re.search(r"--headless\b", code) and re.search(r"\$\{?\w*(?:chrom|browser)", code, re.I))
+        if starts and "heavy.sh" not in code:
+            return True
+    return False
 # Claude Code asks for permission, bypass mode or not, when its parser cannot read a command (30/12 a session stood five hours).
 # The shapes seen there: a zsh flag ${(…)…} and a ${ inside ${ (${#${=F}}); probed one by one. Refused before it asks, never
 # rewritten. Text the outer shell does not expand ('...', $'...', comments, a quoted heredoc) passes.
@@ -257,6 +324,10 @@ if MASTER:
     sys.exit(0)
 unreadable = unreadable_shape(c)
 c = strip_heredocs(c)
+try:
+    bare_browser = headless(c, str(d.get("cwd") or "."))
+except Exception:
+    bare_browser = False
 raw = c   # with its quotes: the SQL of a database command stands in them
 # Code inside `sh -c "..."` counts; any other quoted text (a commit message, a grep pattern) does not.
 c = re.sub(r"""(-c\s+)(["'])(.*?)\2""", lambda m: m.group(1) + " ; " + m.group(3) + " ; ", c, flags=re.S)
@@ -324,5 +395,7 @@ elif re.search(wt_rm, c, re.M) and not (wt_targets and all(scratch.search(t) and
     print("Do not remove worktrees yourself: git-ignored test inputs were lost that way (03/12). Report done; master removes the worktree after checking its ignored files. (A scratch worktree of your own under /private/tmp or the scratchpad may go: give its literal path.)" + none_ran)
 elif rm_var:
     print('rm with a bare variable: if it is empty the path becomes /… . Write "${VAR:?}"/name (stops when VAR is empty) or a literal absolute path, and keep the rm in its own call.' + none_ran)
+elif bare_browser:
+    print("Headless Chrome and walks run only through heavy.sh: ~/.claude/skills/master/heavy.sh node walk.mjs . It holds the machine slot and stops a job that eats the memory (31/12: a walk took 55 GB and the whole Mac went down)." + none_ran)
 elif unreadable:
     print("Claude Code would stop on a permission prompt at ${(…) or a ${ inside ${ (it cannot read them) and the session would stand until somebody answers: split it: one plain command per call, edits with the Edit tool (or put the logic in a script file and run that)." + none_ran)

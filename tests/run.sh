@@ -50,6 +50,8 @@ export MASTER_STATE_DIR=$tmp MASTER_NO_ORPHANS=1
 mkdir -p $tmp/tidy/{scratch,projects,sessions,memory}
 export MASTER_TIDY_SCRATCH=$tmp/tidy/scratch MASTER_TIDY_PROJECTS=$tmp/tidy/projects MASTER_TIDY_SESSIONS=$tmp/tidy/sessions MASTER_TIDY_MEMORY=$tmp/tidy/memory MASTER_TIDY_FREE_GB=0 MASTER_TIDY_ITEM_MIN_S=0
 print -r -- "{\"pid\":$$,\"sessionId\":\"probe\",\"cwd\":\"/\",\"name\":\"someone\"}" > $tmp/tidy/sessions/someone.json
+# memory: the tests see a Mac with plenty of it, whatever the real one is doing, and `sweep` may stop only processes of these tests
+printf 'free=90\npressure=1\nswap=0\nsegments=0\ndisk=100000\n' > $tmp/mem.fake; export MASTER_MEM_FAKE=$tmp/mem.fake MASTER_MEM_ITEMS="^probe-mem-$$\$"
 export MASTER_NO_TERMINAL_SWEEP=1   # never close real Terminal windows from a test
 export MASTER_WATCH_CLAUDE_RE='run\.sh'   # watch.sh: the test run stands in for the claude that owns a watch
 export MASTER_CLAUDE_MATCH=zsh   # on-compact.sh wants a claude pid; here the test shell stands in for it
@@ -1589,6 +1591,8 @@ out=$(PATH=$tmp/nobin $h zsh -c 'exit 5' 2>&1); rc=$?
 check "heavy: no timeout command → runs unlimited with one note, exit code kept" '[ $rc = 5 ] && [[ $out == *"no timeout / gtimeout"* ]]'
 rm -rf $tmp/heavy $tmp/nobin
 
+source $skill/tests/mem-guard.zsh
+
 # watch.sh scope (09/12 watch-scope): a watch wakes only for sessions its own master opened (state/session-masters.log "name master");
 # old 3-field windows.log lines with no master record are readable and never crash a watch.
 fakes() { # start a fake `claude -n NAME` on its own tty; prints "name tty"
@@ -1840,6 +1844,11 @@ check "open-session drops a stale inherited slot count too" '[ "$(cat $tmp/scree
 echo "MASTER_HEAVY_WORKERS=4" > $tmp/machine.env
 MASTER_HEAVY_SLOTS=1 MASTER_HEAVY_RESERVE=schuco:1 MASTER_SHARED_REPO=1 MASTER_SCREEN=$stub/screen-env MASTER_START_WAIT=1 $skill/open-session.sh probe-ph-$$ sonnet /dev/null $rv/schuco probe-master >/dev/null 2>&1
 check "open-session drops inherited values the file does not set" '[ "$(cat $tmp/screen-env)" = "reserve= slots=" ]'
+# opened from inside a heavy.sh job: the session is no part of that job (31/12: the memory guard would count and stop it)
+printf '#!/bin/zsh\n[ "$1" = -U ] && echo "$MASTER_HEAVY_HELD|$MASTER_HEAVY_XHELD|$MASTER_MEM_TOKENS|$MASTER_MEM_TOKEN|$MASTER_MEM_CAP_SUITE" > '$tmp'/screen-env\nexit 0\n' > $stub/screen-env
+echo "MASTER_MEM_CAP_SUITE=9000" > $tmp/machine.env
+MASTER_HEAVY_HELD="1 x" MASTER_HEAVY_XHELD="1 y" MASTER_MEM_TOKENS=1-2 MASTER_MEM_TOKEN=1-2 MASTER_SHARED_REPO=1 MASTER_SCREEN=$stub/screen-env MASTER_START_WAIT=1 $skill/open-session.sh probe-pt-$$ sonnet /dev/null $rv/schuco probe-master >/dev/null 2>&1
+check "open-session: a session opened inside a heavy.sh job carries nothing of it, nor the memory limits" '[ "$(cat $tmp/screen-env)" = "||||" ]'
 rm -rf $tmp/machine.env $rv
 
 # usage.sh asks claude -p /usage (a stub here: the suite's default fails, so no test reaches the real one)
@@ -2162,7 +2171,7 @@ rm -f $nw/watch-ns-nest/heavy-stuck
 out=$(nwatch); check "watch heavy stuck: a busy simulator under a held xcode lock → silent" '[[ $out != *HEAVY-STUCK* ]]'
 kill $ns 2>/dev/null; wait $ns 2>/dev/null
 kill $na 2>/dev/null; wait $na 2>/dev/null; wait $nb 2>/dev/null
-check "watch heavy stuck: a rare event with its section in ref/watch.md" 'grep -q "^## §HEAVY-STUCK" $skill/ref/watch.md && grep -q "HEAVY-STUCK.*§\|METRICS|DISK|TIMEOUT|HEAVY-STUCK" $skill/watch.sh'
+check "watch heavy stuck: a rare event with its section in ref/watch.md" 'grep -q "^## §HEAVY-STUCK" $skill/ref/watch.md && grep -q "HEAVY-STUCK.*§\|METRICS|DISK|MEMORY|TIMEOUT|HEAVY-STUCK" $skill/watch.sh'
 rm -rf "${nv:?}" "${nw:?}"
 # item 5 (30/12, a closed session left nine headless Chrome running 2.5 h): closing lists what still works in its worktree.
 # Stand-ins: perl under a Chrome binary's name, its flags as arguments after the script.

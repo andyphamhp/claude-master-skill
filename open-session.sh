@@ -23,9 +23,11 @@ skill_dir=${0:A:h}
 # Not MASTER_HEAVY_RESERVE: exported it would freeze into the session's environment and beat a later change of the file.
 # Not MASTER_HEAVY_SLOTS either (the reservation is counted from it): read here for the launch prompt, never passed on.
 # Neither of the two is passed on from master's own environment: an old value there would do the same.
+# Not MASTER_MEM_* (the memory guard reads the file itself). A session opened from inside a heavy.sh job is no part of that job.
+unset MASTER_HEAVY_HELD MASTER_HEAVY_XHELD MASTER_MEM_TOKENS MASTER_MEM_TOKEN
 unset MASTER_HEAVY_RESERVE; [ -n "$MASTER_HEAVY_SLOTS" ] && typeset +x MASTER_HEAVY_SLOTS
 [ -f $dir/machine.env ] && while IFS='=' read k v; do
-  [[ $k =~ ^MASTER_[A-Z_]+$ ]] && [ $k != MASTER_HEAVY_RESERVE ] || continue
+  [[ $k =~ ^MASTER_[A-Z_]+$ ]] && [ $k != MASTER_HEAVY_RESERVE ] && [[ $k != MASTER_MEM_* ]] || continue
   [ $k = MASTER_HEAVY_SLOTS ] && { [ -n "$MASTER_HEAVY_SLOTS" ] || MASTER_HEAVY_SLOTS=$v; continue; }
   [ -z "${(P)k}" ] && export $k=$v
 done < $dir/machine.env
