@@ -119,6 +119,10 @@ Where a repo has them, saved-count and the review runner are also called directl
 one process.
 **A heavy.sh inside a heavy.sh** (a suite that calls it) takes a free slot when it may, else runs under its parent's slot: it never
 waits for its own parent, and the machine limit holds because the parent only waits for it (the same for the xcode lock).
+**A slot whose job only waits is lent** (31/12): the job's whole tree below 5 % of a core for `MASTER_HEAVY_LEND_MIN` (5; 0 = never)
+minutes → the next waiting job runs in the same slot beside it, one loan per slot. The idle job is never stopped, goes on when it wakes
+(then up to one job more than there are slots works, until the loan ends) and is told on stderr; master gets `HEAVY-IDLE`. The memory
+check counts both, the kept slot stays kept, and a job with the xcode lock never counts as idle (its simulator works outside its tree).
 `watch.sh` wakes the master with `HEAVY-STUCK` when every slot is held, a job waits and nothing moves (ref/watch.md §HEAVY-STUCK).
 
 **Fewer runs, same gates** (25/12: 393 test runs, 24 h of them, about 25 h of queue in one day). While working: the named or

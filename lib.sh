@@ -41,3 +41,19 @@ profile_key() {
   if [[ $l == *'`'*'`'* ]]; then l=${l#*\`}; print -r -- "${l%%\`*}"; return; fi
   l="${l#"${l%%[![:space:]]*}"}"; l="${l%"${l##*[![:space:]]}"}"; print -r -- "$l"
 }
+
+# Minutes for which the job in a heavy slot has used next to no CPU, in REPLY; fails when that is not known (its guard, mem-guard.py,
+# writes it every second: a reading older than a minute says nothing), or when the job holds the xcode lock (simulator apps and test
+# runners are children of launchd_sim, so their work is not seen in the job's tree).   idle_min <slot dir>
+idle_min() {
+  local h=${1:h} p f x s
+  p=$(cat $1/pid 2>/dev/null); [ -n "$p" ] && kill -0 $p 2>/dev/null || return 1
+  for x in $h/xcode-lock/**/pid(N) $h/xcode-lock/pid(N); do
+    for f in $1/pid $1/nested/**/pid(N) $1/nested/pid(N); do [ "$(cat $x 2>/dev/null)" = "$(cat $f 2>/dev/null)" ] && return 1; done
+  done
+  f=$h/mem-$p.json; [ -n "$(find $f -maxdepth 0 -mtime -60s 2>/dev/null)" ] || return 1
+  s=$(cat $f 2>/dev/null); [[ $s =~ '"idle_since": ([0-9]+)' ]] || return 1
+  REPLY=$(( ($(date +%s) - match[1]) / 60 ))
+}
+# How long until an idle job's slot is lent (heavy.sh) and master hears of it (watch.sh HEAVY-IDLE), minutes; 0 = never
+lend_min() { REPLY=${MASTER_HEAVY_LEND_MIN:-5}; [[ $REPLY == <-> ]] || REPLY=5; [ $REPLY -gt 0 ]; }

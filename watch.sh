@@ -60,12 +60,14 @@
 #                      guard: a job it stopped, a process that is not ours and grows (mem-guard.py, 31/12: kernel panic)
 #   HEAVY-STUCK <heavy.sh --status>; <n> waiting, …   every heavy slot is held, a job waits, no job started or ended for
 #                      $MASTER_HEAVY_STUCK_MIN (20) minutes and the holders use under $MASTER_HEAVY_IDLE_CPU (10) % CPU: once per stall
+#   HEAVY-IDLE slot-<n> <item> "<label>" …   one slot's job has used next to no CPU for $MASTER_HEAVY_LEND_MIN (5) minutes while another
+#                      job waits or runs on loan in its slot: once per job (heavy.sh LENDING)
 #   DAILY <date>: the day's cloud-test report is due (21:00, also when nothing ran; a missed one comes at the next start, once;
 #     not by --rebaseline), only for a repo whose gate map has a "# cloud:" line
 #   TIDY <date> | TIDY disk <n> GB free                tidy.sh is due: once a day from 08:00 (not on the first day), and at once when the
 #                      free space falls under $MASTER_TIDY_FREE_GB (30), once per crossing like DISK; not by --rebaseline
 #   TICK / TIMEOUT
-# In the loop (not --once / --rebaseline), a wake with a rare event (NOT STARTED, PROMPT, SWEPT, CHANNEL-ERROR, METRICS, DISK, MEMORY, HEAVY-STUCK, DAILY, TIDY, TIMEOUT) ends with one
+# In the loop (not --once / --rebaseline), a wake with a rare event (NOT STARTED, PROMPT, SWEPT, CHANNEL-ERROR, METRICS, DISK, MEMORY, HEAVY-STUCK, HEAVY-IDLE, DAILY, TIDY, TIMEOUT) ends with one
 # more line, "see ~/.claude/skills/master/ref/watch.md §<EVENT> …": what to do for it lives there, not in SKILL.md.
 # Refuses a second watch for the same master: "ALREADY <pid>", exit 1. A pid file left by a dead watch (older than the last boot,
 # pid now another program, or a watch whose parent died: ppid 1, which is killed) never blocks a new one.
@@ -220,6 +222,25 @@ not_started() {  # <name> → true: report it now (once per opening; a settled o
   fi
   [ $(( $(date +%s) - at )) -ge $(( ${MASTER_START_GRACE_MIN:-5} * 60 )) ] || return 1
   echo "$at reported" > $k
+}
+
+# One slot whose job only waits (31/12: 89 min beside a slot that worked, so HEAVY-STUCK said nothing). One line per slot in reply.
+heavy_idle() {
+  local h=$dir/heavy s p f lim who w=(); reply=()
+  lend_min || return 1; lim=$REPLY
+  for f in $h/wait-*(N); do
+    [[ $(ps -o command= -p ${f##*-} 2>/dev/null) == *heavy.sh* ]] && w+=("$(awk -F'\t' '{print $1 " \"" $2 "\""}' $f 2>/dev/null)")
+  done
+  for s in $h/slot-*(N/); do
+    [ -d $s/lent ] || [ ${#w} -gt 0 ] || continue
+    idle_min $s && [ $REPLY -ge $lim ] || continue
+    p=$(cat $s/pid 2>/dev/null); [ "$(cat $st/heavy-idle-${s:t} 2>/dev/null)" = "$p" ] && continue
+    echo $p > $st/heavy-idle-${s:t}
+    if [ -d $s/lent ]; then who="lent to $(cat $s/lent/item 2>/dev/null) \"${$(cat $s/lent/label 2>/dev/null):0:60}\""; else who="not lent"; fi
+    [ ${#w} -gt 0 ] && who+="; waiting: ${(j:, :)w}"
+    reply+=("HEAVY-IDLE ${s:t} $(cat $s/item 2>/dev/null) \"${$(cat $s/label 2>/dev/null):0:60}\" (pid $p): next to no CPU for $REPLY min; $who")
+  done
+  [ ${#reply} -gt 0 ]
 }
 
 # Every heavy slot held, somebody waiting, and nothing moves (30/12 04:19-05:38: "2/2" looked like work for 79 min). A start or an
@@ -384,6 +405,7 @@ check() {
   elif [ -n "$mn" ] && [ ${mn%% *} -ge $(( min + 2097152 )) ]; then echo ok > $dk; fi
   [ $rebase = 0 ] && tidy_due ${mn%% *} && out+=("$REPLY")
   heavy_stuck && out+=("$REPLY")
+  heavy_idle && out+=($reply)
   # memory: "low" once until it is "ok" again ("mid" lies between, so a value at the limit does not wake master each minute)
   local mem=$(/usr/bin/python3 $skill/mem-guard.py machine 2>/dev/null) mk=$st/memory
   case $mem in
@@ -422,7 +444,7 @@ channel() {
 # print a wake's lines; a rare event adds the pointer to its section of ref/watch.md
 emit() {
   print -r -- "$1"
-  local evs=(${(u)${(f)"$(print -r -- "$1" | awk '$1 ~ /^(PROMPT|SWEPT|CHANNEL-ERROR|METRICS|DISK|MEMORY|TIMEOUT|HEAVY-STUCK|DAILY|TIDY)$/ {print "§" $1} $1 == "NOT" && $2 == "STARTED" {print "§NOT-STARTED"}')"}})
+  local evs=(${(u)${(f)"$(print -r -- "$1" | awk '$1 ~ /^(HEAVY-IDLE|PROMPT|SWEPT|CHANNEL-ERROR|METRICS|DISK|MEMORY|TIMEOUT|HEAVY-STUCK|DAILY|TIDY)$/ {print "§" $1} $1 == "NOT" && $2 == "STARTED" {print "§NOT-STARTED"}')"}})
   [ ${#evs} -gt 0 ] && echo "see ${MASTER_SKILL_REF:-~/.claude/skills/master/ref}/watch.md ${(j: :)evs}"
   return 0
 }

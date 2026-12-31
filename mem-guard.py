@@ -58,6 +58,7 @@ LIMITS = {
     'MASTER_MEM_CAP_OUTSIDE': 8000,  # one job of our sessions outside heavy.sh
     'MASTER_MEM_REPORT': 10000,      # one process that is not ours: report it
     'MASTER_MEM_EVERY': 1, 'MASTER_MEM_AGENT_EVERY': 5,     # seconds between two looks
+    'MASTER_HEAVY_IDLE_JOB_CPU': 5,     # % of one core: a job whose whole tree stays below it is idle (heavy.sh lends its slot)
 }
 
 
@@ -163,6 +164,45 @@ def mb(pid):
     if libproc.proc_pid_rusage(pid, 2, ctypes.byref(u)) != 0:
         return 0.0
     return u.f7 / MB            # phys_footprint
+
+
+class Timebase(ctypes.Structure):
+    _fields_ = [('numer', ctypes.c_uint32), ('denom', ctypes.c_uint32)]
+
+
+_tb = Timebase()
+libc.mach_timebase_info(ctypes.byref(_tb))
+TICK = _tb.numer / max(_tb.denom, 1) / 1e9      # seconds in one unit of the CPU times below
+
+
+def cpu(pid):
+    """CPU seconds of a process so far, with those of its children that have ended."""
+    u = Usage()
+    if libproc.proc_pid_rusage(pid, 2, ctypes.byref(u)) != 0:
+        return 0.0
+    return (u.f0 + u.f1 + u.f10 + u.f11) * TICK
+
+
+class Idle:
+    """Since when a job has done next to nothing: the last time its whole tree used more than the limit within a minute."""
+    SPAN = 60
+
+    def __init__(self, since=0):
+        now = time.time()
+        self.since, self.last, self.at, self.began, self.used = since or now, None, now, now, 0.0
+
+    def look(self, procs):
+        now, new = time.time(), {p.key: cpu(p.pid) for p in procs.values()}
+        if now - self.at > 30:                  # the Mac slept, or this guard stood still: nobody looked, so it does not count
+            self.since = min(self.since + now - self.at, now)
+        if self.last is not None:               # one that is new since the last look counts whole
+            self.used += sum(max(c - self.last.get(k, 0.0), 0.0) for k, c in new.items())
+        self.last, self.at = new, now
+        if self.used >= max(limit('MASTER_HEAVY_IDLE_JOB_CPU'), 0.1) / 100 * self.SPAN:
+            self.since, self.began, self.used = now, now, 0.0
+        elif now - self.began >= self.SPAN:
+            self.began, self.used = now, 0.0
+        return int(self.since)
 
 
 def args_env(pid):
@@ -606,6 +646,7 @@ def run_job(root, pgid, kind, label, path, parent, runner, again):
             pass
         job.load(old, runner)
         peak = float(old.get('peak', 0))
+    idle = Idle(old.get('idle_since', 0))
     while empty < 2:
         procs = job.members()
         forks.wait(procs, 0)            # before the first readings are written: heavy.sh lets the job begin when they are there
@@ -615,7 +656,7 @@ def run_job(root, pgid, kind, label, path, parent, runner, again):
         empty = 0 if procs else empty + 1
         state = {'guard': os.getpid(), 'at': time.time(), 'mb': round(total), 'peak': round(peak), 'cap': cap, 'kind': kind,
                  'label': label, 'item': os.environ.get('MASTER_ITEM', ''), 'pids': [list(p.key) for p in procs.values()] + runner,
-                 'runner': runner, 'token': os.environ.get('MASTER_MEM_TOKEN', '')}
+                 'runner': runner, 'token': os.environ.get('MASTER_MEM_TOKEN', ''), 'idle_since': idle.look(procs)}
         state.update(job.save())
         text = old.get('stopped', '')           # the guard before this one died while it was stopping the job
         if not text:

@@ -2173,6 +2173,7 @@ kill $ns 2>/dev/null; wait $ns 2>/dev/null
 kill $na 2>/dev/null; wait $na 2>/dev/null; wait $nb 2>/dev/null
 check "watch heavy stuck: a rare event with its section in ref/watch.md" 'grep -q "^## §HEAVY-STUCK" $skill/ref/watch.md && grep -q "HEAVY-STUCK.*§\|METRICS|DISK|MEMORY|TIMEOUT|HEAVY-STUCK" $skill/watch.sh'
 rm -rf "${nv:?}" "${nw:?}"
+source $skill/tests/heavy-lend.zsh   # a slot whose job only waits is lent; also alone: zsh tests/heavy-lend.zsh
 # item 5 (30/12, a closed session left nine headless Chrome running 2.5 h): closing lists what still works in its worktree.
 # Stand-ins: perl under a Chrome binary's name, its flags as arguments after the script.
 lw=$(mktemp -d); lw=${lw:A}; lr=$lw/repo; lt=$lw/repo-wt/item-x; mkdir -p $lw/state $lw/bin $lr $lw/outside

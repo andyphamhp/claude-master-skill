@@ -89,6 +89,13 @@ waits, and the holders do next to nothing. Master, the same turn: find the sessi
 upload, a deploy, a simulator test whose work runs elsewhere) may be fine: leave it. A dead-locked one: tell its session to stop that one job by its own pid and to run the
 command again without the outer `heavy.sh`. Never kill by name or pattern.
 
+## §HEAVY-IDLE
+`HEAVY-IDLE slot-1 <item> "<label>" (pid <p>): next to no CPU for <m> min; lent to <item> "<label>"; waiting: …` (31/12: a browser that
+only waited held a slot for 89 minutes). The slot is lent to the next job by itself, so nothing is blocked: no need to stop anything.
+Master: one message to the holder's session: what does the job wait for? An upload or a deploy → leave it, next time that part runs
+without `heavy.sh`. It hangs → its session stops it by its own pid. `not lent` with a waiter for longer than a minute: the kept slot or
+the memory check holds the waiter back (`heavy.sh --status`, the waiter's own stderr).
+
 ## §SWEPT
 `SWEPT` comes only for this master's own things: the sweep closed one of its sessions, or a new suspect process sits under one of
 its `--repo` / `--briefs` dirs. Name suspects to Andy in one line (pid, age, folder); never kill a suspect by name.
