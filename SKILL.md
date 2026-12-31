@@ -42,8 +42,8 @@ touch the same files; nothing reaches users without passing the gates.
 - **Never send an outward message** (client chat, customer mail) without Andy's say-so and the profile's send rule (its review is
   done by a session, not by master). New client questions go to the visit list by default.
 - **Commit only through `~/.claude/skills/master/board-commit.sh <repo> -m "<subject>" <path>…`.** It adds only the paths given,
-  puts `Master: ` in front of the subject, pulls with rebase, pushes, retries on a lock or a moved origin and
-  prints one line. A `board-commit FAIL …` line (exit 1) is told to Andy or fixed in the same turn; never `git commit -a`, never
+  prefixes `Master: `, pulls with rebase, pushes, retries, prints one line. `HELD` = commit it after the landing.
+  A `board-commit FAIL …` line (exit 1) is told to Andy or fixed in the same turn; never `git commit -a`, never
   a hand-chained `git add … && git commit …; git push` (its failures hide inside the chain). One exception: role/site.md.
 
 ## Verify with the source (every number, every "matches")
@@ -271,7 +271,7 @@ Details and mechanics: ref/sessions.md (open-session.sh and heavy.sh print a poi
 - **Check the report, don't redo the work — by script.** On a done report run
   `~/.claude/skills/master/done-check.sh <worktree> <item> <hash> --briefs <briefs dir>` (plus `--map <gate map>`) and read its
   last line: every changed file is in the brief's `Files:` line; the newest review's last verdict is ok with nothing but docs after it; the gates
-  receipt is for this exact tree and covers every suite the map asks for; `evidence:` lines exist; the worktree is clean; the
+  receipt holds for this tree and covers every suite the map asks for; `evidence:` lines exist; the worktree is clean; the
   commit is on origin/<main>. `done-check ok` → accept; any `FAIL` → send the lines back and log a bounce. A done file whose numbers carry no `source:` is sent
   back too. The landing session runs `gates.sh verify` on the commit it pushes. Master does NOT re-run suites or review code.
   Two ready items may share one landing and one full run only with no shared file, no shared rule and each reviewed by itself; if

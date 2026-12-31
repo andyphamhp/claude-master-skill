@@ -1323,11 +1323,11 @@ $skill/gates.sh run $pr it5 --map $pb/map.tsv --out $pb --no-heavy > /dev/null
 pv() { out=$($skill/gates.sh verify $pb/it5.gates.json $pr $(git -C $pr rev-parse HEAD) --map ${1:-$pb/map.tsv} --base main 2>&1); rc=$?; }
 # <name> <ok|red> <path> ...: one commit on the gated head that writes these paths
 pt() { git -C $pr checkout -q -B t5 $pg; for f in "${@:3}"; do mkdir -p $pr/${f:h}; echo x >> $pr/$f; done; pc "it5: $1"; pv
-  if [ $2 = ok ]; then check "gates verify after the gates: $1" '[ $rc = 0 ] && [[ $out == *"reports only since the gated head"*"gates verified it5 @"* ]]'
+  if [ $2 = ok ]; then check "gates verify after the gates: $1" '[ $rc = 0 ] && [[ $out == *"no gate reads what changed since the gated head"*"gates verified it5 @"* ]]'
   else check "gates verify after the gates: $1" '[ $rc = 1 ] && [[ $out == *"another tree"* ]]'; fi; }
 pt "done file, review, walk, gates.json and R2-INDEX.tsv pass" ok docs/briefs/it5.walk.md docs/briefs/it5.done.md docs/briefs/it5.run2.review.md docs/briefs/it5.gates.json docs/evidence/R2-INDEX.tsv
 pt "code is red" red docs/briefs/it5.done.md src/a.ts
-pt "another document is red" red docs/briefs/notes.md
+pt "another document no gate reads passes" ok docs/briefs/notes.md
 pt "an evidence file is red (a suite may read it)" red docs/evidence/x/a.dxf
 pt "a report name inside a folder a command reads is red" red docs/prices/x.done.md
 pt "a report a command names is red" red docs/briefs/read.done.md
@@ -2173,6 +2173,7 @@ kill $ns 2>/dev/null; wait $ns 2>/dev/null
 kill $na 2>/dev/null; wait $na 2>/dev/null; wait $nb 2>/dev/null
 check "watch heavy stuck: a rare event with its section in ref/watch.md" 'grep -q "^## §HEAVY-STUCK" $skill/ref/watch.md && grep -q "HEAVY-STUCK.*§\|METRICS|DISK|MEMORY|TIMEOUT|HEAVY-STUCK" $skill/watch.sh'
 rm -rf "${nv:?}" "${nw:?}"
+source $skill/tests/gates-since.zsh   # what changed since the gated head, and board-commit.sh while an item lands
 source $skill/tests/heavy-lend.zsh   # a slot whose job only waits is lent; also alone: zsh tests/heavy-lend.zsh
 # item 5 (30/12, a closed session left nine headless Chrome running 2.5 h): closing lists what still works in its worktree.
 # Stand-ins: perl under a Chrome binary's name, its flags as arguments after the script.

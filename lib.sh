@@ -57,3 +57,53 @@ idle_min() {
 }
 # How long until an idle job's slot is lent (heavy.sh) and master hears of it (watch.sh HEAVY-IDLE), minutes; 0 = never
 lend_min() { REPLY=${MASTER_HEAVY_LEND_MIN:-5}; [[ $REPLY == <-> ]] || REPLY=5; [ $REPLY -gt 0 ]; }
+
+# The gate map, for gates.sh verify and board-commit.sh: which command reads a path.
+# gate_map <map>            → gm_cmds, and per command (same index) gm_globs (one per line) and gm_deps: its third columns together,
+#                             "" when one of its rows has none (the whole tree), "-" when one says never reuse
+# gate_reads <index> <path> does that command read the path? As key_of in gates.sh sees it: a root file (not *.md) and a lockfile are read
+#                             by every command with deps; else a dep that holds the path decides (its "!" exclusions count), and a
+#                             path that no dep holds is read when a glob of the command names it ($gm_loose=1: a kept pass does
+#                             not cover that path, its key is made of the deps).
+gate_map() {
+  local glob command deps i
+  typeset -ga gm_cmds gm_globs gm_deps; gm_cmds=(); gm_globs=(); gm_deps=()
+  while IFS=$'\t' read -r glob command deps || [[ -n $glob ]]; do
+    [[ -z $glob || $glob == \#* || -z $command ]] && continue
+    i=${gm_cmds[(Ie)$command]}
+    if (( ! i )); then gm_cmds+=("$command"); gm_globs+=("$glob"); gm_deps+=("$deps"); continue; fi
+    gm_globs[$i]+=$'\n'$glob
+    if [[ $deps == - || ${gm_deps[$i]} == - ]]; then gm_deps[$i]=-
+    elif [[ -z $deps || -z ${gm_deps[$i]} ]]; then gm_deps[$i]=""
+    else gm_deps[$i]+=" $deps"; fi
+  done < $1
+}
+gate_reads() {
+  local f=$2 d=${gm_deps[$1]} g p x hit=0 held=0 out inc not; gm_loose=0
+  for g in ${(f)gm_globs[$1]}; do
+    [[ $g == '*' && -n $d && $d != - ]] && continue      # every change starts it; what it reads is in its deps
+    g=${g//\*\*\//(*\/|)}; [[ $f == ${~g} ]] && { hit=1; break; }
+  done
+  [[ -z $d || $d == - ]] && return $(( ! hit ))
+  [[ $f != */* && $f != *.md ]] && return 0
+  [[ ${f:t} == (package-lock.json|npm-shrinkwrap.json|pnpm-lock.yaml|yarn.lock|bun.lock|bun.lockb|Podfile.lock|Package.resolved|Cargo.lock|Gemfile.lock|go.sum|poetry.lock|uv.lock|composer.lock|requirements*.txt) ]] && return 0
+  inc=(); not=()
+  for p in ${=d}; do if [[ $p == '!'* ]]; then p=${p#?}; not+=("${p%/}"); else inc+=("${p%/}"); fi; done
+  for p in $inc; do
+    [[ $p == *[\*\?\[]* ]] && return 0                  # not a plain path: gates.sh does not reuse either
+    [[ $f == "$p" || $f == "$p"/* ]] || continue
+    held=1; out=0
+    for x in $not; do [[ $x == "$p"/* && ( $f == "$x" || $f == "$x"/* ) ]] && out=1; done
+    (( out )) || return 0
+  done
+  (( ! held && hit )) && gm_loose=1
+}
+# paths a gate reads, of those given: one "<path><TAB><command>[ (+n more)]" line each. gate_map first.
+gate_readers() {
+  local f i by
+  for f in "$@"; do
+    by=(); for i in {1..$#gm_cmds}; do gate_reads $i "$f" && by+=("${gm_cmds[$i]}"); done
+    (( $#by )) && print -r -- "$f"$'\t'"${by[1]}$( (( $#by > 1 )) && echo " (+$(( $#by - 1 )) more)")"
+  done
+  return 0
+}

@@ -38,7 +38,7 @@
 #   stays red either way. The receipt gets, per command, "log" (relative to <state>/gates-logs), "load_start" / "load_end" (1 minute load; the wait for a heavy slot is
 #   between them) and "failed" (names only: no other output goes into a receipt). A log that cannot be written changes nothing. "map" is
 #   relative to the repo when it lies inside it.
-# verify: the receipt is for the same tree as <hash> (or only reports no command reads changed since), every command passed, and it covers every rule the map gives for
+# verify: the receipt is for the same tree as <hash> (or what changed since is read by no gate, or only by gates that passed on the new content: see since()), every command passed, and it covers every rule the map gives for
 #   <base>...<hash> now. Prints a "reused: …" line per reused pass, then "gates verified <item> @<hash>" or one "FAIL …" line per problem (exit 1).
 # run is called directly, without heavy.sh in front (it stops with exit 2 when it runs under one).
 skill=${0:A:h}
@@ -314,6 +314,16 @@ key_of() {
 
 # the runner's path from the map's "# cloud:" line
 cloud_runner() { sed -n 's/^# cloud:[[:space:]]*//p' $map | head -n 1; }
+# the paths <command>'s row names that $head does not have: key_of gives no key then, so its pass is never kept (31/12: the real
+# ledger row named a folder that had left the repo; every landing paid for it and nothing said so)
+gone_deps() {
+  local p; local -aU gone
+  for p in ${=$(deps_of "$1")}; do
+    [[ $p == '!'* || $p == - || $p == *[\*\?\[]* ]] && continue
+    [ -n "$(git -C $repo ls-tree --full-tree $head -- ${p%/} 2>/dev/null)" ] || gone+=("$p")
+  done
+  print -r -- "${(j:, :)gone}"
+}
 # the runner as committed: its file and the folder of the same name (where it says what it keeps local); fails without one
 runner_hash() {
   local r entry
@@ -569,6 +579,10 @@ if [ $cmd = run ]; then
       echo "gates FAIL $item: node_modules missing; no command was run"; print -r -- "$lacking"; exit 1
     fi
   fi
+  # board-commit.sh asks who is at work: a mark for as long as this process lives
+  running=${MASTER_STATE_DIR:-$skill/state}/gates-running
+  mkdir -p $running && print -r -- "$(git -C $repo rev-parse --path-format=absolute --git-common-dir)"$'\t'"$item"$'\t'"${head:0:8}" > $running/$$
+  trap 'rm -f $running/$$' EXIT
   cloud_start
   later=()
   for c in ${(f)cmds}; do
@@ -597,6 +611,9 @@ if [ $cmd = run ]; then
       for c in "${lost[@]}"; do reusable "$c"; run_one "$c"; done
     fi
   fi
+  for c in ${(f)cmds}; do
+    why=$(gone_deps "$c"); [ -n "$why" ] && echo "runs every time: $c — its map row names $why, which this commit does not have: correct the row"
+  done
   mkdir -p $out
   GATES_REPO=$repo python3 -I - "$out/$item.gates.json" "$item" "$head" "$tree" "$base" "$map" "$rows" <<'EOF' || exit 2
 import json, os, sys, time
@@ -654,47 +671,85 @@ changed=$(git -C $repo -c core.quotePath=false diff --no-renames --name-only $ba
 [ -z "$changed" ] && [ -n "$rbase" ] && git -C $repo rev-parse -q --verify "$rbase^{commit}" >/dev/null && changed=$(git -C $repo -c core.quotePath=false diff --no-renames --name-only $rbase...$hash 2>/dev/null)
 [ -z "$changed" ] && { echo "FAIL no change against $base to verify: pass --base <main before the merge>"; exit 1; }
 nf=$(mktemp); needed "$changed" > $nf; trap 'rm -f $nf' EXIT
-# Reports committed after the gates (29/12): another tree still counts when only report files differ from the gated one AND the
-# map shows that no command reads them: no rule's glob matches, no deps entry holds them, and every command this change
-# needs names its deps (none = the whole tree, "-" = more than the files). Narrow on purpose: tests do read other files under
-# docs/ (evidence fixtures) that a deps column may miss. Prints the paths when that holds, else nothing.
-reports_since() {
-  local from=$1 list f glob command deps d
-  list=$(git -C $repo -c core.quotePath=false diff --no-renames --name-only $from $tree 2>/dev/null) || return
-  for f in ${(f)list}; do
-    [[ $f == docs/*.done.md || $f == docs/*.review*.md || $f == docs/*.walk.md || $f == docs/*.gates.json || $f == docs/evidence/R2-INDEX.tsv ]] || return
-  done
-  while IFS=$'\t' read -r glob command deps || [[ -n $glob ]]; do
-    [[ -z $glob || $glob == \#* || -z $command ]] && continue
-    grep -q -x -F -e "$command" $nf && [[ -z $deps || $deps == - ]] && return
-    for f in ${(f)list}; do
-      [[ $glob != '*' && $f == ${~$(pat $glob)} ]] && return
-      for d in ${=deps}; do d=${d%/}; [[ $f == "$d" || $f == "$d"/* ]] && return; done
-    done
-  done < $map
-  print -r -- ${(j:, :)${(f)list}}
+# What changed since the gated head, 29/12 and 31/12 (reports after the gates; master's board commits on main under a landing item): the
+# receipt for another tree still counts when every changed path is one of these:
+#   - read by gates (gate_reads in lib.sh), and each of those gates has a pass on the NEW content in the pass cache (same key and
+#     age as `run` reuses): what its own run on this commit would answer;
+#   - read by no gate, added or changed (not deleted, not a link), and a document by its name (paper below). Narrow on purpose: tests do
+#     read files a deps column may miss (evidence drawings, documents that must exist).
+# Every command this change needs must name its deps (none = the whole tree, "-" = more than the files).
+# Sets why = the first reason that it does not count, else since_files; passed = the passes it leans on.
+paper() {
+  [[ $1 == *.md || $1 == docs/*.gates.json || $1 == docs/evidence/R2-INDEX.tsv || $1 == docs/review-runner/cost-log.jsonl ]] ||
+    [[ $1 == docs/briefs/*.(patch|txt|log) || ${1:l} == docs/*.(png|jpg|jpeg|webp) ]]
 }
+# has <command> passed on the content of $hash? Asked once per command.
+typeset -A asked; passed=()
+passed_new() {
+  if [ -z "${asked[$1]}" ]; then
+    if reusable "$1"; then asked[$1]=yes; passed+=("$1 — $from @$fhead, $at"); else asked[$1]=no; fi
+  fi
+  [ "${asked[$1]}" = yes ]
+}
+since() {
+  local line st f i j c
+  for c in ${(f)"$(<$nf)"}; do
+    i=${gm_cmds[(Ie)$c]}; [[ -z ${gm_deps[$i]} || ${gm_deps[$i]} == - ]] && { why="$c does not name what it reads"; return; }
+  done
+  # <mode before> <mode after> <hash> <hash> <status>, then the path
+  git -C $repo cat-file -e "$1^{tree}" 2>/dev/null || { why="the gated tree is not in this repo"; return; }
+  for line in ${(f)"$(git -C $repo -c core.quotePath=false diff-tree -r --no-renames $1 $tree)"}; do
+    f=${line#*$'\t'}; st=(${=line%%$'\t'*}); since_files+=("$f"); c=""
+    if [[ $st[5] == A || $st[5] == M ]] && [[ $st[2] == 100* ]]; then
+      for i in {1..$#gm_cmds}; do
+        gate_reads $i "$f" || continue
+        c=${gm_cmds[$i]}
+        (( gm_loose )) && { why="$f starts $c, but the third column of its map row does not hold it: a kept pass says nothing about it"; return; }
+        passed_new "$c" || { why=$(gone_deps "$c"); why="$f is read by: $c (${${why:+its map row names $why, not in this commit: its pass is never kept}:-no pass on the new content yet})"; return; }
+      done
+      [ -n "$c" ] || paper "$f" || { why="$f is in no row of the gate map and is not a document"; return; }
+    elif [[ $st[5] == D && $f == docs/(*.done.md|*.review*.md|*.walk.md|*.gates.json) ]] && [ -z "$(gate_readers "$f")" ]; then :
+    else why="$f was deleted, or is not a plain file"; return; fi
+  done
+}
+source $skill/lib.sh; gate_map $map
 rtree=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("tree",""))' $receipt 2>/dev/null)
-reports=""; [ -n "$rtree" ] && [ "$rtree" != "$tree" ] && reports=$(reports_since $rtree)
-python3 -I - $receipt "$tree" "$hash" $nf "$reports" <<'EOF'
+why="" since_files=() reports=""
+if [ "$rtree" != "$tree" ]; then
+  head=$(git -C $repo rev-parse "$hash^{commit}"); cache=${MASTER_STATE_DIR:-$skill/state}/gates-cache; keep=1; reuse=1; fresh=0; cloud=0
+  if [[ $rtree =~ '^[0-9a-f]{40,64}$' ]]; then since $rtree; else why="the receipt names no tree"; fi
+  if [ -z "$why" ]; then
+    reports="${(j:, :)since_files[1,12]}"; (( $#since_files > 12 )) && reports+=" (+$(( $#since_files - 12 )) more)"
+    [ -n "$reports" ] || why="no difference found"
+    # a gate the receipt lacks: main may have brought its first reason to run
+    ran=$(python3 -I -c 'import json,sys; print("\n".join(c["command"] for c in json.load(open(sys.argv[1]))["commands"]))' $receipt 2>/dev/null)
+    for c in ${(f)"$(<$nf)"}; do (( ${${(f)ran}[(Ie)$c]} )) || passed_new "$c"; done
+  fi
+fi
+python3 -I - $receipt "$tree" "$hash" $nf "$reports" "$why" "${(F)passed}" <<'EOF'
 import json, sys
-receipt, tree, hash_, nf, reports = sys.argv[1:6]
+receipt, tree, hash_, nf, reports, why, passed = sys.argv[1:8]
+passed = dict(p.split(" — ", 1) for p in passed.splitlines())
 r = json.load(open(receipt))
 need = open(nf).read().splitlines()
 bad = []
 if r.get("tree") != tree and not reports:
-    bad.append(f"FAIL receipt is for another tree (head {r.get('head', '?')[:8]}), not {hash_[:8]}: run the gates again on this commit")
+    bad.append(f"FAIL receipt is for another tree (head {r.get('head', '?')[:8]}), not {hash_[:8]}: run the gates again on this commit, what did not change is reused ({why})")
 ran = {c["command"]: c["exit"] for c in r.get("commands", [])}
 for c in ran:
     if ran[c] != 0:
         bad.append(f"FAIL gate failed: {c} exit {ran[c]}")
 for c in need:
-    if c and c not in ran:
+    if c and c not in ran and c not in passed:
         bad.append(f"FAIL gate not run: {c}")
 if bad:
     print("\n".join(bad)); sys.exit(1)
 if reports:
-    print(f"reports only since the gated head {r.get('head', '?')[:8]}: {reports}")
+    head = r.get("head", "?")[:8]
+    print(f"every gate that reads what changed since the gated head {head} passed on it: {reports}" if passed
+          else f"no gate reads what changed since the gated head {head}: {reports}")
+    for c, where in passed.items():
+        print(f"passed on the new content: {c} — {where}")
 for c in r.get("commands", []):
     if c.get("reused"):
         print(f"reused: {c['command']} — {c['reused']}")

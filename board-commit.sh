@@ -6,13 +6,18 @@
 # And master's commits titled "Andy 09/12: …" passed watch.sh's default --skip '^Master', so about 96 watch wakes were master
 # waking itself for its own bookkeeping.
 #
-# usage: board-commit.sh <repo> -m "<subject>" [--no-push] [--prefix P] <path>...
+# usage: board-commit.sh <repo> -m "<subject>" [--no-push] [--now] [--prefix P] <path>...
 #   <path>...   only these paths are added and committed (`git commit --only`): other staged or unstaged changes in the
 #               checkout (a session's, or Andy's) are never swept in. A listed path that was deleted (by rm or git rm) is committed as deleted;
 #               one that is nowhere is skipped and named ("; not found: x" in the result line).
 #   -m          the subject. It always starts with "Master" (the watch's default skip): one that does not gets "Master: " in front.
 #   --prefix P  another fixed prefix instead of "Master: " (a profile whose watch skips another word)
 #   --no-push   commit only (a repo without a remote)
+#   --now       also while an item lands (next lines)
+# While an item of this repo is the named lander (allow.sh land), a changed path that a gate of .claude/master/gate-map.tsv reads is held:
+# "board-commit HELD: …", nothing staged or committed, exit 1. Pushed now, it would make the lander run that gate again (31/12: a
+# third run for a ledger file); so is one in an earlier commit of master's that this push would take along. Files no gate reads always go through. Without a lander, but with a gates run going in this repo, the
+# commit goes through and a second line names the gate that must run again. MASTER_GATE_MAP: another map (tests).
 # Before anything is staged, secret-scan.py reads the ADDED lines of the paths and the subject: a key, token or password →
 # "FAIL secret: <file>:<line> <kind>" (never the value), nothing staged or committed.
 # Steps: add the paths → commit only them → `git pull --rebase --autostash` → push (the autostash puts other changes in the
@@ -28,14 +33,15 @@
 #   board-commit FAIL <step>: <first error line>                                       exit 1
 #   usage: …                                                                           exit 2
 # MASTER_GIT_TRIES (default 5) and MASTER_GIT_WAIT (seconds between tries, default 2) tune the retries (tests).
-usage="usage: board-commit.sh <repo> -m \"<subject>\" [--no-push] [--prefix P] <path>..."
+usage="usage: board-commit.sh <repo> -m \"<subject>\" [--no-push] [--now] [--prefix P] <path>..."
 repo=$1; [ -z "$repo" ] && { echo $usage; exit 2; }
 shift
-msg=""; push=1; prefix="Master: "; paths=()
+msg=""; push=1; now=0; prefix="Master: "; paths=()
 while [ $# -gt 0 ]; do
   case $1 in
     -m) [ $# -ge 2 ] || { echo $usage; exit 2; }; msg=$2; shift 2 ;;
     --no-push) push=0; shift ;;
+    --now) now=1; shift ;;
     --prefix) [ $# -ge 2 ] || { echo $usage; exit 2; }; prefix=$2; shift 2 ;;
     --) shift; paths+=("$@"); break ;;
     -*) echo $usage; exit 2 ;;
@@ -45,6 +51,7 @@ done
 [ -z "$msg" ] || [ ${#paths} -eq 0 ] && { echo $usage; exit 2; }
 [ -d "$repo" ] || { echo "board-commit FAIL repo: no folder $repo"; exit 1; }
 scan=${0:A:h}/secret-scan.py   # before the cd: a relative path to this script would not resolve after it
+state=${MASTER_STATE_DIR:-${0:A:h}/state}; allow=${MASTER_ALLOW_DIR:-$state/allow}; source ${0:A:h}/lib.sh
 cd "$repo" || { echo "board-commit FAIL repo: cannot enter $repo"; exit 1; }
 git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo "board-commit FAIL repo: $repo is not a git checkout"; exit 1; }
 # the watch skips master's commits by their subject; the fixed word goes first
@@ -92,6 +99,32 @@ if [ $rc != 0 ]; then
   [ $rc = 1 ] && echo "  nothing staged or committed; mask the value, or for a false hit add a line to .claude/master/secret-allow.tsv"
   exit 1
 fi
+# does this commit cost a landing item another gates run?
+note=""; map=${MASTER_GATE_MAP:-$(git rev-parse --show-toplevel)/.claude/master/gate-map.tsv}
+if [ $push = 1 ] && [ $now = 0 ] && [ $(( ${#keep} + earlier )) -gt 0 ] && [ -f $map ]; then
+  common=$(git rev-parse --path-format=absolute --git-common-dir); common=${common:A}
+  lander=$(head -1 $allow/lander 2>/dev/null)
+  # the state is shared by all projects: the lander counts when its folder is a worktree of this repo
+  [ -n "$lander" ] && ! git worktree list --porcelain | grep -qxE "worktree .*/${lander//./\\.}" && lander=""
+  busy=""
+  for f in $state/gates-running/<->(N); do
+    [[ "$(ps -o command= -p ${f:t} 2>/dev/null)" == *gates.sh* ]] || continue
+    IFS=$'\t' read -r c item h < $f; [ "${c:A}" = "$common" ] && busy+="${busy:+, }$item @$h"
+  done
+  if [ -n "$lander$busy" ]; then
+    # without a path git would list every change in the checkout, a session's too
+    changed=(${(fu)"$([ ${#keep} -gt 0 ] && { git -c core.quotePath=false diff --name-only --no-renames --no-relative HEAD -- "${keep[@]}"; git -c core.quotePath=false ls-files -o --exclude-standard --full-name -- "${keep[@]}"; }
+      [ $earlier -gt 0 ] && git -c core.quotePath=false diff --name-only --no-renames --no-relative '@{upstream}...HEAD')"})
+    gate_map $map; readers=(${(f)"$(gate_readers "${changed[@]}")"})
+    if [ ${#readers} -gt 0 ]; then
+      which="${readers[1]%%$'\t'*} is read by the gate: ${readers[1]#*$'\t'}"; [ ${#readers} -gt 1 ] && which+=" (and ${#readers[2,-1]} more: ${(j:, :)${(@)readers[2,6]%%$'\t'*}})"
+      if [ -n "$lander" ]; then
+        echo "board-commit HELD: $lander is landing, and $which. Nothing committed: commit it after the landing (allow.sh land --clear), or with --now, then $lander runs that gate again"; exit 1
+      fi
+      note="  gates are running for $busy, and $which: that gate must run again before it lands"
+    fi
+  fi
+fi
 [ ${#add} -gt 0 ] && { g add -A -- "${add[@]}" || fail add; }
 n=0
 if [ ${#keep} -eq 0 ] || git diff --cached --quiet -- "${keep[@]}" 2>/dev/null; then
@@ -122,7 +155,7 @@ for i in {1..$tries}; do
     st=$(git stash list | grep -m1 -i autostash | cut -d: -f1)
     echo "board-commit FAIL autostash: conflict in ${files% } (other uncommitted changes; they are kept in ${st:-a stash}; commit $(git rev-parse --short HEAD) is local, not pushed)"; exit 1
   fi
-  g push -q && { echo "board-commit ok $(git rev-parse --short HEAD) pushed ($what)"; exit 0; }
+  g push -q && { echo "board-commit ok $(git rev-parse --short HEAD) pushed ($what)${note:+$'\n'$note}"; exit 0; }
   # refused because origin moved between our pull and push: pull again
   grep -qE 'rejected|fetch first|non-fast-forward|stale info' $err || fail push
   sleep $wait_s

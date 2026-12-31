@@ -129,7 +129,16 @@ check counts both, the kept slot stays kept, and a job with the xcode lock never
 related tests. Full suites: once, on the exact head that lands; again only when a merge brings code; never on a commit of docs or
 evidence only. Two items share a landing only with no shared file, no shared rule, each reviewed by itself (a red shared run →
 test them apart). `gates.sh` reuses a pass when the command, node version and content are the same (its header says what content
-means; a third column in the gate map turns it on, `-` there = never, `--fresh` = run all). Doubt → it runs.
+means; a third column in the gate map turns it on, `-` there = never, `--fresh` = run all). Doubt → it runs. A row that names a
+path the commit does not have is never reused; the run prints `runs every time: …` (31/12: the ledger row named a folder that was gone).
+**Main moved under a landing item** (31/12: a third run asked for master's own board commits). `gates.sh verify` takes the receipt of
+an earlier head when every path changed since is (a) read by gates that each have a pass on the new content (≤ 7 days, so run
+`gates.sh run` again: only those gates run), or (b) read by no gate, added or changed, and a document by its name: `*.md`,
+`docs/*.gates.json`, `R2-INDEX.tsv`, the review cost log, `docs/briefs/*.(patch|txt|log)`, pictures under docs/. Red: a deleted or
+renamed file, a link, code or a drawing no row names, a needed command that does not name its deps or whose row starts for the path
+(1st column) but does not hold it (3rd). `board-commit.sh` holds a commit (exit 1, nothing staged) while the item in `allow.sh land`
+has a worktree of this repo and a gate reads a changed path, also one of an earlier commit not pushed yet; `--now`
+commits all the same. While only a gates run is going it commits and names the gate that must run again.
 **Red gate → read the log, do not rerun to see why.** `gates.sh run` prints the failing test names and the path of the command's
 log (`state/gates-logs/<item>/`, last 5 MB, 7 days, private); the receipt names it (relative to `state/gates-logs/`), with the load at start and end.
 **Browser walks and replays** belong in the gate map as commands with their own globs: the globs already run them only when a
@@ -213,7 +222,7 @@ On a done report master runs
   `~/.claude/skills/master/done-check.sh <worktree> <item> <hash> --briefs <briefs dir>` (plus `--map <gate map>` when the profile has
   one) and reads its last line. It checks: every changed file is in the brief's `Files:` line; the newest review's last verdict says ok (write it as `VERDICT: ok` or `APPROVED`: only a plain ok counts, optionally with a reason in brackets or a next sentence; an ok with a condition, "not ok", "rejected", "changes needed" (with or without a reason) is a no; an ok inside a quote, comment or code block does not count; an older pass quoted as history is written "(verdict then: not ok)") and
   nothing but docs changed after it (after the `head <hash>` the review names, or else after the review file's time); the gates receipt
-  is for this exact tree (or only reports no command reads changed since: done file, review, walk, gates.json, R2-INDEX.tsv) and covers every suite the map asks for; the done file has `evidence: <path>` lines (or `evidence: none
+  is for this exact tree, or holds for it (what changed since is read by no gate, or its gates passed on it: "Main moved" above) and covers every suite the map asks for; the done file has `evidence: <path>` lines (or `evidence: none
   (<why>)`) whose files exist; the worktree is clean; the done commit is on origin/<main> (it fetches origin first; FAIL when not landed or not pushed). Not scope: commits whose subject names another item (`TICKET-1 other-item:`, or `other-item:` / `other-item review N:` when that item has a brief) and the review cost log (`MASTER_SCOPE_IGNORE`, default `cost-log.jsonl`); the newest review is the highest run number; a bare evidence name after a comma is in the previous path's folder; a file outside `Files:` is named with its closest glob. `done-check ok` → accept; any `FAIL` → send the lines back and log a bounce.
   (01-06/12 schuco: 7 of 8 bounces were items accepted without a re-review or re-run after their last fix; about 11 broken mains came
   from suites not run, or not run on the code that landed.) The landing session runs `gates.sh verify` on the commit it pushes.
