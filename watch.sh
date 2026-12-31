@@ -48,6 +48,7 @@
 #                      minutes after it was opened: it sits dead (a startup question), once per opening
 #   PROMPT <session> <question>                       a session THIS master opened sits on a permission prompt ("Do you want to
 #                      proceed?" …, the folder-trust or held-message dialog): once per prompt (a new one, or the same one after it cleared and came back, wakes again)
+#                      One that says Claude Code will block it by itself wakes only when it still stands after 3 minutes (31/12)
 #                      The line ends "do not press Esc or answer; ask Andy in your own chat" (30/12: an Esc was read as Andy's no)
 #   CHANNEL <n> new: <first line>                     new messages on the project's channel
 #   METRICS <last log line>                           the metrics publish failed (or: METRICS stale …, the log is not written any more)
@@ -204,8 +205,12 @@ screen_prompt() {
   # an idle session (its input box or "? for shortcuts" footer below the menu) only quotes a menu in old output
   # (screen 4.00 writes one byte per character: the input line's "❯ " is "o" + a no-break space; a menu line "N. …" is never an input line)
   print -r -- "$txt" | sed -n "$(( i + 2 )),\$p" | LC_ALL=C grep -vE '[0-9]\. ' | LC_ALL=C grep -qE "$(printf 'for shortcuts|^(o([^[:alnum:]]|$)|> |\342\235\257)')" && return 1
-  # the hash covers the question and the 3 lines above the menu (the command asked about), not what is drawn below
-  printf '%s\t%s\n' "$(print -r -- "$q" | LC_ALL=C sed 's/[^[:print:]]//g' | tr -s ' \t' ' ' | sed 's/^ *//' | cut -c1-120)" "$(print -r -- "$txt" | sed -n "$(( i > 3 ? i - 3 : 1 )),${i}p" | shasum | cut -c1-16)"
+  # the key covers the question and the lines above the menu (the command asked about) without the countdown of a prompt that
+  # blocks itself (Claude Code 2.1.3xx, about two minutes): that one moves and may wrap. Such a prompt's key starts with "self-".
+  local self="" key count='Claude\s+Code\s+will\s+automatically\s+block\s+this\s+request\s+in\s[^,]{1,40},\s+to\s+avoid\s+holding\s+up\s+an\s+unattended\s+session'
+  print -r -- "$txt" | LC_ALL=C perl -0777 -ne "exit(!/$count/)" && self=self-
+  key=$(print -r -- "$txt" | sed -n "1,${i}p" | LC_ALL=C perl -0777 -pe "s/$count//" | LC_ALL=C grep '[^[:space:]]' | tail -4 | LC_ALL=C tr -s ' \t\r' ' ' | shasum | cut -c1-16)
+  printf '%s\t%s\n' "$(print -r -- "$q" | LC_ALL=C sed 's/[^[:print:]]//g' | tr -s ' \t' ' ' | sed 's/^ *//' | cut -c1-120)" "$self$key"
 }
 
 # A session open-session.sh called "opened" that writes no transcript sits dead (30/12: 2 h 14 min at the folder-trust question, the
@@ -361,17 +366,27 @@ check() {
       [ $wid = screen ] || continue
       p=$(screen_prompt $sname)
       if [ -n "$p" ]; then
+        [ -f $st/prompt-$sname.miss ] && [ "$(cut -d' ' -f2 $st/wait-$sname 2>/dev/null)" != "${${p#*$'\t'}#self-}" ] && rm -f $st/wait-$sname   # another one after a break
         rm -f $st/prompt-$sname.miss
         [ -f $st/asked-$sname ] || { date +%s > $st/asked-$sname; perf_event prompt $sname; }   # never the question: it quotes a command
-        [ "$(cat $st/prompt-$sname 2>/dev/null)" = "${p#*$'\t'}" ] || { out+=("PROMPT $sname ${p%$'\t'*} · do not press Esc or answer; ask Andy in your own chat");echo "${p#*$'\t'}" > $st/prompt-$sname; }
+        p=("${p%$'\t'*}" "${p#*$'\t'}")
+        [ "$(cat $st/prompt-$sname 2>/dev/null)" = "${p[2]#self-}" ] && continue   # said already
+        if [[ $p[2] == self-* ]]; then   # it blocks itself: only one that stands, or a row of them without a break, for 3 minutes
+          w=$(cut -d' ' -f1 $st/wait-$sname 2>/dev/null); w=${w:-$(date +%s)}
+          echo "$w ${p[2]#self-}" > $st/wait-$sname
+          [ $(( $(date +%s) - w )) -lt ${MASTER_PROMPT_WAIT_S:-180} ] && continue
+          echo "$(date +%s) ${p[2]#self-}" > $st/wait-$sname   # the next one has its own 3 minutes
+        fi
+        out+=("PROMPT $sname $p[1] · do not press Esc or answer; ask Andy in your own chat"); echo "${p[2]#self-}" > $st/prompt-$sname
       elif [ -f $st/prompt-$sname.miss ]; then   # absent on two checks in a row: cleared (timed to the first of the two)
         [ -f $st/asked-$sname ] && perf_event prompt-cleared $sname "$(( $(cat $st/prompt-$sname.miss) - $(cat $st/asked-$sname) ))s"
-        rm -f $st/prompt-$sname $st/prompt-$sname.miss $st/asked-$sname
+        rm -f $st/prompt-$sname $st/prompt-$sname.miss $st/asked-$sname $st/wait-$sname
       elif [ -f $st/asked-$sname ] || [ -f $st/prompt-$sname ]; then date +%s > $st/prompt-$sname.miss; fi   # one blip (a redraw, a failed hardcopy) is not a clear
     done < $dir/windows.log
   fi
   new=$(echo -n "$new" | sort)
   for f in $st/prompt-*(N); do [[ $'\n'$new$'\n' == *$'\n'${${f:t:s/prompt-/}%.miss}$'\n'* ]] || rm -f $f; done
+  for f in $st/wait-*(N); do [[ $'\n'$new$'\n' == *$'\n'${f:t:s/wait-/}$'\n'* ]] || rm -f $f; done
   for f in $st/asked-*(N); do   # a session that ended while asking
     [[ $'\n'$new$'\n' == *$'\n'${f:t:s/asked-/}$'\n'* ]] || { perf_event prompt-cleared ${f:t:s/asked-/} "$(( $(date +%s) - $(cat $f) ))s ended"; rm -f $f; }
   done

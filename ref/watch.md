@@ -41,7 +41,8 @@ master) never causes `ALREADY`, and a watch whose master died (no claude process
 `PROMPT <session> <question>` (10/12: a session's subagent sat 1 h on "Do you want to proceed?" while master said "đang làm"): a
 screen session this master opened sits on a Claude Code permission prompt (the watch takes a `screen -X hardcopy` of each live
 screen session every check and looks in its bottom 12 lines; once per prompt, again only for a new one or the same one after it
-cleared). On `PROMPT` master reads the screen the same turn (`screen -X hardcopy`), do not press Esc or answer (30/12: master
+cleared). One that says "Claude Code will automatically block this request in …" ends by itself: it wakes master only when it still
+stands after 3 minutes (31/12); the folder-trust and held-message dialogs and a prompt without that line wake at once. On `PROMPT` master reads the screen the same turn (`screen -X hardcopy`), do not press Esc or answer (30/12: master
 pressed Esc on one, the session took it as Andy's no and stood still five hours), and asks Andy in its own chat in that same turn,
 never "đang làm": what to do with his yes is ref/sessions.md §andy-word. master-settings.json refuses a `screen -X stuff` of Esc,
 Enter, `y` or a digit. The watch never answers a prompt itself.

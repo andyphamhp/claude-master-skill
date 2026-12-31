@@ -1711,6 +1711,29 @@ printf '  Deny\n  Deliver\n\no\240\n  ? for shortcuts\n' > $tmp/screen-fixture
 rm -f $tmp/watch-prompt-mA/prompt-*; out=$($w prompt-mA --once); check "watch prompt: a quoted Deny/Deliver above an idle input box → no PROMPT" '[ -z "$out" ]'
 printf 'Do you trust the files in this folder?\n\n\xe2\x9d\xaf 1. Yes, I trust this folder\n  2. No, exit\n' > $tmp/screen-fixture
 rm -f $tmp/watch-prompt-mA/prompt-*; out=$($w prompt-mA --once); check "watch prompt: the numbered folder-trust dialog → PROMPT" '[ "$out" = "PROMPT $np folder-trust dialog (Yes, I trust this folder / No, exit)$na" ]'
+# 31/12: a prompt that says it blocks itself wakes only when it still stands after 3 minutes
+sfix() { printf '%s\n\nDo you want to proceed?\n\xe2\x9d\xaf 1. Yes\n  2. No\n\nClaude Code will automatically block this\nrequest in %s, to avoid holding up an unattended session\n' $1 $2 > $tmp/screen-fixture; }
+blank() { printf 'all done\n' > $tmp/screen-fixture; $w prompt-mA --once >/dev/null; $w prompt-mA --once >/dev/null; }
+older() { awk -v s=$1 '{$1 -= s; print}' $tmp/watch-prompt-mA/wait-$np > $tmp/wait-new && mv $tmp/wait-new $tmp/watch-prompt-mA/wait-$np; }
+blank; sfix "ls x" "2 minutes"; out=$($w prompt-mA --once); check "watch prompt: one that blocks itself → silent at first" '[ -z "$out" ]'
+older 170; sfix "ls x" "40 seconds"; out=$($w prompt-mA --once); check "watch prompt: one that blocks itself, under 3 minutes, its countdown moved → silent" '[ -z "$out" ]'
+older 20; sfix "ls x" "5 seconds"; out=$($w prompt-mA --once); check "watch prompt: the same one still there after 3 minutes → PROMPT" '[ "$out" = "PROMPT $np Do you want to proceed?$na" ]'
+out=$($w prompt-mA --once); check "watch prompt: … once" '[ -z "$out" ]'
+sfix "ls other" "2 minutes"; out=$($w prompt-mA --once); check "watch prompt: another one that blocks itself starts its own 3 minutes" '[ -z "$out" ]'
+older 190; blank; sfix "ls other" "2 minutes"; out=$($w prompt-mA --once); check "watch prompt: one that cleared and came back starts again" '[ -z "$out" ]'
+pfix; out=$($w prompt-mA --once); check "watch prompt: one without that line wakes at once" '[ "$out" = "PROMPT $np Do you want to proceed?$na" ]'
+printf 'Claude Code will automatically block this request in 2 minutes\nDo you trust the files in this folder?\n\n\xe2\x9d\xaf 1. Yes, I trust this folder\n  2. No, exit\n' > $tmp/screen-fixture
+out=$($w prompt-mA --once); check "watch prompt: a trust question wakes at once, whatever stands above it" '[ "$out" = "PROMPT $np folder-trust dialog (Yes, I trust this folder / No, exit)$na" ]'
+# a review found (31/12): the countdown above the command, a row of such prompts, the words quoted by a command, a line that goes away
+cfix() { printf 'Claude Code will automatically block this\nrequest in %s, to avoid holding up an unattended session\n\n%s\n\nDo you want to proceed?\n\xe2\x9d\xaf 1. Yes\n  2. No\n' $2 $1 > $tmp/screen-fixture; }
+blank; cfix "ls x" "2 minutes"; out=$($w prompt-mA --once); older 170; cfix "ls x" "40 seconds"; out+=$($w prompt-mA --once); check "watch prompt: the countdown above the command, under 3 minutes → silent" '[ -z "$out" ]'
+older 20; cfix "ls x" "5 seconds"; out=$($w prompt-mA --once); cfix "ls y" "2 minutes"; o2=$($w prompt-mA --once); older 190; o3=$($w prompt-mA --once); check "watch prompt: … after 3 minutes → PROMPT; another command there is another prompt with its own 3 minutes" '[[ $out == "PROMPT $np "* && -z "$o2" && $o3 == "PROMPT $np "* ]]'
+blank; sfix "ls a" "2 minutes"; out=$($w prompt-mA --once); older 100; sfix "ls b" "2 minutes"; out+=$($w prompt-mA --once); older 90; sfix "ls c" "2 minutes"; o2=$($w prompt-mA --once); check "watch prompt: a row of prompts that block themselves, without a break for 3 minutes → PROMPT" '[ -z "$out" ] && [[ $o2 == "PROMPT $np "* ]]'
+# a second review found (31/12): one check without a prompt between two of them is a break in the row
+blank; sfix "ls a" "2 minutes"; out=$($w prompt-mA --once); older 100; printf 'working\n' > $tmp/screen-fixture; out+=$($w prompt-mA --once); older 85; sfix "ls b" "2 minutes"; out+=$($w prompt-mA --once); older 170; out+=$($w prompt-mA --once); older 20; o2=$($w prompt-mA --once); check "watch prompt: a row with a break in it starts its 3 minutes anew" '[ -z "$out" ] && [[ $o2 == "PROMPT $np "* ]]'
+blank; sfix "ls a" "2 minutes"; out=$($w prompt-mA --once); older 100; printf 'redraw\n' > $tmp/screen-fixture; out+=$($w prompt-mA --once); older 85; sfix "ls a" "10 seconds"; o2=$($w prompt-mA --once); check "watch prompt: … one missed look at the same prompt does not" '[ -z "$out" ] && [[ $o2 == "PROMPT $np "* ]]'
+blank; printf 'grep "automatically block this request in 2 minutes" x\n\nDo you want to proceed?\n\xe2\x9d\xaf 1. Yes\n  2. No\n' > $tmp/screen-fixture; out=$($w prompt-mA --once); check "watch prompt: a command that only quotes the words wakes at once" '[[ $out == "PROMPT $np "* ]]'
+blank; sfix "ls z" "2 minutes"; $w prompt-mA --once >/dev/null; older 190; out=$($w prompt-mA --once); printf 'ls z\n\nDo you want to proceed?\n\xe2\x9d\xaf 1. Yes\n  2. No\n' > $tmp/screen-fixture; o2=$($w prompt-mA --once); check "watch prompt: its countdown line goes away after the report → not said again" '[[ $out == "PROMPT $np "* && -z "$o2" ]]'
 export MASTER_SCREEN=$tmp/no-ui; kill $(ps -axo pid=,command= | awk -v n="claude -n $np" 'index($0,n) && !/awk/ {print $1}') 2>/dev/null
 : > $tmp/windows.log; rm -f $tmp/session-masters.log $tmp/screen-fixture; rm -rf $tmp/watch-prompt-m*
 
