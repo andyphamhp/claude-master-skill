@@ -2260,6 +2260,7 @@ kill $na 2>/dev/null; wait $na 2>/dev/null; wait $nb 2>/dev/null
 check "watch heavy stuck: a rare event with its section in ref/watch.md" 'grep -q "^## §HEAVY-STUCK" $skill/ref/watch.md && grep -q "HEAVY-STUCK.*§\|METRICS|DISK|MEMORY|TIMEOUT|HEAVY-STUCK" $skill/watch.sh'
 rm -rf "${nv:?}" "${nw:?}"
 source $skill/tests/gates-since.zsh   # what changed since the gated head, and board-commit.sh while an item lands
+source $skill/tests/second-machine.zsh   # gates.sh takes a verdict of the second machine; also alone: zsh tests/second-machine.zsh
 source $skill/tests/review-cover.zsh   # done-check.sh reads all reviews of an item together
 source $skill/tests/heavy-lend.zsh   # a slot whose job only waits is lent; also alone: zsh tests/heavy-lend.zsh
 # item 5 (30/12, a closed session left nine headless Chrome running 2.5 h): closing lists what still works in its worktree.

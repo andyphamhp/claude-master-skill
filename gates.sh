@@ -5,7 +5,7 @@
 # not run the iOS suite", a done file that "claimed exit 0", 1456 green from a stale DerivedData). The list of required suites was
 # prose in the profile; master only read the done file.
 #
-# usage: gates.sh run <repo> <item> --map <file> [--base B] [--out DIR] [--no-heavy] [--no-cloud] [--fresh]
+# usage: gates.sh run <repo> <item> --map <file> [--base B] [--out DIR] [--no-heavy] [--no-cloud] [--no-second-machine] [--fresh]
 #        gates.sh verify <receipt> <repo> <hash> --map <file> [--base B]
 # The gate map (path in the profile, "Gate map: <file>"): one rule per line, "<glob><TAB><command>"; "#" starts a comment. A glob
 # matches a changed path (zsh pattern, "*" crosses "/"); "*" alone = every change. Commands run from the repo root.
@@ -17,6 +17,15 @@
 #   marks such a command with "cloud": "<run>". A green verdict is kept for reuse (below) as a record of its own, marked
 #   "reused from cloud run <run>": the cloud is not this machine, so it is taken only while the map still has a runner, the
 #   runner (its file and the folder of the same name) is unchanged, and without --no-cloud. A red one, here or there, drops both.
+# Second machine (31/12): a map line "# second-machine: <runner>" does the same with a runner that takes the answer of another Mac
+#   (same contract). It is never the cloud: its own switch (--no-second-machine), its own receipt field ("second_machine"), its own
+#   kept record and its own events, and a "# cloud:" line does not take its passes, nor it the cloud's. A map may have one of the
+#   two lines, once; more is an error (exit 2).
+#   A command that was red, here or there, leaves a mark for its content (<key>.red, also with --fresh and for a row that is never
+#   reused): until it passes on this Mac no green verdict of the second machine counts for it, so a second run cannot turn it green.
+#   A red answer that came and that no run judged yet counts too (open_reds: asked before anything is reused, and once more when the
+#   runner ended, before its green verdicts and its kept passes count). No mark can be written, or the runner cannot say which
+#   answers are red = nothing of the second machine counts in this run.
 # Reuse (25/12: 393 test runs in 24 h, many on content that had already passed): a pass on this machine is reused when it is the
 #   same command, the same node version and the same content, at most 7 days old. Content = the deps' tree hashes + every
 #   top-level file except *.md + every lockfile; a row without deps = the whole tree; "-" = never reuse (use it when the result
@@ -42,11 +51,11 @@
 #   <base>...<hash> now. Prints a "reused: …" line per reused pass, then "gates verified <item> @<hash>" or one "FAIL …" line per problem (exit 1).
 # run is called directly, without heavy.sh in front (it stops with exit 2 when it runs under one).
 skill=${0:A:h}
-usage="usage: gates.sh run <repo> <item> --map <file> [--base B] [--out DIR] [--no-heavy] [--no-cloud] [--fresh] | gates.sh verify <receipt> <repo> <hash> --map <file> [--base B]"
+usage="usage: gates.sh run <repo> <item> --map <file> [--base B] [--out DIR] [--no-heavy] [--no-cloud] [--no-second-machine] [--fresh] | gates.sh verify <receipt> <repo> <hash> --map <file> [--base B]"
 args=("$@")
 cmd=$1; shift 2>/dev/null
 case $cmd in run|verify) ;; *) echo $usage; exit 2 ;; esac
-pos=(); map=""; base=""; out=""; heavy=1; fresh=0; cloud=1
+pos=(); map=""; base=""; out=""; heavy=1; fresh=0; cloud=1; second=1
 while [ $# -gt 0 ]; do
   case $1 in
     --map) map=${2:A}; shift 2 ;;
@@ -55,6 +64,7 @@ while [ $# -gt 0 ]; do
     --no-heavy) heavy=0; shift ;;
     --fresh) fresh=1; shift ;;
     --no-cloud) cloud=0; shift ;;
+    --no-second-machine) second=0; shift ;;
     -*) echo $usage; exit 2 ;;
     *) pos+=($1); shift ;;
   esac
@@ -66,6 +76,15 @@ if [ $cmd = run ] && (( heavy )) && [ -n "$hp" ] && [ "$(cat $hs/pid 2>/dev/null
   echo "gates: not under heavy.sh, it takes its own slot per command: run without heavy.sh → $skill/gates.sh ${(j: :)${(q-)args[@]}}"; exit 2
 fi
 [ -f "$map" ] || { echo "no gate map ${map:-(--map missing)}"; exit 2; }
+# where the map's runner is: mark = its line in the map and the end of its kept records, place / there = its name in the output,
+# away = may commands go there. One runner a map: with two, which verdict stands would depend on the order of the lines.
+[ $(grep -cE '^# (cloud|second-machine):' $map) -le 1 ] || ! grep -q '^# second-machine:' $map || { echo "gate map $map names more than one runner (# cloud: / # second-machine:): keep one line"; exit 2; }
+if grep -q '^# second-machine:' $map; then mark=second-machine; place="second machine"; there="on the second machine"; away=$second
+else mark=cloud; place=cloud; there="in the cloud"; away=$cloud; fi
+# one known runner for the second machine: the line can never be pointed at the cloud's (30/12: the cloud is off, by Andy)
+if [ $mark = second-machine ] && ! grep -qE '^# second-machine:[[:space:]]*tools/site-suites\.sh[[:space:]]*$' $map; then
+  echo "gate map $map: the runner of # second-machine: is tools/site-suites.sh and no other"; exit 2
+fi
 # the base must exist (08/12 review: a repo whose branch is master, with base main, gave an empty change list and "gates ok")
 base_of() {
   if [ -n "$base" ]; then git -C $1 rev-parse -q --verify "$base^{commit}" >/dev/null || { echo "FAIL base $base does not exist in $1"; exit 2; }
@@ -313,8 +332,11 @@ key_of() {
   print -r -- "v1"$'\n'"$gd"$'\n'"$command"$'\n'"$nv"$'\n'"$src" | shasum -a 256 | cut -c1-64
 }
 
-# the runner's path from the map's "# cloud:" line
-cloud_runner() { sed -n 's/^# cloud:[[:space:]]*//p' $map | head -n 1; }
+# the runner's path from the map's "# cloud:" or "# second-machine:" line
+cloud_runner() {
+  [ $mark = second-machine ] && { echo tools/site-suites.sh; return; }   # the one value that passed the check above
+  sed -n "s/^# $mark:[[:space:]]*//p" $map | head -n 1
+}
 # the paths <command>'s row names that $head does not have: key_of gives no key then, so its pass is never kept (31/12: the real
 # ledger row named a folder that had left the repo; every landing paid for it and nothing said so)
 gone_deps() {
@@ -325,33 +347,67 @@ gone_deps() {
   done
   print -r -- "${(j:, :)gone}"
 }
-# the runner as committed: its file and the folder of the same name (where it says what it keeps local); fails without one
+# the runner as committed: its file and the folder of the same name (where it says what it keeps local); fails without one. The second
+# machine's runner takes its time rule from the cloud runner's folder: that one counts too
 runner_hash() {
-  local r entry
+  local r entry also=
   r=$(cloud_runner)
   [[ -n $r && $r != /* && $r != *..* ]] || return 1
   entry=$(git -C $repo ls-tree --full-tree $head -- $r 2>/dev/null)
   [ -n "$entry" ] || return 1
-  print -r -- "$entry"$'\n'"$(git -C $repo ls-tree --full-tree $head -- ${r:r} 2>/dev/null)" | shasum -a 256 | cut -c1-64
+  [ $mark = second-machine ] && also=$'\n'$(git -C $repo ls-tree --full-tree $head -- tools/cloud-tests 2>/dev/null)
+  print -r -- "$entry"$'\n'"$(git -C $repo ls-tree --full-tree $head -- ${r:r} 2>/dev/null)$also" | shasum -a 256 | cut -c1-64
 }
 young() { [[ $when == <-> ]] && (( $(date +%s) - when >= 0 && $(date +%s) - when <= 7 * 86400 )); }
 # is <command>'s pass in the cache? Sets key, and when / at / from / fhead / secs of that pass; crun = its cloud run, "" = made
-# here. A pass made in the cloud is its own record ($key.cloud): taken only when the cloud is on and the runner is unchanged.
+# here. A pass made in the cloud or on the second machine is its own record ($key.$mark): taken only when that place is on and the
+# runner is unchanged.
 reusable() {
   # key also when nothing may be kept: a red result must still find the earlier pass to drop it
   crun=""; key=$(key_of "$1" "$(deps_of "$1")") || key=""
+  redf=$cache/${key:-$(print -r -- "$tree"$'\n'"$1" | shasum -a 256 | cut -c1-64)}.red
   (( keep && reuse && ! fresh )) && [ -n "$key" ] || return 1
   if [ -f $cache/$key ]; then
     IFS=$'\t' read -r when at from fhead secs < $cache/$key
     young && return 0
   fi
-  (( cloud )) && [ -f $cache/$key.cloud ] || return 1
+  (( away )) && [ -f $cache/$key.$mark ] && ! was_red || return 1
   local made
-  IFS=$'\t' read -r when at from fhead secs crun made < $cache/$key.cloud
+  IFS=$'\t' read -r when at from fhead secs crun made < $cache/$key.$mark
   young && [ -n "$crun" ] && [ "$made" = "$(runner_hash)" ]
 }
-# <command> failed, here or in the cloud: both of its earlier passes go
-forget_pass() { [ -n "$key" ] && rm -f $cache/$key $cache/$key.cloud; }
+# only a pass on this Mac counts for the command that reusable looked at last: it was red and has not passed here since
+was_red() { [ $mark = second-machine ] && [ -f $redf ]; }
+# <command> failed, here or elsewhere: all of its earlier passes go
+forget_pass() { { print -n > $redf; } 2>/dev/null; [ -n "$key" ] && rm -f $cache/$key $cache/$key.cloud $cache/$key.second-machine; }
+# the second machine's red answers that no run judged yet, before anything is reused: a pass of it that was kept for the same content
+# goes. One for this commit is judged by the runner in this run; one for another commit with the same content is not, so it leaves the mark.
+# "open_reds late", when the runner has ended: each of them leaves the mark.
+open_reds() {
+  [ $mark = second-machine ] && (( away )) || return 0
+  local runner=$(cloud_runner) said="" why="" line late=${1:-}
+  if [ ! -x $repo/$runner ]; then why="runner $runner is not an executable file in the repo"
+  elif ! { : > $cache/.can-write.$$ && rm -f $cache/.can-write.$$; } 2>/dev/null; then why="no mark can be written in $cache"
+  elif ! said=$(cd $repo && timeout -k 5 ${MASTER_CLOUD_COVERS_WAIT:-60} ./$runner --reds 2>/dev/null); then why="$runner --reds gave no list"; fi
+  for line in ${(f)said}; do
+    [[ $line =~ $'^([0-9a-f]{40}|[0-9a-f]{64})\t[^\t\r]+$' ]] || why="$runner --reds gave a line that is no <commit><TAB><command>"
+    [ -z "$why" ] && (( ${${(f)cmds}[(Ie)${line#*$'\t'}]} )) && ! git -C $repo rev-parse -q --verify "${line%%$'\t'*}^{tree}" >/dev/null 2>&1 &&
+      why="a red answer for ${line%%$'\t'*}, a commit not in this repo, cannot be compared"
+  done
+  if [ -n "$why" ]; then away=0; echo "$place: $why: all commands run here"; return 0; fi
+  for line in ${(f)said}; do
+    (( ${${(f)cmds}[(Ie)${line#*$'\t'}]} )) && open_red "${line%%$'\t'*}" "${line#*$'\t'}"
+  done
+  return 0
+}
+# an open red counts whatever the options and the older passes are: only a pass made here that this run takes answers it
+open_red() {   # <commit> <command>; head and tree are that commit's for reusable, which sets key and redf
+  local now=$head head=$1 tree
+  tree=$(git -C $repo rev-parse "$head^{tree}")
+  reusable "$2" && [ -z "$crun$late" ] && { rm -f $cache/$key.second-machine; return 0; }
+  [ -n "$key" ] && rm -f $cache/$key.second-machine
+  [ $head = $now ] && [ -z "$late" ] || print -n > $redf
+}
 # keep_pass <file name> <field>…: one record, written whole or not at all
 keep_pass() {
   local file=$1; shift
@@ -416,6 +472,7 @@ run_one() {
   t0=$(date +%s); l0=$(load1)
   if [ $heavy = 1 ]; then (cd $repo && MASTER_ITEM=$item $skill/heavy.sh zsh -c "$c") >${log:-/dev/null} 2>&1; else (cd $repo && zsh -c "$c") >${log:-/dev/null} 2>&1; fi
   rc=$?
+  [ $rc -eq 0 ] || forget_pass   # at once: whoever stops this process while the red tests run again must not lose the red
   secs=$(( $(date +%s) - t0 )); l1=$(load1)
   if [ -n "$log" ] && [ $(wc -c < $log) -gt 5242880 ]; then
     { (umask 077; tail -c 5242880 $log > $log.tail) && mv -f $log.tail $log; } 2>/dev/null || rm -f $log.tail
@@ -432,15 +489,19 @@ run_one() {
   check_tree
   if [ $rc -ne 0 ]; then
     rc_all=1; [ -z "$failed" ] && failed="$c exit $rc"
-    forget_pass
-  elif (( keep )) && [ -n "$key" ]; then
-    keep_pass $key $(date +%s) "$(date '+%F %H:%M')" $item ${head:0:8} $secs
+  elif (( keep )); then
+    rm -f $redf
+    [ -n "$key" ] && keep_pass $key $(date +%s) "$(date '+%F %H:%M')" $item ${head:0:8} $secs
   fi
 }
-# A map line "# cloud: <runner>" (a path in the repo) lets commands run elsewhere. The runner:
+# A map line "# cloud: <runner>" or "# second-machine: <runner>" (a path in the repo) lets commands run elsewhere. The runner:
 #   <runner> --open                                           prints how many sessions of its ENDED runs are still open there.
 #                                                             A runner closes (deletes) what it opened, also after a failed
 #                                                             run (30/12: 105 stayed in Andy's sidebar). Not "0" = no new ones
+#   <runner> --reds                                           second machine only: <commit><TAB><command> of each red answer
+#                                                             that no run judged yet
+#   <runner> --judged <commit> <command>                      second machine only: the mark for this red command is written, its
+#                                                             red answers are closed
 #   <runner> --covers <file of commands>                      prints those of them it would run (nothing = not worth it)
 #   <runner> <head> --commands <file> --out <result.json>     writes {"run", "tree", "commands": [{"command", "exit",
 #                                                             "seconds", "failed": [names]}]}: only full verdicts
@@ -454,14 +515,14 @@ run_one() {
 #   the answer, counted from when the local commands are done.
 cloud_start() {
   covered=(); cpid=""; cloud_note=""
-  (( cloud )) || return 0
+  (( away )) || return 0
   local runner c left todo=()
   runner=$(cloud_runner)
   [ -n "$runner" ] || return 0
   if [[ $runner == /* || $runner == *..* || ! -x $repo/$runner ]]; then
-    cloud_note="cloud runner $runner is not an executable file in the repo: all commands run here"; echo $cloud_note; return 0
+    cloud_note="$place runner $runner is not an executable file in the repo: all commands run here"; echo $cloud_note; return 0
   fi
-  for c in ${(f)cmds}; do reusable "$c" || todo+=("$c"); done
+  for c in ${(f)cmds}; do reusable "$c" || was_red || todo+=("$c"); done
   (( ${#todo} )) || return 0
   print -rl -- "${todo[@]}" > $tmpd/needed
   for c in ${(f)"$(cd $repo && timeout -k 5 ${MASTER_CLOUD_COVERS_WAIT:-60} ./$runner --covers $tmpd/needed 2>$tmpd/cloud.out)"}; do
@@ -471,7 +532,7 @@ cloud_start() {
   left=$(cd $repo && timeout -k 5 ${MASTER_CLOUD_COVERS_WAIT:-60} ./$runner --open 2>/dev/null) || left=""
   if [ "$left" != 0 ]; then
     covered=(); [[ $left == <-> ]] && left="$left session(s) of ended runs still open" || left="it does not say what it left open"
-    cloud_note="cloud runner $runner --open: $left: all commands run here"; echo $cloud_note; return 0
+    cloud_note="$place runner $runner --open: $left: all commands run here"; echo $cloud_note; return 0
   fi
   print -rl -- "${covered[@]}" > $tmpd/covered
   # no trap here: zsh would hold it until the command in front ends. The runner watches this pid and ends itself.
@@ -484,7 +545,7 @@ cloud_wait() {
   : > $tmpd/turn
   while kill -0 $cpid 2>/dev/null; do
     if (( $(date +%s) >= end )); then
-      echo "cloud runner gave no answer in ${MASTER_CLOUD_WAIT:-1800}s: stopped" | tee -a $tmpd/cloud.out
+      echo "$place runner gave no answer in ${MASTER_CLOUD_WAIT:-1800}s: stopped" | tee -a $tmpd/cloud.out
       kill $cpid 2>/dev/null
       while kill -0 $cpid 2>/dev/null && (( n++ < 175 )); do sleep 0.2; done
       kill -9 $cpid 2>/dev/null
@@ -509,12 +570,13 @@ for s in r.get("sessions", []):
           + f" week={word(r.get('week', 'unknown'))}")
 PY
   )"}; do
-    perf_event cloud-session "${line%%$'\t'*}" "${line#*$'\t'} project=$project item=$item commit=${head:0:8}"
+    perf_event $mark-session "${line%%$'\t'*}" "${line#*$'\t'} project=$project item=$item commit=${head:0:8}"
   done
 }
 # the row of one command from the runner's result; fails when the result holds no verdict for it on this tree
 cloud_row() {
   local c=$1 got run
+  reusable "$c"
   names=$tmpd/$(( n_cmd + 1 ))
   got=$(python3 -I - $tmpd/cloud.json $tree "$c" $names 2>/dev/null <<'PY'
 import json, sys
@@ -533,23 +595,36 @@ print(rows[0]["exit"], int(rows[0].get("seconds", 0)), run, int(result.get("wall
 PY
   ) || return 1
   read -r rc secs run wall <<< "$got"
+  if [ $rc -eq 0 ] && was_red; then echo "red here or there meanwhile, only a pass here counts" >> $tmpd/cloud.out; return 1; fi
+  if [ $rc -eq 0 ] && (( ! away )); then echo "red answers unknown, only a pass here counts" >> $tmpd/cloud.out; return 1; fi
   (( n_cmd += 1 )); [ -f $names ] || names=""
   printf '%s\t%s\t\t%s\t\t\t\t%s\t%s\n' $rc $secs $run "$names" "$c" >> $rows
-  d=$(perf_describe "$c"); perf_event gate-cloud "${d#*$'\t'}" "${secs}s exit $rc project=$project item=$item kind=${d%%$'\t'*} run=$run wall=$wall commit=${head:0:8}"
+  d=$(perf_describe "$c"); perf_event gate-$mark "${d#*$'\t'}" "${secs}s exit $rc project=$project item=$item kind=${d%%$'\t'*} run=$run wall=$wall commit=${head:0:8}"
   if [ $rc -ne 0 ]; then
     rc_all=1; [ -z "$failed" ] && failed="$c exit $rc"
-    report+=$'\n'"  red (cloud run $run): $c"
+    report+=$'\n'"  red ($place run $run): $c"
     [ -n "$names" ] && report+=$'\n'"$(head -n 20 $names | sed 's/^/    /')"
     reusable "$c"; forget_pass
-  elif [ -z "$names" ] && [ "$run" != "?" ]; then
+    [ $mark = second-machine ] && [ -f $redf ] &&   # the mark first; not closed = it is judged again, never lost
+      (cd $repo && timeout -k 5 ${MASTER_CLOUD_COVERS_WAIT:-60} ./$(cloud_runner) --judged $head "$c") >/dev/null 2>&1
+  else [ $mark = second-machine ] && taken+=("$c"); fi
+  if [ $rc -eq 0 ] && [ -z "$names" ] && [ "$run" != "?" ]; then
     # reusable reads an older record into the same names: keep this verdict's seconds first
     local took=$secs made
     check_tree
     reusable "$c"
     (( keep )) && [ -n "$key" ] && made=$(runner_hash) &&
-      keep_pass $key.cloud $(date +%s) "$(date '+%F %H:%M')" $item ${head:0:8} $took $run $made
+      keep_pass $key.$mark $(date +%s) "$(date '+%F %H:%M')" $item ${head:0:8} $took $run $made
   fi
   return 0
+}
+
+# the row of a command whose pass is reused; reusable "$1" just said yes
+reused_row() {
+  if [ -n "$crun" ]; then source_of="$place run $crun, $from @$fhead"; else source_of="$from @$fhead"; fi
+  printf '0\t0\treused from %s, %s\t\t\t\t\t\t%s\n' "$source_of" "$at" "$1" >> $rows
+  (( reused_n += 1 ))
+  d=$(perf_describe "$1"); perf_event gate-reused "${d#*$'\t'}" "${secs}s project=$project item=$item kind=${d%%$'\t'*}"
 }
 
 if [ $cmd = run ]; then
@@ -570,7 +645,8 @@ if [ $cmd = run ]; then
   keep=1; git -C $repo ls-files -v 2>/dev/null | grep -q '^[a-zS]' && keep=0
   logroot=${MASTER_STATE_DIR:-$skill/state}/gates-logs
   rm -f $logroot/*/*.log(N.mh+168) 2>/dev/null; rmdir $logroot/*(N/) 2>/dev/null
-  rows=$(mktemp); rc_all=0; failed=""; reused_n=0; report=""; tmpd=$(mktemp -d); n_cmd=0; lost=()
+  rows=$(mktemp); rc_all=0; failed=""; reused_n=0; report=""; tmpd=$(mktemp -d); n_cmd=0; lost=(); taken=()
+  open_reds
   # preflight: a suite that cannot run for want of node_modules stops the whole run now, not after the suites before it
   for c in ${(f)cmds}; do reusable "$c" || printf '%s\t%s\n' "$c" "$(deps_of "$c")" >> $tmpd/todo; done
   if [ -f $tmpd/todo ]; then
@@ -585,46 +661,61 @@ if [ $cmd = run ]; then
   mkdir -p $running && print -r -- "$(git -C $repo rev-parse --path-format=absolute --git-common-dir)"$'\t'"$item"$'\t'"${head:0:8}" > $running/$$
   trap 'rm -f $running/$$' EXIT
   cloud_start
-  later=()
+  later=(); kept=()
   for c in ${(f)cmds}; do
     # first: a command handed to the runner is waited for, also when its pass can be reused by now
     if (( ${covered[(Ie)$c]} )); then later+=("$c"); continue; fi
     if reusable "$c"; then
-      if [ -n "$crun" ]; then source_of="cloud run $crun, $from @$fhead"; else source_of="$from @$fhead"; fi
-      printf '0\t0\treused from %s, %s\t\t\t\t\t\t%s\n' "$source_of" "$at" "$c" >> $rows
-      (( reused_n += 1 ))
-      d=$(perf_describe "$c"); perf_event gate-reused "${d#*$'\t'}" "${secs}s project=$project item=$item kind=${d%%$'\t'*}"
+      # a pass of the second machine counts at the end: a red answer may come while the rest runs
+      if [ -n "$crun" ] && [ $mark = second-machine ]; then kept+=("$c"); else reused_row "$c"; fi
       continue
     fi
     run_one "$c"
   done
   # the runner was at work while the commands above ran here; what it has no verdict for runs here too
+  (( ${#later} )) && cloud_wait
+  (( ${#later} + ${#kept} )) && open_reds late
+  for c in "${kept[@]}"; do
+    if reusable "$c"; then [ -z "$crun" ] || taken+=("$c"); reused_row "$c"; else run_one "$c"; fi
+  done
   if (( ${#later} )); then
-    cloud_wait
     cloud_log
     lost=()
     for c in "${later[@]}"; do cloud_row "$c" || lost+=("$c"); done
     if (( ${#lost} )); then
       why=$(grep -v '^[[:space:]]*$' $tmpd/cloud.out 2>/dev/null | tail -n 1)
-      cloud_note="cloud gave no answer for ${#lost} command(s) (${why[1,160]:-no output}): run here"
+      cloud_note="$place gave no answer for ${#lost} command(s) (${why[1,160]:-no output}): run here"
       echo $cloud_note
-      perf_event cloud-fallback "$item" "n=${#lost} project=$project commit=${head:0:8} why=${why[1,160]:-no output}"
+      perf_event $mark-fallback "$item" "n=${#lost} project=$project commit=${head:0:8} why=${why[1,160]:-no output}"
       for c in "${lost[@]}"; do reusable "$c"; run_one "$c"; done
     fi
   fi
+  # right before the receipt, until nothing is left to run: a green of the second machine counts only while no red is known for it
+  while (( ${#taken} )); do
+    open_reds late; lost_now=()
+    for c in "${taken[@]}"; do reusable "$c"; (( away )) && ! was_red || lost_now+=("$c"); done
+    (( ${#lost_now} )) || break
+    echo "$place: a red answer came, or none can be asked for, after ${#lost_now} green one(s) were taken: run here"
+    for c in "${lost_now[@]}"; do
+      taken[(Ie)$c]=()
+      if (( ${later[(Ie)$c]} )); then lost+=("$c"); else (( reused_n -= 1 )); fi
+      MASTER_ROW=$c awk -F'\t' '{ r = $0; for (i = 0; i < 8; i++) sub(/^[^\t]*\t/, "", r) } r != ENVIRON["MASTER_ROW"]' $rows > $tmpd/rows && cat $tmpd/rows > $rows
+      reusable "$c"; run_one "$c"
+    done
+  done
   for c in ${(f)cmds}; do
     why=$(gone_deps "$c"); [ -n "$why" ] && echo "runs every time: $c — its map row names $why, which this commit does not have: correct the row"
   done
   mkdir -p $out
-  GATES_REPO=$repo python3 -I - "$out/$item.gates.json" "$item" "$head" "$tree" "$base" "$map" "$rows" <<'EOF' || exit 2
+  GATES_REPO=$repo python3 -I - "$out/$item.gates.json" "$item" "$head" "$tree" "$base" "$map" "$rows" "$mark" <<'EOF' || exit 2
 import json, os, sys, time
-path, item, head, tree, base, gmap, rows = sys.argv[1:8]
+path, item, head, tree, base, gmap, rows, mark = sys.argv[1:9]
 cmds = []
 for line in open(rows).read().splitlines():
-    rc, secs, reused, cloud, l0, l1, log, names, command = line.split("\t", 8)
+    rc, secs, reused, run, l0, l1, log, names, command = line.split("\t", 8)
     extra = {"reused": reused} if reused else {}
-    if cloud:
-        extra["cloud"] = cloud
+    if run:
+        extra[mark.replace("-", "_")] = run
     for key, v in (("load_start", l0), ("load_end", l1)):
         if v:
             extra[key] = float(v.replace(",", "."))
@@ -652,7 +743,7 @@ EOF
   rm -rf $rows ${tmpd:?}
   n=$(echo -n "$cmds" | grep -c .)
   note=""; (( reused_n )) && note=", $reused_n reused"
-  (( ${#later} - ${#lost} > 0 )) && note+=", $(( ${#later} - ${#lost} )) in the cloud"
+  (( ${#later} - ${#lost} > 0 )) && note+=", $(( ${#later} - ${#lost} )) $there"
   [ $rc_all = 0 ] && { echo "gates ok $item @${head:0:8} ($n commands$note) → $out/$item.gates.json"; exit 0; }
   echo "gates FAIL $item: $failed → $out/$item.gates.json"
   [ -n "$report" ] && print -r -- "${report#$'\n'}"
@@ -717,7 +808,7 @@ source $skill/lib.sh; gate_map $map
 rtree=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("tree",""))' $receipt 2>/dev/null)
 why="" since_files=() reports=""
 if [ "$rtree" != "$tree" ]; then
-  head=$(git -C $repo rev-parse "$hash^{commit}"); cache=${MASTER_STATE_DIR:-$skill/state}/gates-cache; keep=1; reuse=1; fresh=0; cloud=0
+  head=$(git -C $repo rev-parse "$hash^{commit}"); cache=${MASTER_STATE_DIR:-$skill/state}/gates-cache; keep=1; reuse=1; fresh=0; away=0
   if [[ $rtree =~ '^[0-9a-f]{40,64}$' ]]; then since $rtree; else why="the receipt names no tree"; fi
   if [ -z "$why" ]; then
     reports="${(j:, :)since_files[1,12]}"; (( $#since_files > 12 )) && reports+=" (+$(( $#since_files - 12 )) more)"
@@ -756,5 +847,7 @@ for c in r.get("commands", []):
         print(f"reused: {c['command']} — {c['reused']}")
     if c.get("cloud"):
         print(f"cloud: {c['command']} — run {c['cloud']}")
+    if c.get("second_machine"):
+        print(f"second machine: {c['command']} — run {c['second_machine']}")
 print(f"gates verified {r.get('item')} @{hash_[:8]}")
 EOF
