@@ -11,7 +11,8 @@
 # flags only, every value, path and unknown word is "…". The reason is kept as written: no names of clients and no secrets in it.
 import fcntl, functools, hashlib, os, re, sys, time
 RULES = {"suite-by-hand": "a full suite started outside gates.sh",
-         "suite-third": "gates.sh run for an item that already has two full runs of one suite"}
+         "suite-third": "gates.sh run for an item that already has two full runs of one suite",
+         "saved-projects": "saved projects of the live database read without leaving out project 9f666de8"}
 LONG = 60      # seconds: a suite that is always shorter is not what the hours go to
 DAYS = 3       # a third run is one of the same piece of work, not of the one a week ago
 TAIL = 8 << 20   # bytes of events.log that are read: weeks of it, and the hook has 10 s
@@ -27,7 +28,7 @@ def lines(path):
         return []
 def mode(rule):
     return "enforce" if [rule, "enforce"] in [l.split("\t")[:2] for l in lines(MODES)] else "observe"
-def watched(rule, item, why, command, reason=""):
+def watched(rule, item, why, command, reason="", way_out=True):
     """Logs what the rule sees. Returns the refusal, or "" when the command may run."""
     how = mode(rule)
     said = "passed: " + reason if reason else "stopped" if how == "enforce" else "would-stop"
@@ -38,7 +39,9 @@ def watched(rule, item, why, command, reason=""):
             f.write("\t".join(re.sub(r"\s+", " ", x) for x in row) + "\n")
     except OSError:
         pass
-    return "" if reason or how == "observe" else why + ' If it must run all the same, put the reason (8 letters or more) directly before the command that starts it, not before a cd: MASTER_WHY="reason" npm test.'
+    if reason or how == "observe":
+        return ""
+    return why if not way_out else why + ' If it must run all the same, put the reason (8 letters or more) directly before the command that starts it, not before a cd: MASTER_WHY="reason" npm test.'
 
 # What a command line starts, as the shell would: folders followed, values this command holds filled in, `sh -c` and heavy.sh looked
 # through. Not told: a folder or program in a value the command does not hold, and what a script file starts.
@@ -404,6 +407,53 @@ def third(found, lander):
         if len(most) >= 2:
             yield item, (f"{item} already has {len(most)} full runs of one suite ({known[cmd][:60]}: {', '.join(str(r[3]) + ' s' for r in most[-4:])}; "
                          f"{sum(r[4] != 0 for r in most)} red). Finish the review and the merge of main first, then one run on the head that lands."), f
+# Documents of saved projects read from the live database by a query of one's own (01/01/2027: deploys 30 and 31 each read project
+# 9f666de8 so, the first by dealer, in a wrapper's argument, the second from a script file). Seen: the command, and the script files
+# it names, without what those import (the repo's test saved-projects-guard.test.ts follows imports, for committed files).
+# Passed: a query with the left-out condition, one by project id, one that returns no document (counts, ids), the named readers.
+READERS = re.compile(r"tools/(?:web-deploy/|saved-count/|shared-projects/|own-projects/|db-copy/)[\w.-]+$")
+def asks(text):
+    d1 = re.search(r"""\bd1\b["'`\s,]+(execute|export)\b""", text)
+    if not (d1 and "--remote" in text):
+        return False
+    if d1.group(1) == "export":
+        return not re.search(r"--table[=\s]+(?!projects\b)", text)
+    for m in re.finditer(r"\bselect\b(.*?)\bfrom\s+([^;]*)", text, re.I | re.S):
+        cols, rest = m.groups()
+        rest = re.split(r"--command\b|\bd1\b", rest)[0]
+        if not re.search(r"(?:^|\bjoin\s+|,\s*)[\\\"'`\[]*projects\b", rest, re.I):
+            continue
+        # what only counts or tests inside the database brings no document out
+        cols = re.sub(r"count\s*\(\s*\*\s*\)|\b(?:length|json_valid|json_type|json_array_length|instr)\s*\(\s*(?:\w+\.)?json\b|(?:\b\w+\.)?\bjson\s+like\b", "", cols, flags=re.I)
+        if not re.search(r"\bjson\b|\*", cols, re.I):
+            continue
+        if re.search(r"(?:!=|<>|not\s+(?:like|in))[^;]{0,40}9f666de8|keepSql|left-out|\$\{?keep", rest, re.I):
+            continue
+        if re.search(r"(?<![\w])id\s*(?:=|in\b|like\b)", rest, re.I):
+            continue
+        return True
+    return False
+def saved(raw, cwd, item):
+    """Called by session-guard.py for a command in this project. Returns the refusal or ""."""
+    where = "in the command" if asks(raw) else ""
+    if not where:
+        dirs = [cwd] + [os.path.join(cwd, x.strip("\"'")) for x in re.findall(r"(?:^|[;&|(]\s*)cd\s+([^\s;&|)]+)", raw)]
+        for name in re.findall(r"[^\s\"'();&|<>=]+\.(?:z?sh|bash|[cm]?[jt]s|py)(?![\w.])", raw)[:20]:
+            for d in dirs:
+                path = os.path.realpath(os.path.join(d, os.path.expanduser(name)))
+                if READERS.search(path) or "/skills/master/" in path or not os.path.isfile(path):
+                    continue
+                with open(path, errors="replace") as f:
+                    if asks(f.read(400000)):
+                        where = "in " + os.path.basename(path)
+            if where:
+                break
+    if not where:
+        return ""
+    return watched("saved-projects", item, "This reads saved projects of the live database without leaving out project 9f666de8 (" + where
+                   + "). Use tools/web-deploy/saved-projects.mjs, or put AND id NOT LIKE '9f666de8%' into the query itself.",
+                   "d1 read of projects " + where, way_out=False)
+
 def suites(command, cwd, lander, guard):
     """Called by session-guard.py for a command that no older block refused. Returns the refusal or ""."""
     found = Walk(guard).run(command, guard["Place"](cwd))

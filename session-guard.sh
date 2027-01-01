@@ -13,6 +13,7 @@
 # Blocks added since 01/01/2027 only watch until master turns them on (guard_watch.py: list, report, enforce <rule>, observe <rule>):
 #   - suite-by-hand: a full suite of the project's gate map started outside gates.sh (30/12: 244 full suites in a day, 11.5 h)
 #   - suite-third: gates.sh run for an item that already has two finished full runs of one suite in 3 days; not for the item that lands
+#   - saved-projects: documents of saved projects read from the live database without leaving out 9f666de8 (deploys 30 and 31)
 #   The way out of both: MASTER_WHY="reason" directly before the command that starts the suite, 8 letters or more
 # It hints, and lets the command run: the shell's Node is not one that the packages take (31/12: installed with Node 20).
 # Heredoc bodies and quoted text are not commands. Every reason says nothing in the command ran (16/12: a chained commit was lost).

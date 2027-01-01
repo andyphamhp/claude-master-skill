@@ -235,6 +235,9 @@ On a done report master runs
   from suites not run, or not run on the code that landed.) The landing session runs `gates.sh verify` on the commit it pushes.
   Master does NOT re-run suites or review code itself. Implementer sessions run with `session-guard.sh` (open-session.sh loads it):
   `pkill` / `killall` and `git worktree remove` are refused (03-06/12: three sessions killed other sessions' processes by name).
+  **saved-projects** (02/01/2027, guard_watch.py): a query of one's own that brings documents of `projects` out of the live
+  database must leave out project 9f666de8 in the query itself; also seen in a script file the command names. Committed scripts:
+  the repo's `engine-ts/test/saved-projects-guard.test.ts`. No MASTER_WHY way out.
   **A new block watches before it refuses** (suite-cap, 01/01/2027): it goes into guard_watch.py as a rule, returned through
   `watched()`. In `observe`, the default, the command runs and state/guard-watch.log gets a line with what would have been stopped
   and why. After a week master reads `guard_watch.py report`, sorts out the false hits, then `guard_watch.py enforce <rule>`.

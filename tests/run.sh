@@ -1405,6 +1405,7 @@ unset MASTER_ALLOW_DIR MASTER_ALLOW_WT
 source $skill/tests/allow.zsh   # a permit is written for a folder the guard can meet
 source $skill/tests/guard-npm.zsh   # no npm install through a linked node_modules, and the hint about Node
 source $skill/tests/guard-suites.zsh   # a full suite by hand, a third one for one item, and the observe / enforce switch
+source $skill/tests/guard-saved.zsh   # saved projects of the live database, project 9f666de8 left out
 python3 -I -m py_compile $skill/session-guard.py $skill/guard_watch.py 2>/dev/null; check "session-guard.py compiles" '[ $? = 0 ]'; rm -rf $skill/__pycache__
 
 # --- stability fixes (hook cap, stale pids, wake rules, heavy groups, locks, pruning) ---

@@ -837,7 +837,8 @@ def watch():
         sys.dont_write_bytecode = True
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import guard_watch
-        return guard_watch.suites(plain, str(d.get("cwd") or "."), lander, globals())
+        stop = guard_watch.saved(raw, str(d.get("cwd") or "."), item) if schuco and not db_bad else ""
+        return stop or guard_watch.suites(plain, str(d.get("cwd") or "."), lander, globals())
     except Exception:
         return ""
 if schuco and db_bad:

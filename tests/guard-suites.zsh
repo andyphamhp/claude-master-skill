@@ -130,8 +130,8 @@ out=$(gs_g $gsw/engine-ts "MASTER_WHY='measure the time of it' true; npm test");
 rm -f $gsl; out=$(gs_g $gsw/engine-ts "pkill vitest; npm test"); check "guard switch: what an older block refused is not counted" '[[ $out == *"\"deny\""*pkill* ]] && [ ! -e $gsl ]'
 gs_w enforce suite-third >/dev/null; out=$(gs_g $gsw "$gs_run"); check "guard switch: the third one, enforced" '[[ $out == *"\"deny\""*"2 full runs"* ]]'
 gs_w observe suite-by-hand >/dev/null; gs_w observe suite-third >/dev/null
-for i in 1 2 3 4 5 6; do gs_w enforce suite-by-hand >/dev/null & gs_w enforce suite-third >/dev/null & wait; [ "$(gs_w list | grep -c "	enforce	")" = 2 ] || break; gs_w observe suite-by-hand >/dev/null & gs_w observe suite-third >/dev/null & wait; done
-check "guard switch: two switched at the same time both stay" '[ "$(gs_w list | grep -c "	observe	")" = 2 ]'
+for i in 1 2 3 4 5 6; do gs_w enforce suite-by-hand >/dev/null & gs_w enforce suite-third >/dev/null & wait; [ "$(gs_w list | grep -c "^suite-.*	enforce	")" = 2 ] || break; gs_w observe suite-by-hand >/dev/null & gs_w observe suite-third >/dev/null & wait; done
+check "guard switch: two switched at the same time both stay" '[ "$(gs_w list | grep -c "^suite-.*	observe	")" = 2 ]'
 rm -f $gsl; out=$(gs_g $gsw/engine-ts "npm test"); check "guard switch: and back to watching" '[ -z "$out" ] && [ -s $gsl ]'
 rm -rf $gsl; mkdir $gsl; out=$(gs_g $gsw/engine-ts "npm test"); check "guard switch: a log it cannot write stops nobody" '[ -z "$out" ]'; rmdir $gsl
 
