@@ -235,3 +235,11 @@ On a done report master runs
   from suites not run, or not run on the code that landed.) The landing session runs `gates.sh verify` on the commit it pushes.
   Master does NOT re-run suites or review code itself. Implementer sessions run with `session-guard.sh` (open-session.sh loads it):
   `pkill` / `killall` and `git worktree remove` are refused (03-06/12: three sessions killed other sessions' processes by name).
+  **A new block watches before it refuses** (suite-cap, 01/01/2027): it goes into guard_watch.py as a rule, returned through
+  `watched()`. In `observe`, the default, the command runs and state/guard-watch.log gets a line with what would have been stopped
+  and why. After a week master reads `guard_watch.py report`, sorts out the false hits, then `guard_watch.py enforce <rule>`.
+  Watching now: `suite-by-hand` (a full suite of the gate map started outside gates.sh) and `suite-third` (gates.sh run for an item
+  that has two full runs of one suite already, green or red, finished, in the last 3 days; the lander is free). A session that needs
+  it says so: `MASTER_WHY="reason"` directly before the command that starts the suite (not before a `cd`), 8 letters or more. The
+  reason is logged as written, so no client name or secret in it; of the command only known words are kept. Both read `cmd=` in state/perf/events.log, which heavy.sh writes
+  since this change, so earlier runs do not count.

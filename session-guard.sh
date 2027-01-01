@@ -10,6 +10,10 @@
 #   - rm with a bare $VAR (not "${VAR:?}"): 15-16/12 it raised permission prompts even in bypass mode, 4 declined by master
 #   - headless Chrome or a walk / replay script outside heavy.sh (31/12: one took 55 GB, kernel panic)
 #   - npm / pnpm / yarn that write through a node_modules that is a link (31/12: npm ci emptied the main checkout's folder)
+# Blocks added since 01/01/2027 only watch until master turns them on (guard_watch.py: list, report, enforce <rule>, observe <rule>):
+#   - suite-by-hand: a full suite of the project's gate map started outside gates.sh (30/12: 244 full suites in a day, 11.5 h)
+#   - suite-third: gates.sh run for an item that already has two finished full runs of one suite in 3 days; not for the item that lands
+#   The way out of both: MASTER_WHY="reason" directly before the command that starts the suite, 8 letters or more
 # It hints, and lets the command run: the shell's Node is not one that the packages take (31/12: installed with Node 20).
 # Heredoc bodies and quoted text are not commands. Every reason says nothing in the command ran (16/12: a chained commit was lost).
 # Anything else, a payload it cannot read, or any error: exit 0 with no output (never block a session by accident).

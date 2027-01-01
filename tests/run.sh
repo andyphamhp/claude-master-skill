@@ -337,6 +337,9 @@ tl=$(mktemp -d); mkdir -p $tl/bin $tl/perf; printf '#!/bin/sh\nexit 0\n' > $tl/b
 MASTER_STATE_DIR=$tl MASTER_ITEM=it-x MASTER_PROJECT=pj $skill/heavy.sh $tl/bin/vitest run >/dev/null 2>&1
 MASTER_STATE_DIR=$tl MASTER_ITEM=it-x MASTER_PROJECT=pj $skill/heavy.sh $tl/bin/vitest run src/Nguyen-house.test.ts >/dev/null 2>&1
 check "tracking: a full suite line has project, item, kind, wait, workers, load" 'grep -Eq "	heavy-end	vitest run	[0-9]+s exit 0 project=pj item=it-x kind=suite wait=[0-9]+ workers=[0-9]+ load=[0-9.]+" $tl/perf/events.log'
+MASTER_STATE_DIR=$tl MASTER_ITEM=it-c MASTER_PROJECT=pj $skill/heavy.sh zsh -c 'true Nguyen && true' >/dev/null 2>&1
+want=$(python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import guard_watch; print(guard_watch.mark(sys.argv[2]))' $skill 'true Nguyen && true')
+check "tracking: a job says which command it was by a mark (cmd=), the same one session-guard.py makes" '[ ${#want} = 8 ] && grep -Eq "	heavy-end	.* item=it-c .* load=[0-9.]+ cmd=$want( |$)" $tl/perf/events.log'
 check "tracking: a filtered run is related tests" 'grep -q "	heavy-end	vitest run	.* kind=related " $tl/perf/events.log'
 check "tracking: no command arguments in the log" '! grep -q "Nguyen" $tl/perf/events.log'
 desc() { zsh -c "source $skill/perf-event.sh; perf_describe \"\$1\"" x "$1" | tr '\t' '|'; }
@@ -349,6 +352,10 @@ for c in 'zsh -c cd engine-ts && npx vitest run=suite|vitest run' 'npm test=suit
          'zsh -c AUTH="Bearer abc123" node live.mjs=browser|live.mjs' 'zsh -c NOTE="Nguyen house" npm test=suite|npm test' \
          'env NOTE=Nguyen house npm test=other|job' 'zsh -c for d in a b; do a/.venv/bin/python -m unittest discover -s $d || exit 1; done=suite|python unittest' \
          'zsh -c cd engine-ts && npx tsx --test ../tools/a/*.test.ts ../tools/b/*.test.ts=suite|tsx test' \
+         'zsh -c cd engine-ts && npm test -- --exclude test/ios-only/a.test.ts=suite|npm test' 'npx vitest run --exclude=a.test.ts=suite|vitest run' \
+         'npx vitest run --exclude a.test.ts src/b.test.ts=related|vitest run' 'npx vitest run --outputFile /x/out.json=suite|vitest run' \
+         'npx vitest run --shard 1/2=related|vitest run' 'npx vitest run --shard=1/2=related|vitest run' \
+         '.venv/bin/python tools/cad-import/run_tests.py tools/cad-import --fresh=suite|run_tests.py' \
          'node --test tools/a/test/Nguyen.test.mjs=related|node test' '"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=browser|chrome'; do
   got=$(desc "${c%=*}"); [ "$got" = "${c##*=}" ] || bad+="[${c%=*} → $got] "
 done
@@ -819,6 +826,15 @@ echo 0 > $rcf; check "reuse: a failure removes the earlier pass" 'ran'
 echo 3 > $kr/engine/a.ts; kc "it: dep 3"; echo 1 > $rcf; kg
 check "reuse: a failed run is never reused" 'ran && [ $rc = 1 ] && [[ $out == "gates FAIL it:"* ]]'
 echo 0 > $rcf; kg; check "reuse: green again after the failure" 'reused'
+# one suite red, one green: the next run repeats the red one only, on the same head and after its fix (brief suite-cap, point 4)
+g2=$kb/green; : > $g2; mkdir -p $kr/web; echo 1 > $kr/web/w.ts; kc "it: web"
+printf 'engine/*\t%s\tengine\nweb/*\techo x >> %s\tweb\n' $kcmd $g2 > $km; echo 1 > $rcf; kg
+two() { print -r -- "$(n) $(wc -l < $g2 | tr -d " ")"; }; b=$(n)
+check "reuse: one red, one green: both ran" '[ $rc = 1 ] && [ "$(two)" = "$b 1" ]'
+kg; check "reuse: one red, one green: the next run repeats the red one only" '[ $rc = 1 ] && [ "$(two)" = "$((b+1)) 1" ]'
+echo 0 > $rcf; echo 9 > $kr/engine/a.ts; kc "it: the fix"; kg
+check "reuse: after the fix of the red one, the green one is not run again" '[ $rc = 0 ] && [[ $out == *"2 commands, 1 reused"* ]] && [ "$(two)" = "$((b+2)) 1" ]'
+printf 'engine/*\t%s\tengine fixtures\n' $kcmd > $km; kg
 for f in $tmp/gates-cache/*(N.); do python3 -I -c 'import sys;p=sys.argv[1];a=open(p).read().split("\t");a[0]=str(int(a[0])-8*86400);open(p,"w").write("\t".join(a))' $f; done
 check "reuse: a receipt older than 7 days → runs" 'ran'
 mkdir -p $kb/bin; printf '#!/bin/sh\necho v0.0.1\n' > $kb/bin/node; chmod +x $kb/bin/node
@@ -1388,7 +1404,8 @@ $skill/allow.sh list >/dev/null; check "allow: list drops expired permits" '[ ! 
 unset MASTER_ALLOW_DIR MASTER_ALLOW_WT
 source $skill/tests/allow.zsh   # a permit is written for a folder the guard can meet
 source $skill/tests/guard-npm.zsh   # no npm install through a linked node_modules, and the hint about Node
-python3 -I -m py_compile $skill/session-guard.py 2>/dev/null; check "session-guard.py compiles" '[ $? = 0 ]'; rm -rf $skill/__pycache__
+source $skill/tests/guard-suites.zsh   # a full suite by hand, a third one for one item, and the observe / enforce switch
+python3 -I -m py_compile $skill/session-guard.py $skill/guard_watch.py 2>/dev/null; check "session-guard.py compiles" '[ $? = 0 ]'; rm -rf $skill/__pycache__
 
 # --- stability fixes (hook cap, stale pids, wake rules, heavy groups, locks, pruning) ---
 # on-compact.sh: a stale master-pid file (older than boot, or a pid that is not claude) never makes a session act as master; output is capped.

@@ -42,13 +42,15 @@ function one(seg,    n, w, i, a, p, s, rest, filt, j, v) {
   } else if (p == "xcodebuild") L = p (s ~ /(^| )(test|test-without-building)( |$)/ ? " test" : " build")
   else if ((p == "swift" || p == "cargo" || p == "go" || p == "make" || p == "git" || p == "wrangler" || p == "xcrun") && w[i+1] ~ /^[a-z][a-z-]+$/) L = p " " w[i+1]
 
-  if (L ~ /^(vitest|jest) run$/ || L == "xcodebuild test" || L ~ /^python (unittest|pytest)$/ || p == "pytest" || L ~ /^(npm|pnpm|yarn)( run)? test(:[A-Za-z0-9_-]+)?$/ || L ~ /^(swift|cargo|go) test$/ || L ~ /^(node|tsx) test$/ || w[i] ~ /(^|\/)tests\/run\.sh$/) {
+  if (L ~ /^(vitest|jest) run$/ || L == "xcodebuild test" || L ~ /^python (unittest|pytest)$/ || p == "pytest" || L ~ /^(npm|pnpm|yarn)( run)? test(:[A-Za-z0-9_-]+)?$/ || L ~ /^(swift|cargo|go) test$/ || L ~ /^(node|tsx) test$/ || w[i] ~ /(^|\/)tests\/run\.sh$/ || L == "run_tests.py") {
     filt = 0
-    if (s ~ /(-only-testing|--testNamePattern|--grep| -t | -k | related( |$)|\.test\.|\.spec\.)/) filt = 1
+    # a test file that is left out does not make the run a filtered one
+    gsub(/ --exclude[ =][^ ]+/, "", s)
+    if (s ~ /(-only-testing|--testNamePattern|--shard|--grep| -t | -k | related( |$)|\.test\.|\.spec\.)/) filt = 1
     if (L ~ /^(vitest|jest) run$/) {
       for (j = i + 1; j <= n; j++) {
         if (w[j] ~ /^[0-9]*[<>]/) break
-        if (w[j] ~ /^--(reporter|config|maxWorkers|minWorkers|pool|root|dir|project|environment)$/ || w[j] == "-c") { j++; continue }
+        if (w[j] ~ /^--(reporter|config|maxWorkers|minWorkers|pool|root|dir|project|environment|exclude|outputFile|testTimeout|hookTimeout|retry|bail|mode)$/ || w[j] == "-c") { j++; continue }
         if (w[j] != "" && w[j] !~ /^-/ && w[j] != "run" && w[j] !~ /^[0-9]+$/) filt = 1
       }
     }

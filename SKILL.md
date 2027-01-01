@@ -282,7 +282,8 @@ Details and mechanics: ref/sessions.md (open-session.sh and heavy.sh print a poi
   Doors only master opens, never as a routine: `allow.sh land <folder or session name>` when it is that item's turn (`--clear` on its report);
   `allow.sh db-write <item> <minutes> "<why>"` for a deploy's migration or a write Andy approved in words; `allow.sh list`.
   Implementer sessions run with `session-guard.sh` (open-session.sh loads it): `pkill` / `killall` and `git worktree remove` are
-  refused.
+  refused. A new block only watches at first: `guard_watch.py report` shows what it would have stopped, `guard_watch.py enforce <rule>`
+  turns it on (ref/sessions.md).
 - **Close what is finished, the same turn** (Andy 05/12: "nguyên tắc là các session rảnh thì cần phải đóng lại", "cần phải đóng các session khi xong việc chứ"). A session master
   opened lives only while it has work (research, read-only, prereq and landing sessions too). When a done report is accepted,
   nothing else is queued for that session, it holds no open question, Andy action or scheduled recheck, and its worktree is clean

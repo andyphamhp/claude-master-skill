@@ -259,8 +259,11 @@ fi
 # the event carries a short label and the kind, never the command's arguments; lbl stays for the messages on the terminal
 lbl=${${(j: :)@}:0:60}; desc=$(perf_describe "${(j: :)@}")
 kind=${desc%%$'\t'*}; short=${desc#*$'\t'}; [ -n "$desc" ] || { kind=other; short=job; }
+# which command it was, without saying it: the same mark guard_watch.py mark() makes of a command of the gate map
+[[ ${1:t} == (zsh|bash|sh) && $2 == -c ]] && mark=$3 || mark="$*"
+mark=$(printf %s "$mark" | /usr/bin/shasum 2>/dev/null | cut -c1-8)
 load=$(sysctl -n vm.loadavg 2>/dev/null | awk '{ print $2 }')
-extra="project=${proj//[[:space:]]/_} item=$(perf_item) kind=$kind wait=$(( waited + mwaited )) workers=$w load=${load:-0}"
+extra="project=${proj//[[:space:]]/_} item=$(perf_item) kind=$kind wait=$(( waited + mwaited )) workers=$w load=${load:-0} cmd=$mark"
 t0=$(date +%s); perf_event heavy-start "$short" "waited $(( waited + mwaited ))s $extra"
 limit=${MASTER_HEAVY_MAX_RUN:-5400}
 # every process of the job carries this token, so one that lost its parent before the guard saw it is still known as the job's

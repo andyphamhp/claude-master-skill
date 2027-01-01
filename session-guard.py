@@ -317,9 +317,9 @@ class Place:   # what a subshell gets a copy of
         self.cwd, self.known, self.picks, self.stack, self.back = cwd, dict(known or {}), picks, list(stack), back
     def copy(self):
         return Place(self.cwd, self.known, self.picks, self.stack, self.back)
-    def value(self, word):   # None: holds a value that is not in this command
+    def value(self, word):   # None: holds a value that is not in this command, or one that a loop made endless
         word = re.sub(r"\$(?:\{(\w+)(?::?\?[^}]*)?\}|(\w+))", lambda m: (self.cwd or "\0") if "PWD" in m.groups() else self.known.get(m.group(1) or m.group(2), "\0"), word)
-        return None if re.search(r"[\0$`]", word) else os.path.expanduser(word)
+        return None if len(word) > 65536 or re.search(r"[\0$`]", word) else os.path.expanduser(word)
     def path(self, word):
         to = self.value(word)
         return None if to is None or (self.cwd is None and not os.path.isabs(to)) else os.path.join(self.cwd or "", to)
@@ -778,6 +778,7 @@ try:
     npm_link, npm_hint = npm_install(c, str(d.get("cwd") or "."))
 except Exception:
     npm_link, npm_hint = "", ""
+plain = c   # with its quotes, without heredoc bodies: what guard_watch.py reads
 # Code inside `sh -c "..."` counts; any other quoted text (a commit message, a grep pattern) does not.
 c = re.sub(r"""(-c\s+)(["'])(.*?)\2""", lambda m: m.group(1) + " ; " + m.group(3) + " ; ", c, flags=re.S)
 # cv: as the shell sees the words, double-quoted text kept (it expands $VAR), single-quoted text dropped
@@ -830,6 +831,15 @@ if db:
         db_bad = "Project 9f666de8 is left out by rule: do not read or write it." + none_ran
     elif not reads and not (permit.isdigit() and int(permit) > time.time()):
         db_bad = "The live database is read-only for sessions: write the SQL as --command \"SELECT ...\" . A write or a migration needs master's permit for this item (ask schuco-lead; partner data also needs Andy's own yes)." + none_ran
+# New blocks come after these, through watched() in guard_watch.py: they observe first, and only master turns one on (30/12).
+def watch():
+    try:
+        sys.dont_write_bytecode = True
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import guard_watch
+        return guard_watch.suites(plain, str(d.get("cwd") or "."), lander, globals())
+    except Exception:
+        return ""
 if schuco and db_bad:
     print(db_bad)
 elif schuco and to_main and (not item or item != lander):
@@ -852,5 +862,7 @@ elif npm_link:
           "(rm with the literal path, no slash at the end), then run npm again; if it does not, use what is there." + none_ran)
 elif unreadable:
     print("Claude Code would stop on a permission prompt at ${(…) or a ${ inside ${ (it cannot read them) and the session would stand until somebody answers: split it: one plain command per call, edits with the Edit tool (or put the logic in a script file and run that)." + none_ran)
+elif stop := watch():
+    print(stop + none_ran)
 elif npm_hint:
     print("hint: " + npm_hint)   # session-guard.sh says it beside the command, which still runs
