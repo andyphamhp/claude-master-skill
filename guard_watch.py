@@ -410,8 +410,9 @@ def third(found, lander):
 # Documents of saved projects read from the live database by a query of one's own (01/01/2027: deploys 30 and 31 each read project
 # 9f666de8 so, the first by dealer, in a wrapper's argument, the second from a script file). Seen: the command, and the script files
 # it names, without what those import (the repo's test saved-projects-guard.test.ts follows imports, for committed files).
-# Passed: a query with the left-out condition, one by project id, one that returns no document (counts, ids), the named readers.
-READERS = re.compile(r"tools/(?:web-deploy/|saved-count/|shared-projects/|own-projects/|db-copy/)[\w.-]+$")
+# Passed: a query with the left-out condition, one by project id, one that returns no document (counts, ids), the named readers,
+# and the repo's own guard test, which holds such queries as samples (02/01: it was refused to the deploy session).
+READERS = re.compile(r"tools/(?:web-deploy/|saved-count/|shared-projects/|own-projects/|db-copy/)[\w.-]+$|engine-ts/test/saved-projects-guard\.test\.ts$")
 def asks(text):
     d1 = re.search(r"""\bd1\b["'`\s,]+(execute|export)\b""", text)
     if not (d1 and "--remote" in text):

@@ -30,3 +30,6 @@ gv_pass "npx wrangler d1 execute db --local --command \"SELECT json FROM project
 gv_pass "grep -n 'SELECT json FROM projects' docs/a.md"
 gv_pass "$gv_d \"SELECT dealer_id, COUNT(*) n, SUM(json LIKE '%eds%') e, json_array_length(json,'\$.positions') p FROM projects GROUP BY dealer_id\""
 gv_deny "$gv_d \"SELECT json_extract(json,'\$.positions') p FROM projects WHERE deleted_at IS NULL\""
+mkdir -p $gvw/engine-ts/test; cp $gvw/docs/evidence/x/rest.sh $gvw/engine-ts/test/saved-projects-guard.test.ts; cp $gvw/docs/evidence/x/rest.sh $gvw/engine-ts/test/zz-live.test.ts
+gv_pass "cd engine-ts && npx vitest run test/saved-projects-guard.test.ts"
+gv_deny "cd engine-ts && npx vitest run test/zz-live.test.ts"
